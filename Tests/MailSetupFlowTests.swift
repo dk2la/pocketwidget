@@ -675,3 +675,42 @@ extension MailSetupFlowTests {
         XCTAssertEqual(signedInSaved.first?.0.email, "ann@gmail.com")
     }
 }
+
+/// Setup opened on a saved account (Settings, or an account that lost its
+/// secret) opens on the route the account was made by.
+extension MailSetupFlowTests {
+    private static func savedGmail(_ auth: EmailAuthKind) -> EmailAccountConfig {
+        var draft = MailSetupDraft()
+        draft.email = "ann@gmail.com"
+        var config = draft.config
+        config.auth = auth
+        return config
+    }
+
+    func testASavedPasswordAccountOpensOnThePasswordRoute() {
+        signInProviders = [.gmail]
+        let flow = makeFlow()
+        flow.begin(from: Self.savedGmail(.password))
+        XCTAssertEqual(flow.routes, [.signIn, .password])
+        XCTAssertEqual(flow.route, .password)
+        XCTAssertEqual(flow.draft.email, "ann@gmail.com")
+        XCTAssertTrue(flow.isWatching)
+    }
+
+    func testASavedSignedInAccountOpensOnTheSignInRoute() {
+        signInProviders = [.gmail]
+        let flow = makeFlow()
+        flow.begin(from: Self.savedGmail(.signIn))
+        XCTAssertEqual(flow.route, .signIn)
+        XCTAssertTrue(flow.canSignIn)
+    }
+
+    func testAPasswordAccountCanStillChooseSignIn() {
+        signInProviders = [.gmail]
+        let flow = makeFlow()
+        flow.begin(from: Self.savedGmail(.password))
+        flow.choose(.signIn)
+        XCTAssertEqual(flow.route, .signIn)
+        XCTAssertTrue(flow.canSignIn)
+    }
+}

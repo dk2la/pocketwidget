@@ -130,7 +130,8 @@ enum L10nKey {
     case mailInboxEmpty, mailOpenInApp, mailNoBody, mailNoSubject
     case mailProvider, mailAddress, mailPassword, mailPasswordHint
     case mailImapHost, mailSmtpHost
-    case mailCheck, mailChecking, mailCheckOk, mailRemove
+    case mailChecking, mailCheckOk, mailRemove
+    case mailSignedInWith, mailPasswordAccount, mailChangeAccount
     case mailReply, mailReplyPlaceholder, mailSend, mailSending, mailSent, mailCancel, mailShowImages, mailHideImages
     case mailReplyAll, mailForward, mailCc, mailForwardedHeader
     case mailSearchPlaceholder, mailNoResults, mailArchive, mailRefresh, mailSearch
@@ -433,10 +434,12 @@ enum L10nKey {
         case .mailPasswordHint: return ["Issued by your provider for mail apps (2FA required) — not your main password", "Выдаётся провайдером для почтовых программ (нужна 2FA) — не основной пароль", "Fourni par votre fournisseur pour les apps mail (2FA requise) — pas votre mot de passe principal", "Lo emite tu proveedor para apps de correo (requiere 2FA) — no es tu contraseña principal", "由服务商为邮件应用签发（需要两步验证）— 不是主密码", "Emitida pelo fornecedor para apps de e-mail (requer 2FA) — não é a palavra-passe principal", "Vom Anbieter für Mail-Apps ausgestellt (2FA nötig) — nicht das Hauptpasswort", "Rilasciata dal provider per le app di posta (serve 2FA) — non la password principale", "プロバイダがメールアプリ用に発行（2FA必須）— メインのパスワードではありません", "메일 앱용으로 제공업체가 발급 (2FA 필요) — 기본 비밀번호가 아님"]
         case .mailImapHost: return ["IMAP server", "IMAP-сервер", "Serveur IMAP", "Servidor IMAP", "IMAP 服务器", "Servidor IMAP", "IMAP-Server", "Server IMAP", "IMAPサーバ", "IMAP 서버"]
         case .mailSmtpHost: return ["SMTP server", "SMTP-сервер", "Serveur SMTP", "Servidor SMTP", "SMTP 服务器", "Servidor SMTP", "SMTP-Server", "Server SMTP", "SMTPサーバ", "SMTP 서버"]
-        case .mailCheck: return ["Check", "Проверить", "Vérifier", "Comprobar", "检查", "Verificar", "Prüfen", "Verifica", "確認", "확인"]
         case .mailChecking: return ["Checking…", "Проверяю…", "Vérification…", "Comprobando…", "检查中…", "A verificar…", "Prüfe…", "Verifica…", "確認中…", "확인 중…"]
         case .mailCheckOk: return ["Connected", "Подключено", "Connecté", "Conectado", "已连接", "Ligado", "Verbunden", "Connesso", "接続済み", "연결됨"]
         case .mailRemove: return ["Remove account", "Удалить аккаунт", "Supprimer le compte", "Eliminar cuenta", "移除账户", "Remover conta", "Konto entfernen", "Rimuovi account", "アカウントを削除", "계정 제거"]
+        case .mailSignedInWith: return ["Signed in with %@", "Вход через %@", "Connecté avec %@", "Sesión iniciada con %@", "已使用 %@ 登录", "Sessão iniciada com %@", "Mit %@ angemeldet", "Accesso con %@", "%@ でサインイン済み", "%@(으)로 로그인됨"]
+        case .mailPasswordAccount: return ["Connected with a password", "Подключено по паролю", "Connecté avec un mot de passe", "Conectado con contraseña", "已使用密码连接", "Ligado com palavra-passe", "Mit Passwort verbunden", "Connesso con password", "パスワードで接続済み", "비밀번호로 연결됨"]
+        case .mailChangeAccount: return ["Change", "Изменить", "Modifier", "Cambiar", "更改", "Alterar", "Ändern", "Modifica", "変更", "변경"]
 
         case .playNew: return ["+ new", "+ новый", "+ nouveau", "+ nuevo", "+ 新建", "+ novo", "+ neu", "+ nuovo", "+ 新規", "+ 새로 만들기"]
         case .playEmpty: return ["empty", "пустой", "vide", "vacío", "空", "vazio", "leer", "vuoto", "空", "비어 있음"]
