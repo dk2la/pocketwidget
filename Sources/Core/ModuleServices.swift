@@ -17,7 +17,7 @@ final class ModuleServices {
     let shelfStore = ShelfStore(defaults: .app)
     let clipboardStore = ClipboardStore()
     let timerService = TimerService()
-    let notesStore = NotesStore()
+    let notesStore = NotesStore(defaults: .app)
     let speechCapture = SpeechCaptureService()
     let speechSynthesis = SpeechSynthesisService()
     let emailService = EmailService()

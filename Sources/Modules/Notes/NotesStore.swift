@@ -24,7 +24,9 @@ final class NotesStore {
     private(set) var isActive = false
 
     @ObservationIgnored private let log = Logger(subsystem: "com.dk2la.pocket", category: "notes")
-    @ObservationIgnored private let defaults = UserDefaults.app
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let now: @MainActor () -> Date
+    @ObservationIgnored private let systemTrash: any SystemTrash
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var watcher: NotesFolderWatcher?
     @ObservationIgnored private var openNoteLoadedMtime: Date?
@@ -38,8 +40,17 @@ final class NotesStore {
     @ObservationIgnored nonisolated private static let skippedDirectories: Set<String> = [".obsidian", ".trash", "node_modules"]
     @ObservationIgnored private static let conflictStamp = DateFormatter(format: "yyyy-MM-dd HH.mm")
 
-    init() {
-        if let stored = UserDefaults.app.string(forKey: Self.folderKey) {
+    /// The app passes `.app` defaults; the others default to the real clock
+    /// and the macOS Trash.
+    init(
+        defaults: UserDefaults = .standard,
+        now: @escaping @MainActor () -> Date = { Date() },
+        systemTrash: any SystemTrash = MacTrash()
+    ) {
+        self.defaults = defaults
+        self.now = now
+        self.systemTrash = systemTrash
+        if let stored = defaults.string(forKey: Self.folderKey) {
             folderURL = URL(fileURLWithPath: stored, isDirectory: true)
         } else {
             folderURL = FileManager.default
@@ -175,6 +186,17 @@ final class NotesStore {
         }
     }
 
+    /// Scans now and returns once the result is applied.
+    func reload() async {
+        let folder = folderURL
+        let scanned = await Task.detached(priority: .utility) { Self.scanFolder(folder) }.value
+        guard folder == folderURL else { return }
+        if scanned != notes {
+            notes = scanned
+        }
+        reloadOpenNoteIfChangedExternally()
+    }
+
     private func applyScan(_ scanned: [NoteFile], for folder: URL) {
         scanInFlight = false
         defer {
@@ -234,7 +256,7 @@ final class NotesStore {
     /// Concurrent edit: the disk version wins, the local buffer goes to a
     /// sibling "<title> (conflict <stamp>).md" so nothing is lost either way.
     private func divertLocalEdits(of note: NoteFile, diskMtime: Date) {
-        let stamp = Self.conflictStamp.string(from: Date())
+        let stamp = Self.conflictStamp.string(from: now())
         let target = NoteNaming.uniqueURL(
             title: "\(note.title) (conflict \(stamp))",
             in: note.url.deletingLastPathComponent()
@@ -414,7 +436,7 @@ final class NotesStore {
             resetEditor()
         }
         do {
-            try FileManager.default.trashItem(at: note.url, resultingItemURL: nil)
+            try systemTrash.moveToTrash(note.url)
             rescan()
             log.info("trashed \(note.title, privacy: .public)")
         } catch {

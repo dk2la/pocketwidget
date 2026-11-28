@@ -122,6 +122,9 @@ targets:
       - path: Sources/Modules/Metrics/MetricSelection.swift
       - path: Sources/Modules/Media/MusicPanelContent.swift
       - path: Sources/Modules/Metrics/ProcessLoad.swift
+      - path: Sources/Modules/Notes/NoteFile.swift
+      - path: Sources/Modules/Notes/NotesStore.swift
+      - path: Sources/Modules/Notes/SystemTrash.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.dk2la.pocket.tests
