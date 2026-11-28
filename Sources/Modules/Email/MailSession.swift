@@ -45,8 +45,9 @@ actor MailSession {
     typealias TransportFactory = @Sendable (String, UInt16) -> any MailLineTransport
     /// What a fresh connection logs in with. Asked on every open rather
     /// than once per session, because an access key expires and a
-    /// reconnect must use the one that is current by then.
-    typealias CredentialSource = @Sendable () async throws -> MailCredential
+    /// reconnect must use the one that is current by then. Asked again,
+    /// with the key the server just refused as `rejected`, for a renewed one.
+    typealias CredentialSource = @Sendable (_ rejected: MailCredential?) async throws -> MailCredential
 
     private let host: String
     private let port: UInt16
@@ -87,7 +88,7 @@ actor MailSession {
         credential: MailCredential,
         makeTransport: @escaping TransportFactory = { TLSTransport(host: $0, port: $1) }
     ) {
-        self.init(host: host, port: port, user: user, credentialSource: { credential }, makeTransport: makeTransport)
+        self.init(host: host, port: port, user: user, credentialSource: { _ in credential }, makeTransport: makeTransport)
     }
 
     /// Tail of the command chain; the next `run` waits for it to settle.
@@ -171,10 +172,20 @@ actor MailSession {
         }
         await close()
         // Before the socket: no point connecting without something to log in with.
-        let credential = try await credentialSource()
+        let credential = try await credentialSource(nil)
         let fresh = IMAPClient(transport: makeTransport(host, port))
         try await fresh.connect()
-        try await fresh.login(user: user, credential: credential)
+        do {
+            try await fresh.login(user: user, credential: credential)
+        } catch MailError.authFailed where credential.isAccessToken {
+            // A key can be refused before its time (access revoked and
+            // granted again, a clock that is off): renew once and retry on
+            // the same connection, which is still waiting for a login. A
+            // second refusal is the auth failure it looks like.
+            log.info("imap access key refused, renewing")
+            let renewed = try await credentialSource(credential)
+            try await fresh.login(user: user, credential: renewed)
+        }
         _ = try await fresh.selectInbox()
         client = fresh
         openedAt = Date()

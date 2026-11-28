@@ -139,7 +139,7 @@ enum L10nKey {
     case mailSectionNew, mailSectionEarlier, mailReplyTo
     case mailAddAction, mailGetAppPassword, mailAppPasswordStep, mailPasswordPickedUp, mailConnect
     case mailErrorRejected, mailErrorUnreachable, mailErrorNotSaved
-    case mailSignInWith, mailConnectWithPassword, mailGoogleUnverifiedNote, mailSignInWaiting, mailErrorSignInDenied, mailErrorSignInTimedOut, mailErrorSignInUnreachable, mailErrorSignInRefused, mailErrorSignInOrPassword
+    case mailSignInWith, mailConnectWithPassword, mailGoogleUnverifiedNote, mailSignInWaiting, mailErrorSignInDenied, mailErrorSignInTimedOut, mailErrorSignInUnreachable, mailErrorSignInRefused, mailErrorSignInOrPassword, mailSignedOut, mailSignInAgain, mailErrorSignInWrongAccount
 
     // Assistant
     case asstHint, asstPlaceholder, asstThinking
@@ -349,6 +349,9 @@ enum L10nKey {
         case .mailErrorSignInUnreachable: return ["Could not reach the provider — check the internet connection", "Не удалось связаться с провайдером — проверьте интернет", "Fournisseur injoignable — vérifiez la connexion internet", "No se pudo conectar con el proveedor — revisa internet", "无法连接服务商 — 请检查网络", "Não foi possível contactar o fornecedor — verifique a internet", "Anbieter nicht erreichbar — Internetverbindung prüfen", "Impossibile raggiungere il provider — controlla internet", "プロバイダに接続できません — ネット接続を確認してください", "제공업체에 연결할 수 없습니다 — 인터넷을 확인하세요"]
         case .mailErrorSignInRefused: return ["Sign-in did not go through.", "Вход не удался.", "La connexion n'a pas abouti.", "No se pudo iniciar sesión.", "登录未成功。", "O início de sessão não foi concluído.", "Die Anmeldung hat nicht geklappt.", "L'accesso non è riuscito.", "サインインできませんでした。", "로그인하지 못했습니다."]
         case .mailErrorSignInOrPassword: return ["You can connect with a password instead.", "Можно подключить почту по паролю.", "Vous pouvez vous connecter avec un mot de passe.", "Puedes conectar con una contraseña.", "也可以改用密码连接。", "Pode ligar com uma palavra-passe.", "Du kannst dich stattdessen mit einem Passwort verbinden.", "Puoi connetterti con una password.", "代わりにパスワードで接続できます。", "대신 비밀번호로 연결할 수 있습니다."]
+        case .mailSignedOut: return ["Signed out: access to this mailbox has ended", "Вы вышли: доступ к этому ящику закончился", "Déconnecté : l'accès à cette boîte a pris fin", "Sesión cerrada: el acceso a este buzón ha terminado", "已退出：对此邮箱的访问已结束", "Sessão terminada: o acesso a esta caixa acabou", "Abgemeldet: Der Zugriff auf dieses Postfach ist abgelaufen", "Disconnesso: l'accesso a questa casella è terminato", "サインアウトしました：このメールボックスへのアクセスが終了しました", "로그아웃됨: 이 메일함에 대한 접근이 종료되었습니다"]
+        case .mailSignInAgain: return ["Sign in again", "Войти снова", "Se reconnecter", "Volver a iniciar sesión", "重新登录", "Iniciar sessão novamente", "Erneut anmelden", "Accedi di nuovo", "もう一度サインイン", "다시 로그인"]
+        case .mailErrorSignInWrongAccount: return ["That is another mailbox — sign in as %@", "Это другой ящик — войдите как %@", "C'est une autre boîte — connectez-vous en tant que %@", "Es otro buzón — inicia sesión como %@", "这是另一个邮箱 — 请以 %@ 登录", "É outra caixa — inicie sessão como %@", "Das ist ein anderes Postfach — melde dich als %@ an", "È un'altra casella — accedi come %@", "別のメールボックスです — %@ でサインインしてください", "다른 메일함입니다 — %@(으)로 로그인하세요"]
         case .mailInboxEmpty: return ["inbox is empty", "входящие пусты", "boîte vide", "bandeja vacía", "收件箱为空", "caixa vazia", "Posteingang leer", "posta vuota", "受信トレイは空", "받은편지함 비어 있음"]
         case .mailSectionNew: return ["New", "Новые", "Nouveaux", "Nuevos", "新邮件", "Novos", "Neu", "Nuovi", "新着", "새 메일"]
         case .mailSectionEarlier: return ["Earlier", "Ранее", "Plus tôt", "Anteriores", "更早", "Anteriores", "Früher", "Precedenti", "以前", "이전"]

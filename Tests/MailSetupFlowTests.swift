@@ -519,4 +519,71 @@ extension MailSetupFlowTests {
         XCTAssertFalse(flow.isActive)
         XCTAssertTrue(signedInSaved.isEmpty)
     }
+
+    // MARK: - Signing in again
+
+    private func signedInAccount(_ email: String) -> EmailAccountConfig {
+        var draft = MailSetupDraft()
+        draft.email = email
+        var config = draft.config
+        config.auth = .signIn
+        return config
+    }
+
+    func testSigningInAgainAsksForTheConnectedAddress() async {
+        signInProviders = [.gmail]
+        let flow = makeFlow()
+        flow.begin(from: signedInAccount("ann@gmail.com"))
+        XCTAssertEqual(flow.route, .signIn)
+        await flow.signIn()
+        XCTAssertEqual(signInStarts.first?.1, "ann@gmail.com")
+        XCTAssertEqual(signedInSaved.first?.0.email, "ann@gmail.com")
+        XCTAssertFalse(flow.isActive)
+    }
+
+    func testSigningInAgainAsAnotherMailboxIsRefusedAndNothingChanges() async {
+        signInProviders = [.gmail]
+        signInOutcome = .success(MailSignInResult(
+            email: "bob@gmail.com",
+            refreshToken: "bobs-key",
+            accessToken: MailAccessToken(value: "ya29.bob", expiresAt: .distantFuture)
+        ))
+        let flow = makeFlow()
+        flow.begin(from: signedInAccount("Ann@gmail.com"))
+        await flow.signIn()
+        XCTAssertEqual(flow.phase, .failed(.signInWrongAccount(expected: "Ann@gmail.com")))
+        XCTAssertTrue(probed.isEmpty)
+        XCTAssertTrue(signedInSaved.isEmpty)
+    }
+
+    func testTheSameAddressInAnotherCaseIsTheSameMailbox() async {
+        signInProviders = [.gmail]
+        let flow = makeFlow()
+        flow.begin(from: signedInAccount("Ann@Gmail.com"))
+        await flow.signIn()
+        XCTAssertEqual(signedInSaved.count, 1)
+    }
+
+    /// A password account whose password went missing comes back on the
+    /// password route: the password is all there is to enter.
+    func testAPasswordAccountComesBackOnThePasswordRoute() {
+        signInProviders = [.gmail]
+        var draft = MailSetupDraft()
+        draft.email = "ann@gmail.com"
+        let flow = makeFlow()
+        flow.begin(from: draft.config)
+        XCTAssertEqual(flow.route, .password)
+        XCTAssertEqual(flow.draft.email, "ann@gmail.com")
+    }
+
+    /// After a re-sign-in is closed, a new setup is a new mailbox again.
+    func testCancellingForgetsTheAddressToSignInAs() async {
+        signInProviders = [.gmail]
+        let flow = makeFlow()
+        flow.begin(from: signedInAccount("zed@gmail.com"))
+        flow.cancel()
+        flow.begin()
+        await flow.signIn()
+        XCTAssertEqual(signedInSaved.first?.0.email, "ann@gmail.com")
+    }
 }

@@ -69,6 +69,26 @@ enum MailSignInError: Error, Equatable {
     case provider(String)
 }
 
+// For the status line and log lines; the setup screen says it in its own
+// localized words (`MailSetupFailure`).
+extension MailSignInError: LocalizedError {
+    var errorDescription: String? {
+        switch self {
+        case .notSignInCapable: "Sign-in is not available in this build"
+        case .addressUnknown: "The provider did not tell the mail address"
+        case .browserUnavailable: "Could not open the browser"
+        case .portUnavailable: "Could not wait for the browser"
+        case .cancelled: "Sign-in cancelled"
+        case .denied: "Sign-in was denied"
+        case .timedOut: "Sign-in timed out"
+        case .unreachable: "Could not reach the provider"
+        case .stateMismatch: "Sign-in answer did not match"
+        case .accessRevoked: "Access to the mailbox has ended"
+        case .provider(let code): "The provider refused: \(code)"
+        }
+    }
+}
+
 /// Signs a person in at their mail provider from the Mac and renews access
 /// afterwards. Authorization code flow with PKCE as a public client: the
 /// provider's page opens in the browser, the answer comes back to a

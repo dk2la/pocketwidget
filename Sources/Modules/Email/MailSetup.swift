@@ -91,6 +91,8 @@ enum MailSetupFailure: Equatable {
     /// The provider refused the sign-in, or the mailbox did not open with
     /// the key it gave.
     case signInRefused
+    /// Signing in again brought back another mailbox than the connected one.
+    case signInWrongAccount(expected: String)
 
     /// A sign-in that ended without keys. nil for `.cancelled`: Pocket
     /// stopped waiting itself, there is nothing to tell.
@@ -230,6 +232,8 @@ final class MailSetupFlow {
     /// Bumped by every sign-in and every way out of one, so an answer that
     /// arrives after the person moved on is dropped.
     @ObservationIgnored private var signInAttempt = 0
+    /// Signing in again: the address the sign-in must come back with.
+    @ObservationIgnored private var expectedAddress: String?
     @ObservationIgnored private var watchTask: Task<Void, Never>?
     @ObservationIgnored private var lastChangeCount = 0
     /// The password the clipboard gave, while the field still holds it.
@@ -283,10 +287,18 @@ final class MailSetupFlow {
 
     // MARK: - Steps
 
+    /// Opens setup; with a saved account, for that account. A password
+    /// account comes back on the password route with its address filled in.
+    /// A signed-in account comes back on its sign-in, which must then
+    /// return the same address.
     func begin(from config: EmailAccountConfig? = nil) {
         guard phase == .idle else { return }
         if let config {
             draft = MailSetupDraft(config: config)
+            switch config.auth {
+            case .password: choose(.password)
+            case .signIn: expectedAddress = config.email
+            }
         }
         phase = .editing
     }
@@ -309,6 +321,7 @@ final class MailSetupFlow {
     func cancel() {
         if phase == .waitingForBrowser { stopWaiting() }
         signInAttempt += 1
+        expectedAddress = nil
         phase = .idle
         draft = MailSetupDraft()
         route = routes.first ?? .password
@@ -359,8 +372,14 @@ final class MailSetupFlow {
             return
         }
         guard attempt == signInAttempt else { return }
+        if let expectedAddress, result.email.lowercased() != expectedAddress.lowercased() {
+            phase = .failed(.signInWrongAccount(expected: expectedAddress))
+            return
+        }
         var config = draft.config
-        config.email = result.email
+        // Signing in again keeps the address as it was saved, whatever the
+        // case the provider spells it in.
+        config.email = expectedAddress ?? result.email
         config.auth = .signIn
         phase = .connecting
         let check = await probe(config, .accessToken(result.accessToken.value))

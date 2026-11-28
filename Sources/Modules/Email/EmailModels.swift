@@ -72,6 +72,11 @@ enum MailCredential: Sendable, Equatable, CustomStringConvertible, CustomDebugSt
 
     var debugDescription: String { description }
 
+    var isAccessToken: Bool {
+        if case .accessToken = self { return true }
+        return false
+    }
+
     /// The XOAUTH2 initial response, the same for IMAP and SMTP: base64 of
     /// "user=<address>\x01auth=Bearer <key>\x01\x01".
     static func xoauth2(user: String, accessToken: String) -> String {

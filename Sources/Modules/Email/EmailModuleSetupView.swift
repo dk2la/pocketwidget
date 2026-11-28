@@ -180,6 +180,7 @@ struct EmailModuleSetupView: View {
         case .signInDenied: L10n.t(.mailErrorSignInDenied)
         case .signInTimedOut: L10n.t(.mailErrorSignInTimedOut)
         case .signInUnreachable: L10n.t(.mailErrorSignInUnreachable)
+        case .signInWrongAccount(let expected): L10n.f(.mailErrorSignInWrongAccount, expected)
         case .signInRefused:
             passwordOffered
                 ? L10n.t(.mailErrorSignInRefused) + " " + L10n.t(.mailErrorSignInOrPassword)

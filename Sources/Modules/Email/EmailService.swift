@@ -35,6 +35,13 @@ final class EmailService {
     /// password is gone. Never in demo mode: its scripted account has no
     /// password to miss, whatever state the real one was parked in.
     var needsSetup: Bool { !isDemo && (config == nil || isPasswordMissing) }
+    /// A signed-in account whose access is gone: the provider refused to
+    /// renew it (revoked, expired, password changed) or its key left the
+    /// Keychain. Unlike a missing password this keeps the inbox on screen
+    /// with the letters already loaded; "Sign in again" restores it. A
+    /// network error never leads here. Never in demo mode.
+    var needsSignInAgain: Bool { !isDemo && config != nil && isSignedOut }
+    private var isSignedOut = false
     /// "Add mail" in the module. Lives here so a half-done setup survives
     /// the panel closing while the user fetches an app password.
     let setup: MailSetupFlow
@@ -128,11 +135,11 @@ final class EmailService {
 
     @ObservationIgnored private let log = Logger(subsystem: "com.dk2la.pocket", category: "email")
     @ObservationIgnored private let defaults = UserDefaults.app
-    @ObservationIgnored private let keychain = MailKeychain()
+    @ObservationIgnored private let keychain: MailKeychain
     /// Sign-in at the provider, for setup and for renewing access.
     @ObservationIgnored private let signIn = MailSignIn()
-    /// The signed-in account's current access key; kept in memory only.
-    @ObservationIgnored private var accessToken: MailAccessToken?
+    /// Valid access keys of the signed-in account, renewed on demand.
+    @ObservationIgnored private let accessKeys: MailAccessKeys
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private var prefetchTask: Task<Void, Never>?
@@ -163,6 +170,11 @@ final class EmailService {
 
     init() {
         let signIn = signIn
+        let keychain = MailKeychain()
+        self.keychain = keychain
+        accessKeys = MailAccessKeys(keychain: keychain) { provider, refreshToken in
+            try await signIn.refresh(provider: provider, refreshToken: refreshToken)
+        }
         let port = MailSetupSignIn(
             isAvailable: { $0.signInProvider?.isSignInCapable ?? false },
             start: { provider, hint in
@@ -206,7 +218,6 @@ final class EmailService {
             log.error("keychain write failed: \(error.localizedDescription, privacy: .public)")
             return false
         }
-        accessToken = nil
         adopt(newConfig)
         return true
     }
@@ -219,27 +230,31 @@ final class EmailService {
         var newConfig = newConfig
         newConfig.auth = .signIn
         do {
-            try keychain.setSignInKey(result.refreshToken, for: newConfig.email)
+            try accessKeys.store(result, for: newConfig.email)
         } catch {
             log.error("keychain write failed: \(error.localizedDescription, privacy: .public)")
             return false
         }
-        accessToken = result.accessToken
         adopt(newConfig)
         return true
     }
 
     private func adopt(_ newConfig: EmailAccountConfig) {
+        // Signing in again to the same mailbox: the letters on screen stay.
+        let isSameMailbox = config?.email == newConfig.email && config?.imapHost == newConfig.imapHost
         // However the account was added, setup in the module is over.
         setup.cancel()
         dropSessions()
         idleSupported = nil
         config = newConfig
         isPasswordMissing = false
+        isSignedOut = false
         if let data = try? JSONEncoder().encode(newConfig) {
             defaults.set(data, forKey: EmailAccountConfig.defaultsKey)
         }
-        resetLists()
+        if !isSameMailbox {
+            resetLists()
+        }
         log.info("account saved host=\(newConfig.imapHost, privacy: .public) auth=\(newConfig.auth.rawValue, privacy: .public)")
         startPolling()
         refresh()
@@ -251,15 +266,28 @@ final class EmailService {
         setup.begin(from: config)
     }
 
+    /// "Sign in again": straight to the provider's page for the connected
+    /// address. The setup flow runs it, so the wait, Cancel and the reasons
+    /// are the same as in setup; the inbox stays on screen meanwhile.
+    func signInAgain() {
+        guard needsSignInAgain else { return }
+        if !setup.isActive {
+            setup.begin(from: config)
+        }
+        Task { await setup.signIn() }
+    }
+
     func removeAccount() {
         guard !isDemo else { return }
         if let config {
-            keychain.removeAll(for: config.email)
+            // Password and sign-in key alike.
+            accessKeys.forget(config.email)
         }
-        accessToken = nil
+        setup.cancel()
         dropSessions()
         config = nil
         isPasswordMissing = false
+        isSignedOut = false
         defaults.removeObject(forKey: EmailAccountConfig.defaultsKey)
         resetLists()
         openMessage = nil
@@ -396,8 +424,9 @@ final class EmailService {
     }
 
     /// What a fresh connection logs in with: the password, or a valid
-    /// access key, renewed first when the current one is about to run out.
-    private func currentCredential() async throws -> MailCredential {
+    /// access key (renewed first when it is about to run out). With the key
+    /// the server just refused as `rejected`, a renewed one.
+    private func currentCredential(rejected: MailCredential? = nil) async throws -> MailCredential {
         guard let config else { throw MailError.authFailed("No account") }
         switch config.auth {
         case .password:
@@ -406,30 +435,47 @@ final class EmailService {
             }
             return .password(password)
         case .signIn:
-            if let accessToken, accessToken.isValid(at: Date()) {
-                return .accessToken(accessToken.value)
+            guard let provider = EmailProvider(rawValue: config.presetID)?.signInProvider else {
+                throw MailSignInError.accessRevoked
             }
-            guard let provider = EmailProvider(rawValue: config.presetID)?.signInProvider,
-                  let refreshToken = keychain.signInKey(for: config.email)
-            else { throw MailSignInError.accessRevoked }
-            let renewal = try await signIn.refresh(provider: provider, refreshToken: refreshToken)
-            if let rotated = renewal.refreshToken {
-                try? keychain.setSignInKey(rotated, for: config.email)
+            let token: MailAccessToken
+            if case .accessToken(let refused)? = rejected {
+                token = try await accessKeys.renewedAccessToken(for: config.email, provider: provider, rejected: refused)
+            } else {
+                token = try await accessKeys.accessToken(for: config.email, provider: provider)
             }
-            accessToken = renewal.accessToken
-            return .accessToken(renewal.accessToken.value)
+            return .accessToken(token.value)
         }
     }
 
+    /// Whether `error` says access is gone for good; if so the account is
+    /// now signed out. Everything else (the network above all) is the usual
+    /// connection failure and is tried again.
+    @discardableResult
+    private func noteSignedOut(by error: Error) -> Bool {
+        guard case MailSignInError.accessRevoked = error, config?.auth == .signIn else { return false }
+        enterSignedOut()
+        return true
+    }
+
+    private func enterSignedOut() {
+        if !isSignedOut {
+            log.info("signed out: access refused by the provider")
+        }
+        isSignedOut = true
+        dropSessions()
+        connection = .failed(L10n.t(.mailSignedOut))
+    }
+
     private func makeSession() -> MailSession? {
-        guard !isDemo, let config, hasSecret else { return nil }
+        guard !isDemo, !isSignedOut, let config, hasSecret else { return nil }
         return MailSession(
             host: config.imapHost,
             port: config.imapPort,
             user: config.email,
-            credentialSource: { [weak self] in
+            credentialSource: { [weak self] rejected in
                 guard let self else { throw MailError.connectionClosed }
-                return try await self.currentCredential()
+                return try await self.currentCredential(rejected: rejected)
             }
         )
     }
@@ -466,10 +512,16 @@ final class EmailService {
     }
 
     func refresh() {
-        guard !isDemo, refreshTask == nil, config != nil else { return }
+        guard !isDemo, refreshTask == nil, let config else { return }
+        // Asking again would only be refused again: wait for "Sign in again".
+        guard !isSignedOut else { return }
         guard hasSecret else {
-            isPasswordMissing = true
-            connection = .failed("No password in Keychain")
+            if config.auth == .signIn {
+                enterSignedOut()
+            } else {
+                isPasswordMissing = true
+                connection = .failed("No password in Keychain")
+            }
             return
         }
         isPasswordMissing = false
@@ -520,8 +572,9 @@ final class EmailService {
                 self.startIdling()
             } catch {
                 guard let self, !Task.isCancelled else { return }
-                self.connection = .failed(error.localizedDescription)
                 self.log.error("refresh failed: \(error.localizedDescription, privacy: .public)")
+                guard !self.noteSignedOut(by: error) else { return }
+                self.connection = .failed(error.localizedDescription)
             }
         }
     }
@@ -760,6 +813,7 @@ final class EmailService {
                 guard let self else { return }
                 self.searchResults = []
                 self.log.error("search failed: \(error.localizedDescription, privacy: .public)")
+                self.noteSignedOut(by: error)
             }
             self?.isSearching = false
         }
@@ -908,6 +962,7 @@ final class EmailService {
             } catch {
                 // Leave bodyPlain nil so the next open (or prefetch) retries.
                 self?.log.error("body load failed: \(error.localizedDescription, privacy: .public)")
+                self?.noteSignedOut(by: error)
             }
             self?.isLoadingBody = false
         }
@@ -1103,7 +1158,13 @@ final class EmailService {
             do {
                 guard let credential = try await self?.currentCredential() else { return }
                 try await client.connect()
-                try await client.login(user: config.email, credential: credential)
+                do {
+                    try await client.login(user: config.email, credential: credential)
+                } catch MailError.authFailed where credential.isAccessToken {
+                    // As on IMAP: a refused key is renewed once and retried.
+                    guard let renewed = try await self?.currentCredential(rejected: credential) else { return }
+                    try await client.login(user: config.email, credential: renewed)
+                }
                 try await client.send(mail)
                 await client.quit()
                 guard let self else { return }
@@ -1115,7 +1176,7 @@ final class EmailService {
                 await client.quit()
                 guard let self else { return }
                 self.isSending = false
-                self.sendError = error.localizedDescription
+                self.sendError = self.noteSignedOut(by: error) ? L10n.t(.mailSignedOut) : error.localizedDescription
                 self.log.error("send failed: \(error.localizedDescription, privacy: .public)")
             }
         }
