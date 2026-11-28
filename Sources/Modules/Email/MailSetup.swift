@@ -343,15 +343,8 @@ final class MailSetupFlow {
         }
     }
 
-    /// The provider does not tell the address (Yandex), so the sign-in
-    /// route asks for it before the button.
-    var signInNeedsAddress: Bool {
-        draft.provider.signInProvider?.addressSource == .loginHint
-    }
-
     var canSignIn: Bool {
         guard route == .signIn, routes.contains(.signIn) else { return false }
-        if signInNeedsAddress, !draft.config.email.contains("@") { return false }
         switch phase {
         case .editing, .failed: return true
         case .idle, .connecting, .waitingForBrowser: return false

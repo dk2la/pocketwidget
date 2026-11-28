@@ -35,6 +35,14 @@ targets:
         SUPublicEDKey: UGjt//S00q5DK/MpoFjPEGxmvvIHk/KvveXXAm7Lxjo=
         SUEnableAutomaticChecks: true
         SUScheduledCheckInterval: 86400
+        # Mail sign-in identifiers. The values come from the gitignored
+        # Support/MailSignIn.local.xcconfig, which the release workflow
+        # writes from the MAIL_* repository secrets. Empty means sign-in off.
+        PocketMailGoogleClientID: $(POCKET_MAIL_GOOGLE_CLIENT_ID)
+        PocketMailGoogleClientSecret: $(POCKET_MAIL_GOOGLE_CLIENT_SECRET)
+        PocketMailMicrosoftClientID: $(POCKET_MAIL_MICROSOFT_CLIENT_ID)
+        PocketMailYandexClientID: $(POCKET_MAIL_YANDEX_CLIENT_ID)
+        PocketMailYandexClientSecret: $(POCKET_MAIL_YANDEX_CLIENT_SECRET)
         NSHumanReadableCopyright: "© 2026 Danila Kozlov"
         NSAppleEventsUsageDescription: "Pocket controls your music players (Spotify, Apple Music) to show and manage playback from the widget."
         NSCalendarsUsageDescription: "Pocket shows your upcoming events in the widget."

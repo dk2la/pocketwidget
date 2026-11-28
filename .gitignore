@@ -14,6 +14,8 @@ xcuserdata/
 
 # Local signing identity (see Support/Signing.xcconfig)
 Support/Signing.local.xcconfig
+# Mail sign-in identifiers (see Support/Signing.xcconfig)
+Support/MailSignIn.local.xcconfig
 
 # macOS
 .DS_Store

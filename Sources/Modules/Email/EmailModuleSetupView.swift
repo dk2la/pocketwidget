@@ -216,20 +216,6 @@ struct MailSignInChoiceFields: View {
 
     var body: some View {
         let provider = flow.draft.provider
-        // Yandex does not tell Pocket the address: it is asked first.
-        if flow.signInNeedsAddress {
-            switch place {
-            case .module:
-                SetupLine {
-                    TextField(L10n.t(.mailAddress), text: Bindable(flow).draft.email)
-                }
-                .background(Theme.cardFill, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
-            case .settings:
-                SetupFieldRow(title: L10n.t(.mailAddress)) {
-                    TextField("name@yandex.ru", text: Bindable(flow).draft.email)
-                }
-            }
-        }
         if flow.routes.contains(.signIn) {
             MailSignInButton(
                 label: L10n.f(.mailSignInWith, provider.signInName),

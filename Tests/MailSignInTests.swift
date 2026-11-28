@@ -70,6 +70,7 @@ final class MailSignInTests: XCTestCase {
         timeout: Duration = .seconds(10),
         status: Int = 200,
         body: String = MailSignInTests.tokenJSON,
+        userInfo: String? = nil,
         offline: Bool = false
     ) -> MailSignIn {
         MailSignIn(browser: FakeBrowser(answer: answer, recorder: recorder), timeout: timeout, transport: { request in
@@ -78,7 +79,8 @@ final class MailSignInTests: XCTestCase {
             guard let url = request.url,
                   let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: nil)
             else { throw URLError(.badURL) }
-            return (Data(body.utf8), response)
+            let answer = request.url?.host == "login.yandex.ru" ? userInfo ?? body : body
+            return (Data(answer.utf8), response)
         })
     }
 
@@ -298,22 +300,33 @@ final class MailSignInTests: XCTestCase {
         XCTAssertNil(EmailProvider.custom.signInProvider)
     }
 
-    func testYandexNeedsTheAddressUpFrontAndComesBackToItsRegisteredPort() async throws {
+    private static let yandexTokens = #"{"access_token": "y0_access", "expires_in": 31536000, "refresh_token": "1:refresh", "token_type": "bearer"}"#
+
+    func testYandexTellsTheAddressAfterSignInAndComesBackToItsRegisteredPort() async throws {
         let yandex = MailSignInProvider.yandex.withClientID("yandex-test")
         let recorder = Recorder()
-        await assertThrows(.addressUnknown) {
-            try await signIn(recorder: recorder).signIn(provider: yandex)
-        }
-
-        let body = #"{"access_token": "y0_access", "expires_in": 31536000, "refresh_token": "1:refresh", "token_type": "bearer"}"#
-        let result = try await signIn(recorder: recorder, body: body).signIn(provider: yandex, loginHint: "person@yandex.ru")
+        let info = #"{"id": "1", "login": "person", "default_email": "person@yandex.ru", "emails": ["person@yandex.ru"]}"#
+        let result = try await signIn(recorder: recorder, body: Self.yandexTokens, userInfo: info).signIn(provider: yandex)
 
         XCTAssertEqual(result.email, "person@yandex.ru")
         let page = FakeBrowser.query(of: try await firstPage(recorder))
         XCTAssertEqual(page["redirect_uri"], "http://127.0.0.1:47823/oauth/callback")
-        XCTAssertEqual(page["scope"], "mail:imap_full mail:smtp")
-        let exchange = try await firstRequest(recorder)
-        XCTAssertNil(Self.form(exchange)["client_secret"])
+        XCTAssertEqual(page["scope"], "mail:imap_full mail:smtp login:email")
+        XCTAssertNil(page["login_hint"])
+        let requests = await recorder.requests
+        XCTAssertEqual(requests.count, 2)
+        XCTAssertNil(Self.form(try XCTUnwrap(requests.first))["client_secret"])
+        let lookup = try XCTUnwrap(requests.last)
+        XCTAssertEqual(lookup.url?.absoluteString, "https://login.yandex.ru/info?format=json")
+        XCTAssertEqual(lookup.value(forHTTPHeaderField: "Authorization"), "OAuth y0_access")
+    }
+
+    func testYandexAnswerWithoutAnAddressIsAddressUnknown() async {
+        let yandex = MailSignInProvider.yandex.withClientID("yandex-test")
+        await assertThrows(.addressUnknown) {
+            try await signIn(recorder: Recorder(), body: Self.yandexTokens, userInfo: #"{"id": "1", "login": "person"}"#)
+                .signIn(provider: yandex)
+        }
     }
 
     func testAnswerWithoutAddressIsAddressUnknown() async {

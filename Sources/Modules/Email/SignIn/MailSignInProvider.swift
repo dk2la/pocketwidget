@@ -42,9 +42,10 @@ struct MailSignInProvider: Sendable, Equatable {
         /// else `preferred_username` (a work account's sign-in name, which
         /// is its address).
         case idToken
-        /// The provider will not say, so the caller supplies the address as
-        /// the login hint and it is taken as given.
-        case loginHint
+        /// From an account endpoint asked with the access key after the
+        /// exchange: Yandex ID's `login.yandex.ru/info`, its
+        /// `default_email` (needs the `login:email` permission).
+        case userInfo(URL)
     }
 
     let name: String
@@ -156,7 +157,8 @@ extension MailSignInProvider {
     ///   `http://127.0.0.1:47823/oauth/callback`;
     /// - `mail:imap_full` (read and delete) and `mail:smtp` are the mail
     ///   permissions, space-separated in `scope`;
-    /// - the address is not learned from Yandex, so the caller supplies it;
+    /// - `login:email` lets `login.yandex.ru/info?format=json` (header
+    ///   `Authorization: OAuth <key>`) tell the address, `default_email`;
     /// - renewal may hand out a new refresh key; `invalid_grant` means the
     ///   refresh key is dead, `unauthorized_client` that the app is
     ///   rejected or still waiting for moderation;
@@ -170,10 +172,10 @@ extension MailSignInProvider {
         clientSecret: MailSignInIdentifiers.yandexClientSecret.isEmpty ? nil : MailSignInIdentifiers.yandexClientSecret,
         authorizationURL: URL(string: "https://oauth.yandex.com/authorize")!,
         tokenURL: URL(string: "https://oauth.yandex.com/token")!,
-        scopes: ["mail:imap_full", "mail:smtp"],
+        scopes: ["mail:imap_full", "mail:smtp", "login:email"],
         authorizationParameters: ["force_confirm": "yes"],
         redirect: .fixedPort(host: "127.0.0.1", port: 47823, path: "/oauth/callback"),
-        addressSource: .loginHint
+        addressSource: .userInfo(URL(string: "https://login.yandex.ru/info?format=json")!)
     )
 }
 

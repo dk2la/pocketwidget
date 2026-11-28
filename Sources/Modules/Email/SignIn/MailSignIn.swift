@@ -122,8 +122,7 @@ actor MailSignIn {
     /// One attempt at a time: starting another cancels the one waiting.
     ///
     /// - Parameter loginHint: the address, if known. Pre-fills the
-    ///   provider's page; for a provider that does not tell the address
-    ///   (`.loginHint`) it is required and becomes the address.
+    ///   provider's page.
     /// - Parameter returnMessage: the line the browser shows once it is
     ///   done, in the app's language.
     func signIn(
@@ -133,9 +132,6 @@ actor MailSignIn {
     ) async throws -> MailSignInResult {
         guard provider.isSignInCapable else { throw MailSignInError.notSignInCapable }
         let hint = loginHint?.trimmingCharacters(in: .whitespaces) ?? ""
-        if provider.addressSource == .loginHint, hint.isEmpty {
-            throw MailSignInError.addressUnknown
-        }
         listener?.stop()
         let listener = LoopbackRedirectListener(redirect: provider.redirect, timeout: timeout, returnMessage: returnMessage)
         self.listener = listener
@@ -185,8 +181,8 @@ actor MailSignIn {
         }
         let email: String
         switch provider.addressSource {
-        case .loginHint:
-            email = hint
+        case let .userInfo(url):
+            email = try await address(at: url, provider: provider, accessKey: tokens.accessToken.value)
         case .idToken:
             guard let address = tokens.idToken.flatMap(Self.address(inIDToken:)) else {
                 throw MailSignInError.addressUnknown
@@ -251,6 +247,39 @@ actor MailSignIn {
         let query = components?.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         components?.percentEncodedQuery = query
         return components?.url ?? provider.authorizationURL
+    }
+
+    // MARK: - Account endpoint
+
+    private struct UserInfoAnswer: Decodable {
+        var defaultEmail: String?
+        var emails: [String]?
+    }
+
+    /// The address an account endpoint gives for the fresh access key.
+    private func address(at url: URL, provider: MailSignInProvider, accessKey: String) async throws -> String {
+        var request = URLRequest(url: url)
+        request.setValue("OAuth \(accessKey)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let data: Data
+        let response: HTTPURLResponse
+        do {
+            (data, response) = try await transport(request)
+        } catch {
+            log.error("\(provider.name, privacy: .public) account endpoint unreachable")
+            throw MailSignInError.unreachable
+        }
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        guard response.statusCode == 200, let answer = try? decoder.decode(UserInfoAnswer.self, from: data) else {
+            log.error("\(provider.name, privacy: .public) account endpoint answered \(response.statusCode)")
+            throw MailSignInError.addressUnknown
+        }
+        let candidates = [answer.defaultEmail] + (answer.emails ?? []).map(Optional.some)
+        guard let address = candidates.compactMap({ $0?.trimmingCharacters(in: .whitespaces) }).first(where: { $0.contains("@") }) else {
+            throw MailSignInError.addressUnknown
+        }
+        return address
     }
 
     // MARK: - Token endpoint
