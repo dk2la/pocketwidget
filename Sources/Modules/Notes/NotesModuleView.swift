@@ -139,7 +139,8 @@ struct NotesModuleView: View {
         L10n.age(since: note.modifiedAt, olderThanADay: dateFormatter)
     }
 
-    private static let dateFormatter: DateFormatter = {
+    /// Dates past a day, in the list and the trash.
+    static let dateFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateStyle = .medium
         formatter.timeStyle = .none
