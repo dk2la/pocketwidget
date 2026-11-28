@@ -3,9 +3,9 @@ import XCTest
 /// XOAUTH2 login of `IMAPClient` against the scripted transport. The
 /// expected lines below are shared with the SMTP and session tests.
 final class IMAPXOAuth2Tests: XCTestCase {
-    /// base64("user=d@example.com\x01auth=Bearer ya29.token\x01\x01"),
+    /// base64("user=d@example.com\x01auth=Bearer fake-token.token\x01\x01"),
     /// worked out by hand with `printf … | base64`.
-    static let xoauth2Initial = "dXNlcj1kQGV4YW1wbGUuY29tAWF1dGg9QmVhcmVyIHlhMjkudG9rZW4BAQ=="
+    static let xoauth2Initial = "dXNlcj1kQGV4YW1wbGUuY29tAWF1dGg9QmVhcmVyIGZha2UtdG9rZW4udG9rZW4BAQ=="
     /// Gmail's error continuation for a rejected key, base64 of
     /// {"status":"401","schemes":"Bearer","scope":"https://mail.google.com/"}.
     static let xoauth2ErrorChallenge = "eyJzdGF0dXMiOiI0MDEiLCJzY2hlbWVzIjoiQmVhcmVyIiwic2NvcGUiOiJodHRwczovL21haWwuZ29vZ2xlLmNvbS8ifQ=="
@@ -26,7 +26,7 @@ final class IMAPXOAuth2Tests: XCTestCase {
             status: "OK d@example.com authenticated (Success)"
         )
 
-        try await client.login(user: "d@example.com", credential: .accessToken("ya29.token"))
+        try await client.login(user: "d@example.com", credential: .accessToken("fake-token.token"))
 
         let written = await transport.written
         XCTAssertEqual(written, ["A1 AUTHENTICATE XOAUTH2 \(Self.xoauth2Initial)"])
@@ -44,7 +44,7 @@ final class IMAPXOAuth2Tests: XCTestCase {
         await transport.enqueueResponse(tag: "A1", status: "NO [AUTHENTICATIONFAILED] Invalid credentials (Failure)")
 
         do {
-            try await client.login(user: "d@example.com", credential: .accessToken("ya29.token"))
+            try await client.login(user: "d@example.com", credential: .accessToken("fake-token.token"))
             XCTFail("expected authFailed")
         } catch let MailError.authFailed(message) {
             XCTAssertEqual(message, "NO [AUTHENTICATIONFAILED] Invalid credentials (Failure)")

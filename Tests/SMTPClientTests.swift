@@ -22,7 +22,7 @@ final class SMTPClientTests: XCTestCase {
         let client = try await connectedClient(transport, auth: "LOGIN PLAIN XOAUTH2")
         await transport.enqueueLine("235 2.7.0 Accepted")
 
-        try await client.login(user: "d@example.com", credential: .accessToken("ya29.token"))
+        try await client.login(user: "d@example.com", credential: .accessToken("fake-token.token"))
 
         let lines = await authLines(transport)
         XCTAssertEqual(lines, ["AUTH XOAUTH2 \(IMAPXOAuth2Tests.xoauth2Initial)"])
@@ -38,7 +38,7 @@ final class SMTPClientTests: XCTestCase {
         await transport.enqueueLine("535 5.7.8 https://support.google.com/mail/?p=BadCredentials")
 
         do {
-            try await client.login(user: "d@example.com", credential: .accessToken("ya29.token"))
+            try await client.login(user: "d@example.com", credential: .accessToken("fake-token.token"))
             XCTFail("expected authFailed")
         } catch let MailError.authFailed(message) {
             XCTAssertTrue(message.hasPrefix("535-5.7.8 Username and Password not accepted."), message)

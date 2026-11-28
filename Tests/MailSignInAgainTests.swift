@@ -6,7 +6,7 @@ extension MailSetupFlowTests {
     private static let bob = MailSignInResult(
         email: "bob@gmail.com",
         refreshToken: "bobs-key",
-        accessToken: MailAccessToken(value: "ya29.bob", expiresAt: .distantFuture)
+        accessToken: MailAccessToken(value: "fake-token.bob", expiresAt: .distantFuture)
     )
 
     func testSigningInAgainChecksTheAddressWhateverSetupWasOpen() async {
