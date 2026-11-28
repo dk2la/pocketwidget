@@ -129,7 +129,7 @@ final class MailSignInTests: XCTestCase {
         let query = FakeBrowser.query(of: url)
         XCTAssertEqual(
             query["scope"],
-            "https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send offline_access openid email"
+            "https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send offline_access openid email profile"
         )
         XCTAssertEqual(URL(string: query["redirect_uri"] ?? "")?.host, "localhost")
         // A work account's id_token may carry only its sign-in name.

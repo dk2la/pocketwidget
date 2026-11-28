@@ -115,8 +115,11 @@ enum EmailProvider: String, CaseIterable, Identifiable {
         }
     }
 
-    /// Personal Outlook killed password auth for IMAP — warn up front.
-    var isPasswordAuthUnreliable: Bool { self == .outlook }
+    /// Mail setup offers an address and (app) password. Not for Outlook:
+    /// Microsoft has switched passwords off for mail, so only its sign-in
+    /// is offered. An Outlook account saved with a password before keeps
+    /// working as it is.
+    var offersPassword: Bool { self != .outlook }
 
     /// The provider's page for creating an app password; nil where there is
     /// no such page to send the user to.

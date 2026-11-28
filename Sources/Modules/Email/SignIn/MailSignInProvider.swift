@@ -114,7 +114,9 @@ extension MailSignInProvider {
     /// - the `common` tenant takes personal and work accounts alike;
     /// - IMAP is `https://outlook.office.com/IMAP.AccessAsUser.All`, SMTP is
     ///   `https://outlook.office.com/SMTP.Send`; `offline_access` gives the
-    ///   refresh key, `openid email` the address;
+    ///   refresh key, `openid email` the address. `profile` is what puts
+    ///   `preferred_username` into the id_token, for a work account whose
+    ///   token carries no `email`;
     /// - for `http://localhost` redirects the port is ignored when matching,
     ///   so `http://localhost` is registered and any port works. The port is
     ///   not ignored for `127.0.0.1`, hence `localhost` here. The listener
@@ -134,6 +136,7 @@ extension MailSignInProvider {
             "offline_access",
             "openid",
             "email",
+            "profile",
         ],
         authorizationParameters: ["prompt": "select_account"],
         redirect: .anyPort(host: "localhost", path: "/"),

@@ -38,12 +38,18 @@ struct EmailModuleSetupView: View {
         if flow.phase == .waitingForBrowser {
             MailSignInWaitingCard { flow.cancelSignIn() }
         } else {
-            MailSignInButton(
-                label: L10n.f(.mailSignInWith, provider.signInProvider?.name ?? provider.title),
-                busy: flow.phase == .connecting,
-                enabled: flow.canSignIn
-            ) {
-                Task { await flow.signIn() }
+            if flow.routes.contains(.signIn) {
+                MailSignInButton(
+                    label: L10n.f(.mailSignInWith, provider.signInProvider?.name ?? provider.title),
+                    busy: flow.phase == .connecting,
+                    enabled: flow.canSignIn
+                ) {
+                    Task { await flow.signIn() }
+                }
+            } else {
+                // Outlook in a build without Microsoft's identifier: a plain
+                // line, not a button that cannot work.
+                note(L10n.t(.mailSignInNotAvailable), color: Theme.textTertiary)
             }
             if provider == .gmail {
                 note(L10n.t(.mailGoogleUnverifiedNote), color: Theme.textTertiary)
@@ -71,9 +77,6 @@ struct EmailModuleSetupView: View {
     private var passwordForm: some View {
         let draft = Bindable(flow).draft
         let provider = flow.draft.provider
-        if provider.isPasswordAuthUnreliable {
-            note(L10n.t(.mailOutlookWarning), color: Theme.critical.opacity(0.9))
-        }
         VStack(spacing: 0) {
             SetupLine {
                 TextField(L10n.t(.mailAddress), text: draft.email)

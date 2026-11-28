@@ -165,7 +165,8 @@ struct MailSetupSignIn {
 /// A provider Pocket can sign in at offers two routes: its sign-in first
 /// (`route == .signIn`, the choice screen) and the password setup under it.
 /// The person picks; nothing switches route by itself. The clipboard is
-/// never watched on the sign-in route.
+/// never watched on the sign-in route. Outlook offers its sign-in only, and
+/// in a build without Microsoft's identifier nothing at all.
 @MainActor
 @Observable
 final class MailSetupFlow {
@@ -199,7 +200,7 @@ final class MailSetupFlow {
         didSet {
             guard draft != oldValue else { return }
             if draft.provider != oldValue.provider {
-                route = routes.first ?? .password
+                route = firstRoute
             }
             // The reason belongs to what was checked; an edit makes it stale.
             if case .failed = phase { phase = .editing }
@@ -251,7 +252,7 @@ final class MailSetupFlow {
         self.pollInterval = pollInterval
         self.signInPort = signIn
         self.probe = probe
-        route = routes.first ?? .password
+        route = firstRoute
     }
 
     var isActive: Bool { phase != .idle }
@@ -260,9 +261,15 @@ final class MailSetupFlow {
     /// screen. Sign-in only where this build has the provider's identifier.
     var routes: [Route] {
         let provider = draft.provider
-        guard provider.signInProvider != nil, signInPort.isAvailable(provider) else { return [.password] }
-        return [.signIn, .password]
+        var routes: [Route] = []
+        if provider.signInProvider != nil, signInPort.isAvailable(provider) { routes.append(.signIn) }
+        if provider.offersPassword { routes.append(.password) }
+        return routes
     }
+
+    /// Sign-in where none is offered: the choice screen then says that
+    /// sign-in is not available in this build.
+    private var firstRoute: Route { routes.first ?? .signIn }
 
     var canConnect: Bool {
         guard route == .password else { return false }
@@ -324,7 +331,7 @@ final class MailSetupFlow {
         expectedAddress = nil
         phase = .idle
         draft = MailSetupDraft()
-        route = routes.first ?? .password
+        route = firstRoute
         pickedUpPassword = nil
     }
 

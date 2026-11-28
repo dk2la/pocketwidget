@@ -369,6 +369,38 @@ extension MailSetupFlowTests {
         XCTAssertEqual(flow.routes, [.password])
     }
 
+    func testOutlookOffersSignInOnly() async {
+        signInProviders = [.outlook]
+        let flow = makeFlow()
+        flow.begin()
+        flow.select(.outlook)
+        XCTAssertEqual(flow.routes, [.signIn])
+        XCTAssertEqual(flow.route, .signIn)
+        XCTAssertTrue(flow.canSignIn)
+        flow.choose(.password)
+        XCTAssertEqual(flow.route, .signIn)
+        flow.draft.email = "ann@outlook.com"
+        flow.draft.password = "password"
+        XCTAssertFalse(flow.canConnect)
+        await flow.connect()
+        XCTAssertTrue(probed.isEmpty)
+    }
+
+    func testWithoutAnIdentifierOutlookOffersNothingToPress() async {
+        let flow = makeFlow()
+        flow.begin()
+        flow.select(.outlook)
+        XCTAssertEqual(flow.routes, [])
+        XCTAssertFalse(flow.canSignIn)
+        flow.draft.email = "ann@outlook.com"
+        flow.draft.password = "password"
+        XCTAssertFalse(flow.canConnect)
+        await flow.signIn()
+        await flow.connect()
+        XCTAssertTrue(signInStarts.isEmpty)
+        XCTAssertTrue(probed.isEmpty)
+    }
+
     func testChoosingThePasswordLeadsToThePasswordSetup() {
         signInProviders = [.gmail]
         let flow = makeFlow()
@@ -447,6 +479,27 @@ extension MailSetupFlowTests {
         XCTAssertEqual(signedInSaved.first?.0.imapHost, "imap.gmail.com")
         XCTAssertEqual(signedInSaved.first?.1.refreshToken, "refresh-key")
         XCTAssertTrue(saved.isEmpty)
+        XCTAssertFalse(flow.isActive)
+    }
+
+    func testOutlookSignInSavesASignedInOutlookAccount() async {
+        signInProviders = [.outlook]
+        signInOutcome = .success(MailSignInResult(
+            email: "ann@outlook.com",
+            refreshToken: "M.refresh",
+            accessToken: MailAccessToken(value: "EwB.access", expiresAt: .distantFuture)
+        ))
+        let flow = makeFlow()
+        flow.begin()
+        flow.select(.outlook)
+        await flow.signIn()
+
+        XCTAssertEqual(signInStarts.first?.0, .outlook)
+        XCTAssertEqual(probed.first?.1, .accessToken("EwB.access"))
+        XCTAssertEqual(signedInSaved.first?.0.email, "ann@outlook.com")
+        XCTAssertEqual(signedInSaved.first?.0.auth, .signIn)
+        XCTAssertEqual(signedInSaved.first?.0.presetID, "outlook")
+        XCTAssertEqual(signedInSaved.first?.0.imapHost, "outlook.office365.com")
         XCTAssertFalse(flow.isActive)
     }
 
@@ -539,6 +592,41 @@ extension MailSetupFlowTests {
         XCTAssertEqual(signInStarts.first?.1, "ann@gmail.com")
         XCTAssertEqual(signedInSaved.first?.0.email, "ann@gmail.com")
         XCTAssertFalse(flow.isActive)
+    }
+
+    func testOutlookSignsInAgainWithMicrosoft() async {
+        signInProviders = [.outlook]
+        signInOutcome = .success(MailSignInResult(
+            email: "ann@outlook.com",
+            refreshToken: "M.refresh",
+            accessToken: MailAccessToken(value: "EwB.access", expiresAt: .distantFuture)
+        ))
+        var draft = MailSetupDraft()
+        draft.select(.outlook)
+        draft.email = "ann@outlook.com"
+        var config = draft.config
+        config.auth = .signIn
+        let flow = makeFlow()
+        flow.begin(from: config)
+        XCTAssertEqual(flow.route, .signIn)
+        await flow.signIn()
+        XCTAssertEqual(signInStarts.first?.0, .outlook)
+        XCTAssertEqual(signInStarts.first?.1, "ann@outlook.com")
+        XCTAssertEqual(signedInSaved.first?.0.presetID, "outlook")
+        XCTAssertFalse(flow.isActive)
+    }
+
+    /// An Outlook account saved with a password before this release has no
+    /// password route to come back to: setup opens on the Microsoft sign-in.
+    func testAnOutlookPasswordAccountComesBackOnTheSignIn() {
+        signInProviders = [.outlook]
+        var draft = MailSetupDraft()
+        draft.select(.outlook)
+        draft.email = "ann@outlook.com"
+        let flow = makeFlow()
+        flow.begin(from: draft.config)
+        XCTAssertEqual(flow.route, .signIn)
+        XCTAssertFalse(flow.canConnect)
     }
 
     func testSigningInAgainAsAnotherMailboxIsRefusedAndNothingChanges() async {

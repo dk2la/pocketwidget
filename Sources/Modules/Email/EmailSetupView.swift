@@ -22,12 +22,6 @@ struct EmailSetupView: View {
                     )
                 )
             }
-            if draft.provider.isPasswordAuthUnreliable {
-                Text(L10n.t(.mailOutlookWarning))
-                    .font(Theme.subFont)
-                    .foregroundStyle(Theme.critical.opacity(0.9))
-                    .padding(.bottom, 8)
-            }
             Hairline(color: Palette.hairline)
             SetupFieldRow(title: L10n.t(.mailAddress)) {
                 TextField("name@example.com", text: $draft.email)
