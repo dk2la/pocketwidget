@@ -587,3 +587,94 @@ extension MailSetupFlowTests {
         XCTAssertEqual(signedInSaved.first?.0.email, "ann@gmail.com")
     }
 }
+
+/// Yandex: Pocket cannot learn the address from Yandex, so its sign-in asks
+/// for the address first, and a mailbox whose mail-client access is off
+/// says which settings to switch on.
+extension MailSetupFlowTests {
+    private static let yandexSignedIn = MailSignInResult(
+        email: "person@yandex.ru",
+        refreshToken: "1:refresh",
+        accessToken: MailAccessToken(value: "y0_access", expiresAt: .distantFuture)
+    )
+
+    func testYandexOffersSignInFirstAndAPasswordUnderIt() {
+        signInProviders = [.yandex]
+        let flow = makeFlow()
+        flow.begin()
+        flow.select(.yandex)
+        XCTAssertEqual(flow.routes, [.signIn, .password])
+        XCTAssertEqual(flow.route, .signIn)
+    }
+
+    func testWithoutAnIdentifierYandexOffersThePasswordOnly() {
+        let flow = makeFlow()
+        flow.begin()
+        flow.select(.yandex)
+        XCTAssertEqual(flow.routes, [.password])
+        XCTAssertFalse(flow.canSignIn)
+    }
+
+    func testYandexSignInAsksForTheAddressFirst() async {
+        signInProviders = [.yandex]
+        signInOutcome = .success(Self.yandexSignedIn)
+        let flow = makeFlow()
+        flow.begin()
+        flow.select(.yandex)
+        XCTAssertTrue(flow.signInNeedsAddress)
+        XCTAssertFalse(flow.canSignIn)
+        await flow.signIn()
+        XCTAssertTrue(signInStarts.isEmpty)
+
+        flow.draft.email = "person"
+        XCTAssertFalse(flow.canSignIn)
+        flow.draft.email = " person@yandex.ru "
+        XCTAssertTrue(flow.canSignIn)
+        await flow.signIn()
+        XCTAssertEqual(signInStarts.first?.0, .yandex)
+        XCTAssertEqual(signInStarts.first?.1, "person@yandex.ru")
+        XCTAssertEqual(signedInSaved.first?.0.email, "person@yandex.ru")
+        XCTAssertEqual(signedInSaved.first?.0.imapHost, "imap.yandex.com")
+        XCTAssertEqual(signedInSaved.first?.0.auth, .signIn)
+    }
+
+    func testGmailSignInDoesNotAskForTheAddress() {
+        signInProviders = [.gmail]
+        let flow = makeFlow()
+        flow.begin()
+        XCTAssertFalse(flow.signInNeedsAddress)
+        XCTAssertTrue(flow.canSignIn)
+    }
+
+    func testYandexMailboxThatRefusesTheKeySaysWhatToSwitchOn() async {
+        signInProviders = [.yandex]
+        signInOutcome = .success(Self.yandexSignedIn)
+        probeResult = .failure(MailError.authFailed("[AUTHENTICATIONFAILED] AUTHENTICATE Invalid credentials or IMAP is disabled"))
+        let flow = makeFlow()
+        flow.begin()
+        flow.select(.yandex)
+        flow.draft.email = "person@yandex.ru"
+        await flow.signIn()
+        XCTAssertTrue(signedInSaved.isEmpty)
+        XCTAssertEqual(flow.phase, .failed(.signInMailClientsOff))
+        XCTAssertEqual(flow.route, .signIn)
+        XCTAssertEqual(flow.draft.email, "person@yandex.ru")
+    }
+
+    func testSigningInAgainAtYandexUsesTheConnectedAddress() async {
+        signInProviders = [.yandex]
+        signInOutcome = .success(Self.yandexSignedIn)
+        var draft = MailSetupDraft()
+        draft.select(.yandex)
+        draft.email = "person@yandex.ru"
+        var config = draft.config
+        config.auth = .signIn
+        let flow = makeFlow()
+        flow.begin(from: config)
+        XCTAssertEqual(flow.route, .signIn)
+        XCTAssertTrue(flow.canSignIn)
+        await flow.signIn()
+        XCTAssertEqual(signInStarts.first?.1, "person@yandex.ru")
+        XCTAssertEqual(signedInSaved.count, 1)
+    }
+}
