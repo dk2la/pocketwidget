@@ -14,6 +14,9 @@ struct NotesTrashView: View {
             NotesNotice(text: store.lastError)
             if !store.trashedNotes.isEmpty {
                 HStack {
+                    ModuleButton(label: L10n.t(.notesShowInFinder), systemName: "folder", height: Theme.inputHeight) {
+                        store.revealTrash()
+                    }
                     Spacer(minLength: 0)
                     ModuleButton(
                         label: L10n.t(.notesEmptyTrash),
