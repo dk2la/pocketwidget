@@ -24,7 +24,8 @@ final class AppUpdater {
     private let driverDelegate: UpdateDriverDelegate
     private let controller: SPUStandardUpdaterController
 
-    init(windowYield: UpdateWindowYield = UpdateWindowYield()) {
+    init() {
+        let windowYield = UpdateWindowYield(escapeKey: .live { $0 is FloatingPanel })
         self.windowYield = windowYield
         driverDelegate = UpdateDriverDelegate(windowYield: windowYield)
         controller = SPUStandardUpdaterController(

@@ -14,18 +14,23 @@ final class UpdateWindowYield {
     private let hold: PanelHold
     private let timeout: Duration
     private let activate: @MainActor () -> Void
+    private let escapeKey: EscapeKeyMonitor
     private var current: PanelHold.Yield?
+    private var watchingEscape = false
 
     /// `activate` brings Pocket forward so the update window becomes key and
-    /// takes Esc and Return.
+    /// takes Esc and Return. `escapeKey` is watched from the first show until
+    /// the session finishes.
     init(
         hold: PanelHold = .shared,
         timeout: Duration = PanelHold.defaultYieldTimeout,
-        activate: @escaping @MainActor () -> Void = { NSApp.activate(ignoringOtherApps: true) }
+        activate: @escaping @MainActor () -> Void = { NSApp.activate(ignoringOtherApps: true) },
+        escapeKey: EscapeKeyMonitor = .off
     ) {
         self.hold = hold
         self.timeout = timeout
         self.activate = activate
+        self.escapeKey = escapeKey
     }
 
     /// An update window is about to show.
@@ -34,13 +39,22 @@ final class UpdateWindowYield {
         if current.map(hold.isOpen) != true {
             current = hold.beginYield(timeout: timeout)
         }
+        if !watchingEscape {
+            escapeKey.install()
+            watchingEscape = true
+        }
         activate()
     }
 
     /// The update session ended; every window it showed is gone.
     func sessionDidFinish() {
-        guard let current else { return }
-        hold.end(current)
-        self.current = nil
+        if let current {
+            hold.end(current)
+            self.current = nil
+        }
+        if watchingEscape {
+            escapeKey.remove()
+            watchingEscape = false
+        }
     }
 }

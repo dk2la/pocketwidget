@@ -61,4 +61,20 @@ final class UpdateWindowYieldTests: XCTestCase {
         yield.sessionDidFinish()
         XCTAssertFalse(hold.isYielding)
     }
+
+    func testEscIsWatchedOnlyWhileAnUpdateWindowIsUp() {
+        var installed = 0
+        var removed = 0
+        let escape = EscapeKeyMonitor(install: { installed += 1 }, remove: { removed += 1 })
+        let yield = UpdateWindowYield(hold: PanelHold(), activate: {}, escapeKey: escape)
+        yield.sessionDidFinish()
+        XCTAssertEqual(removed, 0, "nothing to remove before a show")
+        yield.windowWillShow()
+        yield.windowWillShow()
+        XCTAssertEqual(installed, 1, "one monitor per session")
+        yield.sessionDidFinish()
+        XCTAssertEqual(removed, 1)
+        yield.windowWillShow()
+        XCTAssertEqual(installed, 2, "the next session watches Esc again")
+    }
 }
