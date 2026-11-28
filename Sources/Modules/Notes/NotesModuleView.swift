@@ -18,9 +18,10 @@ struct NotesModuleView: View {
             }
         }
         .overlay(alignment: .bottom) {
-            // Above the capture or action bar, so its buttons stay usable.
+            // Exactly over the Trash row, above the capture or action bar:
+            // the bar's height (ComposerBar's minimum) plus the list spacing.
             NotesUndoToast(store: store)
-                .padding(.bottom, Theme.inputHeight + 10)
+                .padding(.bottom, Theme.inputHeight + 6 + 10)
         }
         .animation(.snappy(duration: 0.3), value: store.pendingUndo?.serial)
     }

@@ -19,7 +19,7 @@ final class NotesStoreTests: XCTestCase {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         trashRoot = FileManager.default.temporaryDirectory
             .appendingPathComponent(suiteName + "-support", isDirectory: true)
-            .appendingPathComponent(".pocketNotesTrash", isDirectory: true)
+            .appendingPathComponent("pocketNotesTrash", isDirectory: true)
         clock = FakeClock(Date())
         systemTrash = FakeSystemTrash()
     }
@@ -103,6 +103,22 @@ final class NotesStoreTests: XCTestCase {
         store.setFolder(folder)
         await store.reload()
         XCTAssertEqual(store.trashedNotes.map(\.title), ["A"])
+    }
+
+    func testTheHiddenTrashNextToItMovesIntoTheVisibleOne() async throws {
+        let note = folder.appendingPathComponent("Work/Old.md")
+        let hiddenTrash = NotesTrash(root: trashRoot.deletingLastPathComponent()
+            .appendingPathComponent(".pocketNotesTrash", isDirectory: true))
+        let old = hiddenTrash.location(for: note)
+        try FileManager.default.createDirectory(at: old.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try "old".write(to: old, atomically: true, encoding: .utf8)
+        let store = await makeStore()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: hiddenTrash.root.path))
+        XCTAssertTrue(inTrash("Work/Old.md"))
+        XCTAssertEqual(trashRoot.lastPathComponent, "pocketNotesTrash")
+        XCTAssertEqual(NotesTrash.standard.root.lastPathComponent, "pocketNotesTrash", "visible: no leading dot")
+        store.restore(try XCTUnwrap(store.trashedNotes.first))
+        XCTAssertTrue(exists("Work/Old.md"))
     }
 
     func testATrashLeftInTheNotesFolderMovesToThePocketTrash() async throws {

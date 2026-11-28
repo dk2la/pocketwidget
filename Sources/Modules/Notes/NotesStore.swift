@@ -60,7 +60,7 @@ final class NotesStore {
     /// Folders never worth walking: Obsidian internals, its trash, a Pocket
     /// trash left by a development build, JS deps. Hidden ones are skipped anyway; these are explicit.
     @ObservationIgnored nonisolated private static let skippedDirectories: Set<String> = [
-        ".obsidian", ".trash", NotesTrash.folderName, "node_modules",
+        ".obsidian", ".trash", NotesTrash.legacyFolderName, "node_modules",
     ]
     @ObservationIgnored private static let conflictStamp = DateFormatter(format: "yyyy-MM-dd HH.mm")
 
