@@ -737,6 +737,7 @@ extension NotesStore {
         if moves.isEmpty {
             NotesTrash.removeIfEmpty(target)
         } else {
+            noteLocalChange()
             offerUndo(.grouped, moves: moves, createdFolder: target)
             rescan()
         }
