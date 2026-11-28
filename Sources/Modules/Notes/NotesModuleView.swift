@@ -18,7 +18,9 @@ struct NotesModuleView: View {
             }
         }
         .overlay(alignment: .bottom) {
+            // Above the capture or action bar, so its buttons stay usable.
             NotesUndoToast(store: store)
+                .padding(.bottom, Theme.inputHeight + 10)
         }
         .animation(.snappy(duration: 0.3), value: store.pendingUndo?.serial)
     }
