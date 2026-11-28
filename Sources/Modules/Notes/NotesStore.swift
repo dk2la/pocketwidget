@@ -304,8 +304,11 @@ final class NotesStore {
         rescan()
     }
 
+    /// Straight from the file system: `URL` resource values are cached per
+    /// instance, so a URL read before our own write would report the old
+    /// date and make that write look like an external edit.
     nonisolated private static func mtime(_ url: URL) -> Date? {
-        (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+        (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
     }
 
     private static func read(_ url: URL) -> String {
@@ -522,6 +525,15 @@ extension NotesStore {
         isShowingTrash = false
     }
 
+    /// Opens the trash folder in Finder. The way out when macOS refuses
+    /// the move to its Trash, as it does for notes in a Documents folder
+    /// synced to iCloud Drive (Cocoa error 513).
+    func revealTrash() {
+        let trash = NotesTrash.folder(in: folderURL)
+        guard FileManager.default.fileExists(atPath: trash.path) else { return }
+        NSWorkspace.shared.open(trash)
+    }
+
     /// Reverses the last delete or group move, back to the exact paths; a
     /// path taken since gets a free name.
     func undo() {
@@ -567,13 +579,13 @@ extension NotesStore {
 
     /// To the macOS Trash: gone from Pocket, still in Finder.
     func deleteForever(_ item: TrashedNote) {
-        lastError = sendToSystemTrash([item]).isEmpty ? nil : L10n.f(.notesDeleteFailed, item.title)
+        lastError = sendToSystemTrash([item]).isEmpty ? nil : L10n.f(.notesSystemTrashFailed, item.title)
         afterTrashChange()
     }
 
     func emptyTrash() {
         let failed = sendToSystemTrash(trashedNotes)
-        lastError = failed.isEmpty ? nil : L10n.f(.notesDeleteFailed, failed.map(\.title).joined(separator: ", "))
+        lastError = failed.isEmpty ? nil : L10n.f(.notesSystemTrashFailed, failed.map(\.title).joined(separator: ", "))
         afterTrashChange()
     }
 

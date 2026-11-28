@@ -120,7 +120,7 @@ enum L10nKey {
     // Notes
     case notesEmptyTitle, notesEmptySub, notesQuickPlaceholder, notesNew
     case notesFolder, notesChange, notesContinue
-    case notesDeleteFailed, notesUndoFailed, notesRestoreFailed
+    case notesDeleteFailed, notesUndoFailed, notesRestoreFailed, notesSystemTrashFailed, notesShowInFinder
     case notesMovedToTrash, notesMovedCountToTrash, notesMovedCountToGroup, notesUndo
     case notesTrash, notesRestore, notesDeleteForever, notesEmptyTrash, notesTrashEmpty, notesDeletedAgo
 
@@ -330,6 +330,8 @@ enum L10nKey {
         case .notesNew: return ["New", "Новая", "Nouvelle", "Nueva", "新建", "Nova", "Neu", "Nuova", "新規", "새로 만들기"]
         case .notesFolder: return ["Notes folder", "Папка заметок", "Dossier des notes", "Carpeta de notas", "备忘录文件夹", "Pasta de notas", "Notizen-Ordner", "Cartella note", "メモフォルダ", "메모 폴더"]
         case .notesDeleteFailed: return ["Could not delete: %@", "Не удалось удалить: %@", "Suppression impossible : %@", "No se pudo eliminar: %@", "无法删除：%@", "Não foi possível apagar: %@", "Löschen nicht möglich: %@", "Impossibile eliminare: %@", "削除できませんでした：%@", "삭제할 수 없음: %@"]
+        case .notesSystemTrashFailed: return ["macOS would not move %@ to its Trash — use Show in Finder", "macOS не перенёс %@ в Корзину — откройте в Finder", "macOS n'a pas placé %@ dans sa corbeille — ouvrez-la dans le Finder", "macOS no movió %@ a su Papelera: ábrela en el Finder", "macOS 未能将 %@ 移到废纸篓 — 请在访达中打开", "O macOS não moveu %@ para o Lixo — abra no Finder", "macOS hat %@ nicht in den Papierkorb gelegt — im Finder öffnen", "macOS non ha spostato %@ nel Cestino: aprilo nel Finder", "macOS が %@ をゴミ箱に移動できませんでした — Finderで開いてください", "macOS가 %@을(를) 휴지통으로 옮기지 못함 — Finder에서 여세요"]
+        case .notesShowInFinder: return ["Show in Finder", "Показать в Finder", "Afficher dans le Finder", "Mostrar en el Finder", "在访达中显示", "Mostrar no Finder", "Im Finder zeigen", "Mostra nel Finder", "Finderで表示", "Finder에서 보기"]
         case .notesUndoFailed: return ["Could not undo — some notes are still in the trash", "Не удалось отменить — часть заметок осталась в корзине", "Annulation impossible — des notes sont encore dans la corbeille", "No se pudo deshacer: algunas notas siguen en la papelera", "无法撤销 — 部分笔记仍在废纸篓中", "Não foi possível anular — algumas notas continuam no lixo", "Rückgängig nicht möglich — einige Notizen liegen noch im Papierkorb", "Impossibile annullare: alcune note sono ancora nel cestino", "取り消せませんでした — 一部のメモはゴミ箱に残っています", "실행 취소할 수 없음 — 일부 메모가 휴지통에 남아 있습니다"]
         case .notesRestoreFailed: return ["Could not restore: %@", "Не удалось восстановить: %@", "Restauration impossible : %@", "No se pudo restaurar: %@", "无法恢复：%@", "Não foi possível restaurar: %@", "Wiederherstellen nicht möglich: %@", "Impossibile ripristinare: %@", "復元できませんでした：%@", "복원할 수 없음: %@"]
         case .notesMovedToTrash: return ["Moved to trash", "Перемещено в корзину", "Placée dans la corbeille", "Movida a la papelera", "已移到废纸篓", "Movida para o lixo", "In den Papierkorb gelegt", "Spostata nel cestino", "ゴミ箱に移動しました", "휴지통으로 이동함"]
