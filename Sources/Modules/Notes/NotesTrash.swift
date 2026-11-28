@@ -98,6 +98,10 @@ struct NotesTrash: Sendable {
     }
 
     /// Moves `source` to `target`, or to the first free name next to it.
+    /// The moved file is never left hidden: iCloud Drive flags files inside
+    /// a hidden folder (a trash in a synced notes folder) as hidden, the
+    /// flag travels with the file, and a hidden note is invisible to
+    /// Pocket, Finder and Obsidian alike.
     @discardableResult
     static func move(_ source: URL, to target: URL) throws -> URL {
         let fileManager = FileManager.default
@@ -105,8 +109,11 @@ struct NotesTrash: Sendable {
             at: target.deletingLastPathComponent(),
             withIntermediateDirectories: true
         )
-        let free = NoteNaming.uniqueURL(for: target)
+        var free = NoteNaming.uniqueURL(for: target)
         try fileManager.moveItem(at: source, to: free)
+        var visible = URLResourceValues()
+        visible.isHidden = false
+        try? free.setResourceValues(visible)
         return free
     }
 
