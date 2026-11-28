@@ -231,6 +231,15 @@ final class NotesStoreTests: XCTestCase {
         XCTAssertNil(store.lastError)
     }
 
+    func testTrashActionsRetireTheUndoToast() async throws {
+        try makeNote("A.md")
+        let store = await makeStore()
+        store.delete(try XCTUnwrap(store.notes.first))
+        store.restore(try XCTUnwrap(store.trashedNotes.first))
+        XCTAssertNil(store.pendingUndo, "the note it would undo has moved on")
+        XCTAssertTrue(exists("A.md"))
+    }
+
     func testRestoreIntoATakenNamePicksAFreeOne() async throws {
         try makeNote("Plan.md", text: "old")
         let store = await makeStore()

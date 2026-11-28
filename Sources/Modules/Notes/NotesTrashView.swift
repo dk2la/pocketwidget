@@ -14,6 +14,9 @@ struct NotesTrashView: View {
             NotesNotice(text: store.lastError)
             if !store.trashedNotes.isEmpty {
                 HStack {
+                    ModuleButton(label: L10n.t(.notesShowInFinder), systemName: "folder", height: Theme.inputHeight) {
+                        store.revealTrash()
+                    }
                     Spacer(minLength: 0)
                     ModuleButton(
                         label: L10n.t(.notesEmptyTrash),
@@ -47,6 +50,8 @@ struct NotesTrashView: View {
     }
 }
 
+/// One trashed note: title, when it was deleted and from which folder,
+/// Restore and Delete forever.
 private struct TrashedNoteRow: View {
     let item: TrashedNote
     let isLast: Bool
@@ -86,17 +91,10 @@ private struct TrashedNoteRow: View {
 
     /// "deleted 5 min · Work" — the folder only when it is not the root.
     private var subtitle: String {
-        let deleted = L10n.f(.notesDeletedAgo, L10n.age(since: item.trashedAt, olderThanADay: Self.dateFormatter))
+        let deleted = L10n.f(.notesDeletedAgo, L10n.age(since: item.trashedAt, olderThanADay: NotesModuleView.dateFormatter))
         let folder = (item.originPath as NSString).deletingLastPathComponent
         return folder.isEmpty ? deleted : "\(deleted) · \(folder.replacingOccurrences(of: "/", with: " / "))"
     }
-
-    private static let dateFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .none
-        return formatter
-    }()
 }
 
 /// "Trash (N)" at the bottom of the notes list; hidden while it is empty.
@@ -123,70 +121,6 @@ struct NotesTrashRow: View {
                 .cardRow()
             }
             .buttonStyle(PressableStyle())
-        }
-    }
-}
-
-/// "Moved to trash · Undo" after a delete, for about four seconds. A new
-/// step replaces it; the store keeps the step it can undo.
-struct NotesUndoToast: View {
-    var store: NotesStore
-
-    static let lifetime: Duration = .seconds(4)
-
-    var body: some View {
-        if let step = store.pendingUndo {
-            HStack(spacing: 10) {
-                Text(message(for: step))
-                    .font(Theme.subFont)
-                    .foregroundStyle(Theme.textPrimary)
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-                Button {
-                    withAnimation(.snappy(duration: 0.3)) { store.undo() }
-                } label: {
-                    Text(L10n.t(.notesUndo))
-                        .font(Theme.subFont)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(Theme.accent)
-                }
-                .buttonStyle(PressableStyle())
-            }
-            .padding(.horizontal, 14)
-            .frame(height: 34)
-            .background(Theme.sheetFill, in: Capsule())
-            .overlay(Capsule().stroke(Theme.hairline, lineWidth: 1))
-            .transition(.move(edge: .bottom).combined(with: .opacity))
-            .task(id: step.serial) {
-                try? await Task.sleep(for: Self.lifetime)
-                guard !Task.isCancelled else { return }
-                withAnimation(.easeOut(duration: 0.2)) { store.dismissUndo(step) }
-            }
-        }
-    }
-
-    private func message(for step: NotesUndo) -> String {
-        switch step.kind {
-        case .trashed:
-            step.count == 1 ? L10n.t(.notesMovedToTrash) : L10n.f(.notesMovedCountToTrash, step.count)
-        case .grouped:
-            L10n.f(.notesMovedCountToGroup, step.count)
-        }
-    }
-}
-
-/// A failed action or a conflict diversion, under the list or the editor.
-struct NotesNotice: View {
-    let text: String?
-
-    var body: some View {
-        if let text {
-            Text(text)
-                .font(Theme.captionFont)
-                .foregroundStyle(Theme.textSecondary)
-                .lineLimit(2)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .transition(.opacity)
         }
     }
 }

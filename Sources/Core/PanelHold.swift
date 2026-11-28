@@ -72,6 +72,11 @@ final class PanelHold {
         update { $0.endYield(yield.id) }
     }
 
+    /// False once the yield has ended, by its owner or at its timeout.
+    func isOpen(_ yield: Yield) -> Bool {
+        ledger.isYieldOpen(yield.id)
+    }
+
     func yielding<T>(
         timeout: Duration = PanelHold.defaultYieldTimeout,
         _ work: @MainActor () async -> T
@@ -131,6 +136,10 @@ struct HoldLedger {
         lastID += 1
         yieldDeadlines[lastID] = now + timeout
         return lastID
+    }
+
+    func isYieldOpen(_ id: Int) -> Bool {
+        yieldDeadlines[id] != nil
     }
 
     mutating func endYield(_ id: Int) {

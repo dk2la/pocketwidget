@@ -22,6 +22,14 @@ struct NotesModuleView: View {
         }
         .animation(.snappy(duration: 0.3), value: store.pendingUndo?.serial)
     }
+
+    /// Dates past a day, in the list and the trash.
+    static let dateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .none
+        return formatter
+    }()
 }
 
 /// Inline Markdown editor: editable title (rename on commit), body with

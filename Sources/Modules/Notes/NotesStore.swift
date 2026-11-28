@@ -50,6 +50,10 @@ final class NotesStore {
     @ObservationIgnored private var scanInFlight = false
     @ObservationIgnored private var rescanRequested = false
     @ObservationIgnored private var undoSerial = 0
+    /// Bumped by every change Pocket makes to the folder itself. A walk
+    /// that started before one is stale: it could bring back a note just
+    /// moved, so it is dropped for a fresh walk.
+    @ObservationIgnored private var localChanges = 0
     @ObservationIgnored private static let folderKey = "settings.notes.folder"
     @ObservationIgnored private static let lastPurgeKey = "notes.trash.lastPurge"
     /// Folders never worth walking: Obsidian internals, its trash, Pocket's
@@ -208,24 +212,38 @@ final class NotesStore {
         scanInFlight = true
         rescanRequested = false
         let folder = folderURL
+        let changes = localChanges
         Task.detached(priority: .utility) { [weak self] in
             let scanned = Self.scanFolder(folder)
             let trashed = NotesTrash.scan(notesFolder: folder)
-            await self?.applyScan(scanned, trashed: trashed, for: folder)
+            await self?.applyScan(scanned, trashed: trashed, for: folder, changes: changes)
         }
     }
 
-    /// Scans now and returns once the result is applied.
-    func reload() async {
-        let folder = folderURL
-        let (scanned, trashed) = await Task.detached(priority: .utility) {
-            (Self.scanFolder(folder), NotesTrash.scan(notesFolder: folder))
-        }.value
-        guard folder == folderURL else { return }
-        apply(scanned, trashed: trashed)
+    /// "A, B" for an error that names notes.
+    static func titles(_ titles: [String]) -> String {
+        titles.joined(separator: ", ")
     }
 
-    private func applyScan(_ scanned: [NoteFile], trashed: [TrashedNote], for folder: URL) {
+    /// Scans now and returns once the result is applied: what `rescan` does
+    /// on its own schedule, for callers that need the result (tests, the
+    /// trash after a batch).
+    func reload() async {
+        while true {
+            let folder = folderURL
+            let changes = localChanges
+            let (scanned, trashed) = await Task.detached(priority: .utility) {
+                (Self.scanFolder(folder), NotesTrash.scan(notesFolder: folder))
+            }.value
+            guard folder == folderURL else { return }
+            if changes == localChanges {
+                apply(scanned, trashed: trashed)
+                return
+            }
+        }
+    }
+
+    private func applyScan(_ scanned: [NoteFile], trashed: [TrashedNote], for folder: URL, changes: Int) {
         scanInFlight = false
         defer {
             if rescanRequested {
@@ -234,7 +252,16 @@ final class NotesStore {
         }
         // A folder switch raced the walk: its result is for the old root.
         guard folder == folderURL else { return }
+        guard changes == localChanges else {
+            rescanRequested = true
+            return
+        }
         apply(scanned, trashed: trashed)
+    }
+
+    /// Call after Pocket moved, renamed or created a file.
+    fileprivate func noteLocalChange() {
+        localChanges += 1
     }
 
     private func apply(_ scanned: [NoteFile], trashed: [TrashedNote]) {
@@ -420,6 +447,7 @@ final class NotesStore {
         do {
             try FileManager.default.moveItem(at: note.url, to: target)
             let renamed = NoteFile(url: target, modifiedAt: note.modifiedAt)
+            noteLocalChange()
             openNote = renamed
             editorTitle = renamed.title
             // The scan is async; the list shows the new name right away.
@@ -444,6 +472,7 @@ final class NotesStore {
             try "".write(to: url, atomically: true, encoding: .utf8)
             // The scan is async; open the new note right away.
             let note = NoteFile(url: url, modifiedAt: Self.mtime(url) ?? Date())
+            noteLocalChange()
             notes.insert(note, at: 0)
             open(note)
             rescan()
@@ -505,7 +534,7 @@ final class NotesStore {
             log.info("trashed \(moves.count, privacy: .public) note(s)")
         }
         if !failed.isEmpty {
-            lastError = L10n.f(.notesDeleteFailed, failed.map(\.title).joined(separator: ", "))
+            lastError = L10n.f(.notesDeleteFailed, Self.titles(failed.map(\.title)))
         }
     }
 
@@ -536,6 +565,15 @@ extension NotesStore {
 
     func closeTrash() {
         isShowingTrash = false
+    }
+
+    /// Opens the trash folder in Finder. The way out when macOS refuses
+    /// the move to its Trash, as it does for notes in a Documents folder
+    /// synced to iCloud Drive (Cocoa error 513).
+    func revealTrash() {
+        let trash = NotesTrash.folder(in: folderURL)
+        guard FileManager.default.fileExists(atPath: trash.path) else { return }
+        NSWorkspace.shared.open(trash)
     }
 
     /// Reverses the last delete or group move, back to the exact paths; a
@@ -571,6 +609,8 @@ extension NotesStore {
 
     /// Back to the folder it was deleted from, recreated if missing.
     func restore(_ item: TrashedNote) {
+        // The toast's step may point at this very file: it is moving on.
+        pendingUndo = nil
         do {
             try NotesTrash.restore(item, notesFolder: folderURL)
             lastError = nil
@@ -583,13 +623,15 @@ extension NotesStore {
 
     /// To the macOS Trash: gone from Pocket, still in Finder.
     func deleteForever(_ item: TrashedNote) {
-        lastError = sendToSystemTrash([item]).isEmpty ? nil : L10n.f(.notesDeleteFailed, item.title)
+        pendingUndo = nil
+        lastError = sendToSystemTrash([item]).isEmpty ? nil : L10n.f(.notesSystemTrashFailed, item.title)
         afterTrashChange()
     }
 
     func emptyTrash() {
+        pendingUndo = nil
         let failed = sendToSystemTrash(trashedNotes)
-        lastError = failed.isEmpty ? nil : L10n.f(.notesDeleteFailed, failed.map(\.title).joined(separator: ", "))
+        lastError = failed.isEmpty ? nil : L10n.f(.notesSystemTrashFailed, Self.titles(failed.map(\.title)))
         afterTrashChange()
     }
 
@@ -629,6 +671,7 @@ extension NotesStore {
     }
 
     fileprivate func refreshTrash() {
+        noteLocalChange()
         trashedNotes = NotesTrash.scan(notesFolder: folderURL)
     }
 
@@ -699,6 +742,7 @@ extension NotesStore {
         if moves.isEmpty {
             NotesTrash.removeIfEmpty(target)
         } else {
+            noteLocalChange()
             offerUndo(.grouped, moves: moves, createdFolder: target)
             rescan()
         }

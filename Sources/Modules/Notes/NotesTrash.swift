@@ -73,6 +73,7 @@ enum NotesTrash {
 
     /// Moves a trashed note back to its origin, recreating its folder; a
     /// taken name gets a free one. Returns where it landed.
+    @discardableResult
     static func restore(_ item: TrashedNote, notesFolder: URL) throws -> URL {
         try move(item.url, to: notesFolder.appendingPathComponent(item.originPath))
     }

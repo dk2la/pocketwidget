@@ -191,7 +191,8 @@ struct NotesListView: View {
         }
         guard active else { return }
         escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            guard event.keyCode == 53, store.selection.isActive else { return event }
+            // Only in Pocket's panels: an update alert keeps its own Esc.
+            guard event.keyCode == 53, store.selection.isActive, event.window is FloatingPanel else { return event }
             if groupName != nil {
                 groupName = nil
             } else {
@@ -296,15 +297,8 @@ struct NotesListView: View {
     }
 
     private static func age(of note: NoteFile) -> String {
-        L10n.age(since: note.modifiedAt, olderThanADay: dateFormatter)
+        L10n.age(since: note.modifiedAt, olderThanADay: NotesModuleView.dateFormatter)
     }
-
-    private static let dateFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .none
-        return formatter
-    }()
 }
 
 /// Caption over one block of notes. The root reads "Earlier"; a folder
