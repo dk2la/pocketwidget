@@ -121,7 +121,7 @@ enum L10nKey {
     case notesEmptyTitle, notesEmptySub, notesQuickPlaceholder, notesNew
     case notesFolder, notesChange, notesContinue
     case notesDeleteFailed, notesUndoFailed, notesRestoreFailed
-    case notesMovedToTrash, notesMovedCountToTrash, notesUndo
+    case notesMovedToTrash, notesMovedCountToTrash, notesMovedCountToGroup, notesUndo
     case notesTrash, notesRestore, notesDeleteForever, notesEmptyTrash, notesTrashEmpty, notesDeletedAgo
 
     // Speech
@@ -334,6 +334,7 @@ enum L10nKey {
         case .notesRestoreFailed: return ["Could not restore: %@", "Не удалось восстановить: %@", "Restauration impossible : %@", "No se pudo restaurar: %@", "无法恢复：%@", "Não foi possível restaurar: %@", "Wiederherstellen nicht möglich: %@", "Impossibile ripristinare: %@", "復元できませんでした：%@", "복원할 수 없음: %@"]
         case .notesMovedToTrash: return ["Moved to trash", "Перемещено в корзину", "Placée dans la corbeille", "Movida a la papelera", "已移到废纸篓", "Movida para o lixo", "In den Papierkorb gelegt", "Spostata nel cestino", "ゴミ箱に移動しました", "휴지통으로 이동함"]
         case .notesMovedCountToTrash: return ["Moved %d to trash", "В корзину: %d", "%d placée(s) dans la corbeille", "%d movidas a la papelera", "已将 %d 条移到废纸篓", "%d movidas para o lixo", "%d in den Papierkorb gelegt", "%d spostate nel cestino", "%d件をゴミ箱に移動しました", "%d개를 휴지통으로 이동함"]
+        case .notesMovedCountToGroup: return ["Grouped %d", "В группе: %d", "%d regroupée(s)", "%d agrupadas", "已归组 %d 条", "%d agrupadas", "%d gruppiert", "%d raggruppate", "%d件をグループ化しました", "%d개를 그룹으로 묶음"]
         case .notesUndo: return ["Undo", "Отменить", "Annuler", "Deshacer", "撤销", "Anular", "Widerrufen", "Annulla", "取り消す", "실행 취소"]
         case .notesTrash: return ["Trash", "Корзина", "Corbeille", "Papelera", "废纸篓", "Lixo", "Papierkorb", "Cestino", "ゴミ箱", "휴지통"]
         case .notesRestore: return ["Restore", "Восстановить", "Restaurer", "Restaurar", "恢复", "Restaurar", "Wiederherstellen", "Ripristina", "復元", "복원"]
