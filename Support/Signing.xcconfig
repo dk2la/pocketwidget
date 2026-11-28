@@ -12,3 +12,7 @@ CODE_SIGN_IDENTITY = -
 
 // Optional local override — later assignments win.
 #include? "Signing.local.xcconfig"
+
+// Mail sign-in identifiers (POCKET_MAIL_*), gitignored. The release workflow
+// writes it from the MAIL_* repository secrets. Without it sign-in is off.
+#include? "MailSignIn.local.xcconfig"

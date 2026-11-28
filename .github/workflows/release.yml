@@ -85,6 +85,28 @@ jobs:
           security find-identity -v -p codesigning "$keychain" | grep -q "Developer ID Application" \
             || { echo "::error::no Developer ID Application identity in DEVELOPER_ID_P12_BASE64"; exit 1; }
 
+      # Mail sign-in identifiers go into the gitignored xcconfig that
+      # Support/Signing.xcconfig includes, never into the repository. A
+      # missing one fails the release instead of shipping sign-in off.
+      - name: Write mail sign-in identifiers
+        if: steps.version.outputs.exists == 'false'
+        env:
+          MAIL_GOOGLE_CLIENT_ID: ${{ secrets.MAIL_GOOGLE_CLIENT_ID }}
+          MAIL_GOOGLE_CLIENT_SECRET: ${{ secrets.MAIL_GOOGLE_CLIENT_SECRET }}
+          MAIL_MICROSOFT_CLIENT_ID: ${{ secrets.MAIL_MICROSOFT_CLIENT_ID }}
+          MAIL_YANDEX_CLIENT_ID: ${{ secrets.MAIL_YANDEX_CLIENT_ID }}
+        run: |
+          set -euo pipefail
+          for var in MAIL_GOOGLE_CLIENT_ID MAIL_GOOGLE_CLIENT_SECRET MAIL_MICROSOFT_CLIENT_ID MAIL_YANDEX_CLIENT_ID; do
+            [[ -n "${!var}" ]] || { echo "::error::$var is empty — check the repository secrets"; exit 1; }
+          done
+          {
+            echo "POCKET_MAIL_GOOGLE_CLIENT_ID = $MAIL_GOOGLE_CLIENT_ID"
+            echo "POCKET_MAIL_GOOGLE_CLIENT_SECRET = $MAIL_GOOGLE_CLIENT_SECRET"
+            echo "POCKET_MAIL_MICROSOFT_CLIENT_ID = $MAIL_MICROSOFT_CLIENT_ID"
+            echo "POCKET_MAIL_YANDEX_CLIENT_ID = $MAIL_YANDEX_CLIENT_ID"
+          } > Support/MailSignIn.local.xcconfig
+
       # CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO keeps get-task-allow out of the
       # signature: notarization rejects it.
       - name: Build Release
