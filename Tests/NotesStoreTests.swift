@@ -61,6 +61,282 @@ final class NotesStoreTests: XCTestCase {
         XCTAssertEqual(again.folderURL.standardizedFileURL, folder.standardizedFileURL)
         XCTAssertEqual(titles(again), ["A"])
     }
+
+    // MARK: - Delete to the Pocket trash
+
+    private let trash = ".pocketNotesTrash"
+
+    func testDeleteMovesTheNoteIntoThePocketTrashKeepingItsPath() async throws {
+        try makeNote("Work/Plan.md")
+        try makeNote("Keep.md")
+        let store = await makeStore()
+        let plan = try XCTUnwrap(store.notes.first { $0.title == "Plan" })
+        store.delete(plan)
+        XCTAssertEqual(titles(store), ["Keep"], "the note leaves the list at once")
+        XCTAssertFalse(exists("Work/Plan.md"))
+        XCTAssertTrue(exists("\(trash)/Work/Plan.md"))
+        XCTAssertTrue(systemTrash.trashed.isEmpty, "nothing goes to the macOS Trash yet")
+        await store.reload()
+        XCTAssertEqual(titles(store), ["Keep"], "trashed notes are not notes")
+        XCTAssertNil(store.lastError)
+    }
+
+    func testTwoSameTitledDeletesBothSurvive() async throws {
+        try makeNote("Plan.md", text: "first")
+        let store = await makeStore()
+        store.delete(try XCTUnwrap(store.notes.first))
+        try makeNote("Plan.md", text: "second")
+        await store.reload()
+        store.delete(try XCTUnwrap(store.notes.first))
+        let texts = try ["Plan.md", "Plan 2.md"].map {
+            try String(contentsOf: folder.appendingPathComponent("\(trash)/\($0)"), encoding: .utf8)
+        }
+        XCTAssertEqual(Set(texts), ["first", "second"])
+    }
+
+    func testObsidianTrashIsLeftAlone() async throws {
+        try makeNote(".trash/Old.md")
+        try makeNote("A.md")
+        let store = await makeStore()
+        XCTAssertEqual(titles(store), ["A"])
+        store.delete(try XCTUnwrap(store.notes.first))
+        await store.reload()
+        XCTAssertEqual(store.trashedNotes.map(\.title), ["A"])
+        XCTAssertTrue(exists(".trash/Old.md"))
+    }
+
+    func testUndoPutsTheDeletedNoteBackWhereItWas() async throws {
+        try makeNote("Work/Plan.md", text: "plan")
+        let store = await makeStore()
+        store.delete(try XCTUnwrap(store.notes.first))
+        XCTAssertEqual(store.pendingUndo?.count, 1)
+        store.undo()
+        XCTAssertNil(store.pendingUndo)
+        XCTAssertTrue(exists("Work/Plan.md"))
+        XCTAssertFalse(exists("\(trash)/Work/Plan.md"))
+        await store.reload()
+        XCTAssertEqual(titles(store), ["Plan"])
+        XCTAssertTrue(store.trashedNotes.isEmpty)
+    }
+
+    func testANewDeleteReplacesTheUndo() async throws {
+        try makeNote("A.md")
+        try makeNote("B.md")
+        let store = await makeStore()
+        store.delete(try XCTUnwrap(store.notes.first { $0.title == "A" }))
+        let first = try XCTUnwrap(store.pendingUndo)
+        store.delete(try XCTUnwrap(store.notes.first { $0.title == "B" }))
+        XCTAssertNotEqual(store.pendingUndo, first)
+        store.dismissUndo(first)
+        XCTAssertNotNil(store.pendingUndo, "an old toast timing out leaves the new one")
+        store.undo()
+        XCTAssertTrue(exists("B.md"))
+        XCTAssertFalse(exists("A.md"), "undo is for the last delete only")
+    }
+
+    func testFailedDeleteKeepsTheNoteAndSaysSo() async throws {
+        try makeNote("A.md")
+        // A file where the trash folder should be: the move cannot happen.
+        try Data().write(to: folder.appendingPathComponent(trash))
+        let store = await makeStore()
+        store.delete(try XCTUnwrap(store.notes.first))
+        XCTAssertNotNil(store.lastError)
+        XCTAssertEqual(titles(store), ["A"])
+        XCTAssertTrue(exists("A.md"))
+        XCTAssertNil(store.pendingUndo)
+    }
+
+    // MARK: - Delete from the editor
+
+    func testDeleteFromTheEditorAfterATitleEditDeletesTheRenamedNote() async throws {
+        try makeNote("A.md")
+        let store = await makeStore()
+        store.open(try XCTUnwrap(store.notes.first))
+        store.editorTitle = "B"
+        store.commitTitle()
+        store.deleteOpenNote()
+        XCTAssertNil(store.openNote, "the editor closes")
+        XCTAssertFalse(exists("A.md"))
+        XCTAssertFalse(exists("B.md"))
+        XCTAssertTrue(exists("\(trash)/B.md"))
+        XCTAssertNil(store.lastError)
+    }
+
+    func testDeleteFromTheEditorWithAnUncommittedTitleStillDeletes() async throws {
+        try makeNote("A.md")
+        let store = await makeStore()
+        store.open(try XCTUnwrap(store.notes.first))
+        store.editorTitle = "B"
+        store.deleteOpenNote()
+        XCTAssertNil(store.openNote)
+        XCTAssertTrue(store.notes.isEmpty)
+        XCTAssertFalse(exists("A.md"))
+        XCTAssertFalse(exists("B.md"))
+        XCTAssertNil(store.lastError)
+    }
+
+    func testDeleteRightAfterTypingKeepsTheTypedTextForUndo() async throws {
+        try makeNote("A.md", text: "old")
+        let store = await makeStore()
+        store.open(try XCTUnwrap(store.notes.first))
+        store.editorText = "typed"
+        store.editorChanged()
+        store.deleteOpenNote()
+        XCTAssertNil(store.openNote)
+        store.undo()
+        XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("A.md"), encoding: .utf8), "typed")
+    }
+
+    func testDeletingTheOpenNoteFromTheListClosesTheEditor() async throws {
+        try makeNote("A.md")
+        let store = await makeStore()
+        let note = try XCTUnwrap(store.notes.first)
+        store.open(note)
+        store.delete(note)
+        XCTAssertNil(store.openNote)
+    }
+
+    func testFailedDeleteFromTheEditorKeepsItOpen() async throws {
+        try makeNote("A.md")
+        try Data().write(to: folder.appendingPathComponent(trash))
+        let store = await makeStore()
+        store.open(try XCTUnwrap(store.notes.first))
+        store.deleteOpenNote()
+        XCTAssertNotNil(store.openNote, "the error shows where Delete was pressed")
+        XCTAssertNotNil(store.lastError)
+        XCTAssertTrue(exists("A.md"))
+    }
+    // MARK: - Trash screen
+
+    func testTrashListsDeletedNotesWithTheirOrigin() async throws {
+        try makeNote("Work/Plan.md")
+        let store = await makeStore()
+        XCTAssertTrue(store.trashedNotes.isEmpty)
+        store.delete(try XCTUnwrap(store.notes.first))
+        let item = try XCTUnwrap(store.trashedNotes.first)
+        XCTAssertEqual(store.trashedNotes.count, 1)
+        XCTAssertEqual(item.title, "Plan")
+        XCTAssertEqual(item.originPath, "Work/Plan.md")
+        XCTAssertLessThan(abs(item.trashedAt.timeIntervalSinceNow), 60)
+    }
+
+    func testRestoreRecreatesAMissingSubfolder() async throws {
+        try makeNote("Work/Plan.md")
+        let store = await makeStore()
+        store.delete(try XCTUnwrap(store.notes.first))
+        try FileManager.default.removeItem(at: folder.appendingPathComponent("Work"))
+        store.restore(try XCTUnwrap(store.trashedNotes.first))
+        XCTAssertTrue(exists("Work/Plan.md"))
+        XCTAssertTrue(store.trashedNotes.isEmpty)
+        XCTAssertNil(store.lastError)
+    }
+
+    func testRestoreIntoATakenNamePicksAFreeOne() async throws {
+        try makeNote("Plan.md", text: "old")
+        let store = await makeStore()
+        store.delete(try XCTUnwrap(store.notes.first))
+        try makeNote("Plan.md", text: "new")
+        store.restore(try XCTUnwrap(store.trashedNotes.first))
+        XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("Plan.md"), encoding: .utf8), "new")
+        XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("Plan 2.md"), encoding: .utf8), "old")
+    }
+
+    func testDeleteForeverGoesToTheMacOSTrash() async throws {
+        try makeNote("A.md")
+        try makeNote("B.md")
+        let store = await makeStore()
+        store.delete(store.notes)
+        let a = try XCTUnwrap(store.trashedNotes.first { $0.title == "A" })
+        store.deleteForever(a)
+        XCTAssertEqual(systemTrash.trashed, ["A.md"])
+        XCTAssertEqual(store.trashedNotes.map(\.title), ["B"])
+    }
+
+    func testEmptyTrashSendsEverythingToTheMacOSTrash() async throws {
+        try makeNote("A.md")
+        try makeNote("Work/B.md")
+        let store = await makeStore()
+        store.delete(store.notes)
+        store.emptyTrash()
+        XCTAssertEqual(systemTrash.trashed.sorted(), ["A.md", "B.md"])
+        XCTAssertTrue(store.trashedNotes.isEmpty)
+        XCTAssertFalse(exists(trash), "nothing is left behind, not even empty folders")
+    }
+
+    func testTrashFailuresAreShown() async throws {
+        try makeNote("A.md")
+        let store = await makeStore()
+        store.delete(try XCTUnwrap(store.notes.first))
+        systemTrash.failing = true
+        store.emptyTrash()
+        XCTAssertNotNil(store.lastError)
+        XCTAssertEqual(store.trashedNotes.count, 1)
+        store.deleteForever(try XCTUnwrap(store.trashedNotes.first))
+        XCTAssertNotNil(store.lastError)
+    }
+
+    func testTrashScreenOpensAndCloses() async throws {
+        try makeNote("A.md")
+        let store = await makeStore()
+        store.open(try XCTUnwrap(store.notes.first))
+        store.showTrash()
+        XCTAssertTrue(store.isShowingTrash)
+        XCTAssertNil(store.openNote)
+        store.closeTrash()
+        XCTAssertFalse(store.isShowingTrash)
+    }
+
+    // MARK: - Purge
+
+    func testNotesTrashedThirtyDaysAgoMoveToTheMacOSTrash() async throws {
+        try makeNote("A.md")
+        let store = await makeStore()
+        store.delete(try XCTUnwrap(store.notes.first))
+        clock.advance(days: 29)
+        await store.reload()
+        XCTAssertTrue(systemTrash.trashed.isEmpty)
+        clock.advance(days: 1.5)
+        await store.reload()
+        XCTAssertEqual(systemTrash.trashed, ["A.md"])
+        XCTAssertTrue(store.trashedNotes.isEmpty)
+    }
+
+    func testAnOldNoteDeletedTodayIsNotPurged() async throws {
+        let url = try makeNote("Old.md")
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date(timeIntervalSinceNow: -90 * 86_400)],
+            ofItemAtPath: url.path
+        )
+        let store = await makeStore()
+        store.delete(try XCTUnwrap(store.notes.first))
+        clock.advance(days: 2)
+        await store.reload()
+        XCTAssertTrue(systemTrash.trashed.isEmpty, "30 days count from the delete, not the last edit")
+        XCTAssertEqual(store.trashedNotes.count, 1)
+    }
+
+    func testPurgeRunsAtMostOnceADay() async throws {
+        try makeNote("A.md")
+        let store = await makeStore()
+        store.delete(try XCTUnwrap(store.notes.first))
+        clock.advance(days: 29.8)
+        await store.reload()
+        clock.advance(days: 0.5)
+        await store.reload()
+        XCTAssertTrue(systemTrash.trashed.isEmpty, "the last purge ran under a day ago")
+        clock.advance(days: 0.6)
+        await store.reload()
+        XCTAssertEqual(systemTrash.trashed, ["A.md"])
+    }
+
+    func testPurgeNeverTouchesObsidianTrash() async throws {
+        try makeNote(".trash/Old.md")
+        let store = await makeStore()
+        clock.advance(days: 400)
+        await store.reload()
+        XCTAssertTrue(systemTrash.trashed.isEmpty)
+        XCTAssertTrue(exists(".trash/Old.md"))
+    }
 }
 
 /// Records what would go to the macOS Trash and removes it from disk, or

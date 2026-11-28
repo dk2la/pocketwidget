@@ -52,6 +52,22 @@ enum NoteNaming {
         return candidate
     }
 
+    /// First free URL for a file that keeps its own name: `url` itself,
+    /// then "Name 2.md", "Name 3.md"… in the same folder. For moves, where
+    /// the name came from disk and must not be re-sanitized.
+    static func uniqueURL(for url: URL) -> URL {
+        let folder = url.deletingLastPathComponent()
+        let base = url.deletingPathExtension().lastPathComponent
+        let ext = url.pathExtension.isEmpty ? "md" : url.pathExtension
+        var candidate = url
+        var counter = 2
+        while FileManager.default.fileExists(atPath: candidate.path) {
+            candidate = folder.appendingPathComponent("\(base) \(counter).\(ext)")
+            counter += 1
+        }
+        return candidate
+    }
+
     /// Quick-capture filename: the first line of the text (trimmed to 40
     /// chars) or a timestamped fallback.
     static func captureName(from text: String, now: Date = Date()) -> String {

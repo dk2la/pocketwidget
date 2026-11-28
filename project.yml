@@ -125,6 +125,7 @@ targets:
       - path: Sources/Modules/Notes/NoteFile.swift
       - path: Sources/Modules/Notes/NotesStore.swift
       - path: Sources/Modules/Notes/SystemTrash.swift
+      - path: Sources/Modules/Notes/NotesTrash.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.dk2la.pocket.tests
