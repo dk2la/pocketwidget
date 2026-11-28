@@ -68,6 +68,17 @@ enum NoteNaming {
         return candidate
     }
 
+    /// First free folder for a name: "Name", then "Name 2", "Name 3"…
+    static func uniqueFolderURL(named name: String, in parent: URL) -> URL {
+        var candidate = parent.appendingPathComponent(name, isDirectory: true)
+        var counter = 2
+        while FileManager.default.fileExists(atPath: candidate.path) {
+            candidate = parent.appendingPathComponent("\(name) \(counter)", isDirectory: true)
+            counter += 1
+        }
+        return candidate
+    }
+
     /// Quick-capture filename: the first line of the text (trimmed to 40
     /// chars) or a timestamped fallback.
     static func captureName(from text: String, now: Date = Date()) -> String {

@@ -122,6 +122,7 @@ enum L10nKey {
     case notesFolder, notesChange, notesContinue
     case notesDeleteFailed, notesUndoFailed, notesRestoreFailed
     case notesMovedToTrash, notesMovedCountToTrash, notesMovedCountToGroup, notesUndo
+    case notesNewGroup, notesGroupFailed, notesSelect, notesSelectedCount, notesGroup, notesDone, notesGroupName
     case notesTrash, notesRestore, notesDeleteForever, notesEmptyTrash, notesTrashEmpty, notesDeletedAgo
 
     // Speech
@@ -335,6 +336,13 @@ enum L10nKey {
         case .notesMovedToTrash: return ["Moved to trash", "Перемещено в корзину", "Placée dans la corbeille", "Movida a la papelera", "已移到废纸篓", "Movida para o lixo", "In den Papierkorb gelegt", "Spostata nel cestino", "ゴミ箱に移動しました", "휴지통으로 이동함"]
         case .notesMovedCountToTrash: return ["Moved %d to trash", "В корзину: %d", "%d placée(s) dans la corbeille", "%d movidas a la papelera", "已将 %d 条移到废纸篓", "%d movidas para o lixo", "%d in den Papierkorb gelegt", "%d spostate nel cestino", "%d件をゴミ箱に移動しました", "%d개를 휴지통으로 이동함"]
         case .notesMovedCountToGroup: return ["Grouped %d", "В группе: %d", "%d regroupée(s)", "%d agrupadas", "已归组 %d 条", "%d agrupadas", "%d gruppiert", "%d raggruppate", "%d件をグループ化しました", "%d개를 그룹으로 묶음"]
+        case .notesNewGroup: return ["New group", "Новая группа", "Nouveau groupe", "Nuevo grupo", "新建组", "Novo grupo", "Neue Gruppe", "Nuovo gruppo", "新規グループ", "새 그룹"]
+        case .notesGroupFailed: return ["Could not move to the group: %@", "Не удалось переместить в группу: %@", "Déplacement dans le groupe impossible : %@", "No se pudo mover al grupo: %@", "无法移入组：%@", "Não foi possível mover para o grupo: %@", "Verschieben in die Gruppe nicht möglich: %@", "Impossibile spostare nel gruppo: %@", "グループに移動できませんでした：%@", "그룹으로 옮길 수 없음: %@"]
+        case .notesSelect: return ["Select", "Выбрать", "Sélectionner", "Seleccionar", "选择", "Selecionar", "Auswählen", "Seleziona", "選択", "선택"]
+        case .notesSelectedCount: return ["%d selected", "выбрано %d", "%d sélectionnée(s)", "%d seleccionadas", "已选 %d", "%d selecionadas", "%d ausgewählt", "%d selezionate", "%d件を選択", "%d개 선택됨"]
+        case .notesGroup: return ["Group", "Сгруппировать", "Regrouper", "Agrupar", "归组", "Agrupar", "Gruppieren", "Raggruppa", "グループ化", "그룹으로 묶기"]
+        case .notesDone: return ["Done", "Готово", "Terminé", "Listo", "完成", "Concluído", "Fertig", "Fine", "完了", "완료"]
+        case .notesGroupName: return ["Group name", "Название группы", "Nom du groupe", "Nombre del grupo", "组名称", "Nome do grupo", "Gruppenname", "Nome del gruppo", "グループ名", "그룹 이름"]
         case .notesUndo: return ["Undo", "Отменить", "Annuler", "Deshacer", "撤销", "Anular", "Widerrufen", "Annulla", "取り消す", "실행 취소"]
         case .notesTrash: return ["Trash", "Корзина", "Corbeille", "Papelera", "废纸篓", "Lixo", "Papierkorb", "Cestino", "ゴミ箱", "휴지통"]
         case .notesRestore: return ["Restore", "Восстановить", "Restaurer", "Restaurar", "恢复", "Restaurar", "Wiederherstellen", "Ripristina", "復元", "복원"]

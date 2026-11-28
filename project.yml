@@ -126,6 +126,7 @@ targets:
       - path: Sources/Modules/Notes/NotesStore.swift
       - path: Sources/Modules/Notes/SystemTrash.swift
       - path: Sources/Modules/Notes/NotesTrash.swift
+      - path: Sources/Modules/Notes/NotesFolderWatcher.swift
       - path: Sources/Modules/Notes/NoteSelection.swift
       - path: Sources/Modules/Notes/NoteSections.swift
     settings:
