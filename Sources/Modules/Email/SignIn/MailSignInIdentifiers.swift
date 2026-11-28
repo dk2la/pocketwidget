@@ -23,4 +23,8 @@ enum MailSignInIdentifiers {
 
     /// Yandex ID app ("ClientID").
     static let yandexClientID = ""
+    /// The app's "Client secret". Yandex does not need it with PKCE on the
+    /// code exchange and lists it as optional on renewal; fill it in only if
+    /// renewal turns out to refuse without it. Not confidential either.
+    static let yandexClientSecret = ""
 }

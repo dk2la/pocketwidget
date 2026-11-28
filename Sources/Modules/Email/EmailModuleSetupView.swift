@@ -38,6 +38,13 @@ struct EmailModuleSetupView: View {
         if flow.phase == .waitingForBrowser {
             MailSignInWaitingCard { flow.cancelSignIn() }
         } else {
+            // Yandex does not tell Pocket the address: it is asked first.
+            if flow.signInNeedsAddress {
+                SetupLine {
+                    TextField(L10n.t(.mailAddress), text: Bindable(flow).draft.email)
+                }
+                .background(Theme.cardFill, in: card)
+            }
             if flow.routes.contains(.signIn) {
                 MailSignInButton(
                     label: L10n.f(.mailSignInWith, provider.signInProvider?.name ?? provider.title),
@@ -56,6 +63,11 @@ struct EmailModuleSetupView: View {
             }
             if case .failed(let failure) = flow.phase {
                 note(Self.text(for: failure, passwordOffered: flow.routes.contains(.password)), color: Theme.critical)
+                if failure == .signInMailClientsOff, let url = provider.mailClientSettingsURL {
+                    ModuleButton(label: L10n.t(.mailOpenYandexMailSettings), systemName: "arrow.up.forward") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
             }
             HStack(spacing: 8) {
                 if flow.routes.contains(.password) {
@@ -184,6 +196,7 @@ struct EmailModuleSetupView: View {
         case .signInTimedOut: L10n.t(.mailErrorSignInTimedOut)
         case .signInUnreachable: L10n.t(.mailErrorSignInUnreachable)
         case .signInWrongAccount(let expected): L10n.f(.mailErrorSignInWrongAccount, expected)
+        case .signInMailClientsOff: L10n.t(.mailErrorYandexMailClientsOff)
         case .signInRefused:
             passwordOffered
                 ? L10n.t(.mailErrorSignInRefused) + " " + L10n.t(.mailErrorSignInOrPassword)

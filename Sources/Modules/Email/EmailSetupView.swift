@@ -113,6 +113,12 @@ struct EmailSetupView: View {
             if flow.phase == .waitingForBrowser {
                 MailSignInWaitingCard { flow.cancelSignIn() }
             } else {
+                // Yandex does not tell Pocket the address: it is asked first.
+                if flow.signInNeedsAddress {
+                    SetupFieldRow(title: L10n.t(.mailAddress)) {
+                        TextField("name@yandex.ru", text: Bindable(flow).draft.email)
+                    }
+                }
                 if flow.routes.contains(.signIn) {
                     MailSignInButton(label: signInLabel, busy: flow.phase == .connecting, enabled: flow.canSignIn) {
                         Task { await flow.signIn() }
@@ -222,6 +228,9 @@ struct EmailSetupView: View {
     private func failureNote(passwordOffered: Bool) -> some View {
         if case .failed(let failure) = flow.phase {
             note(EmailModuleSetupView.text(for: failure, passwordOffered: passwordOffered), color: Theme.critical.opacity(0.9))
+            if failure == .signInMailClientsOff, let url = flow.draft.provider.mailClientSettingsURL {
+                PaletteButton(L10n.t(.mailOpenYandexMailSettings)) { NSWorkspace.shared.open(url) }
+            }
         }
     }
 

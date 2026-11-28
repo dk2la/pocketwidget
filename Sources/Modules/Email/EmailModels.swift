@@ -133,6 +133,16 @@ enum EmailProvider: String, CaseIterable, Identifiable {
         }
     }
 
+    /// Where a mailbox's own switches for mail clients live, when the
+    /// provider has them off for some mailboxes. Yandex Mail, "Email
+    /// clients": IMAP and "App passwords and OAuth tokens".
+    var mailClientSettingsURL: URL? {
+        switch self {
+        case .yandex: URL(string: "https://mail.yandex.com/#setup/client")
+        case .gmail, .icloud, .outlook, .custom: nil
+        }
+    }
+
     /// The app password in `copied`, when the whole text has the shape this
     /// provider issues them in; nil for anything else. Mail setup uses it to
     /// tell a freshly copied password from ordinary clipboard text.

@@ -93,6 +93,11 @@ enum MailSetupFailure: Equatable {
     case signInRefused
     /// Signing in again brought back another mailbox than the connected one.
     case signInWrongAccount(expected: String)
+    /// Yandex gave a key but the mailbox refused it: its mail-client access
+    /// (IMAP, "App passwords and OAuth tokens") is off, or the person signed
+    /// in as another account than the address typed. Yandex answers both
+    /// with the same "Invalid credentials or IMAP is disabled".
+    case signInMailClientsOff
 
     /// A sign-in that ended without keys. nil for `.cancelled`: Pocket
     /// stopped waiting itself, there is nothing to tell.
@@ -279,8 +284,15 @@ final class MailSetupFlow {
         }
     }
 
+    /// The provider does not tell the address (Yandex), so the sign-in
+    /// route asks for it before the button.
+    var signInNeedsAddress: Bool {
+        draft.provider.signInProvider?.addressSource == .loginHint
+    }
+
     var canSignIn: Bool {
         guard route == .signIn, routes.contains(.signIn) else { return false }
+        if signInNeedsAddress, !draft.config.email.contains("@") { return false }
         switch phase {
         case .editing, .failed: return true
         case .idle, .connecting, .waitingForBrowser: return false
@@ -400,7 +412,11 @@ final class MailSetupFlow {
             }
         case .failure(let error):
             let failure = MailSetupFailure(error)
-            phase = .failed(failure == .rejected ? .signInRefused : failure)
+            guard failure == .rejected else {
+                phase = .failed(failure)
+                return
+            }
+            phase = .failed(provider == .yandex ? .signInMailClientsOff : .signInRefused)
         }
     }
 

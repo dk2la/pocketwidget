@@ -49,8 +49,8 @@ struct MailSignInProvider: Sendable, Equatable {
 
     let name: String
     let clientID: String
-    /// Only Google has one, and it is not confidential (see
-    /// `MailSignInIdentifiers`).
+    /// Google's, and Yandex's if renewal needs it; neither is confidential
+    /// (see `MailSignInIdentifiers`).
     let clientSecret: String?
     let authorizationURL: URL
     let tokenURL: URL
@@ -143,25 +143,31 @@ extension MailSignInProvider {
         addressSource: .idToken
     )
 
-    /// Yandex ID, "Getting an OAuth token: code"
-    /// (yandex.com/dev/id/doc/en/codes/code-url), and the owner's notes on
-    /// issue #114:
+    /// Yandex ID, "Getting an OAuth token: code" and "Refreshing an OAuth
+    /// token" (yandex.com/dev/id/doc), Yandex 360 "OAuth in Yandex Mail"
+    /// (yandex.ru/support/mail-business/web/security/oauth.html), and the
+    /// notes on issue #114:
     /// - authorization at `oauth.yandex.com/authorize`, exchange at
     ///   `oauth.yandex.com/token`; with `code_verifier` the secret is not
-    ///   needed. Whether renewal works without it is not stated;
-    /// - `redirect_uri` must match the app settings exactly, so the port is
-    ///   fixed: `http://127.0.0.1:47823/oauth/callback`;
-    /// - mail permissions need an "API access" app, which cannot get the
-    ///   `login` group, so the address is supplied by the caller;
-    /// - the permission names are not in the docs; `mail:imap_full` and
-    ///   `mail:smtp` are the names in use, to be checked on the registered
-    ///   app's page;
-    /// - `unauthorized_client` means the app is rejected or still waiting
-    ///   for moderation.
+    ///   needed. On renewal the secret is listed as optional; one is sent
+    ///   if `MailSignInIdentifiers.yandexClientSecret` is filled in;
+    /// - `redirect_uri` must match the app settings exactly (scheme, host,
+    ///   port, path), so the port is fixed:
+    ///   `http://127.0.0.1:47823/oauth/callback`;
+    /// - `mail:imap_full` (read and delete) and `mail:smtp` are the mail
+    ///   permissions, space-separated in `scope`;
+    /// - the address is not learned from Yandex, so the caller supplies it;
+    /// - renewal may hand out a new refresh key; `invalid_grant` means the
+    ///   refresh key is dead, `unauthorized_client` that the app is
+    ///   rejected or still waiting for moderation;
+    /// - IMAP and SMTP take XOAUTH2 although IMAP does not list it among
+    ///   its capabilities. A mailbox with mail-client access off answers
+    ///   `NO [AUTHENTICATIONFAILED] ... Invalid credentials or IMAP is
+    ///   disabled`.
     static let yandex = MailSignInProvider(
         name: "Yandex",
         clientID: MailSignInIdentifiers.yandexClientID,
-        clientSecret: nil,
+        clientSecret: MailSignInIdentifiers.yandexClientSecret.isEmpty ? nil : MailSignInIdentifiers.yandexClientSecret,
         authorizationURL: URL(string: "https://oauth.yandex.com/authorize")!,
         tokenURL: URL(string: "https://oauth.yandex.com/token")!,
         scopes: ["mail:imap_full", "mail:smtp"],
