@@ -88,12 +88,16 @@ struct ModuleBackButton: View {
                 nil
             }
         case .notes:
-            services.notesStore.openNote != nil
-                ? {
+            if services.notesStore.openNote != nil {
+                {
                     services.notesStore.commitTitle()
                     services.notesStore.closeEditor()
                 }
-                : nil
+            } else if services.notesStore.isShowingTrash {
+                { services.notesStore.closeTrash() }
+            } else {
+                nil
+            }
         case .calendar:
             calendarBackAction
         case .assistant:
@@ -147,7 +151,7 @@ struct ModuleAccessoriesView: View {
             assistantAccessories
         case .notes:
             // An open note carries its own Delete, in the editor.
-            if services.notesStore.openNote == nil {
+            if services.notesStore.openNote == nil, !services.notesStore.isShowingTrash {
                 HeaderIconButton("plus", help: L10n.t(.notesNew)) {
                     services.notesStore.create()
                 }

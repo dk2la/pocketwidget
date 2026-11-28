@@ -12,11 +12,19 @@ struct NotesModuleView: View {
     @FocusState private var captureFocused: Bool
 
     var body: some View {
-        if store.openNote != nil {
-            NoteEditorView(store: store, speech: speech)
-        } else {
-            list
+        Group {
+            if store.openNote != nil {
+                NoteEditorView(store: store, speech: speech)
+            } else if store.isShowingTrash {
+                NotesTrashView(store: store)
+            } else {
+                list
+            }
         }
+        .overlay(alignment: .bottom) {
+            NotesUndoToast(store: store)
+        }
+        .animation(.snappy(duration: 0.3), value: store.pendingUndo?.serial)
     }
 
     private var list: some View {
@@ -27,6 +35,10 @@ struct NotesModuleView: View {
                     sublabel: L10n.t(.notesEmptySub)
                 )
             }
+            if store.notes.isEmpty {
+                NotesTrashRow(store: store)
+            }
+            NotesNotice(text: store.lastError)
             SpeechStatusRow(speech: speech)
             captureBar
         }
@@ -50,12 +62,13 @@ struct NotesModuleView: View {
                                     NoteRow(note: note, age: Self.age(of: note), isLast: index == rest.count - 1) {
                                         store.open(note)
                                     } onDelete: {
-                                        store.delete(note)
+                                        withAnimation(.snappy(duration: 0.3)) { store.delete(note) }
                                     }
                                 }
                             }
                         }
                     }
+                    NotesTrashRow(store: store)
                 }
             }
         }
@@ -73,6 +86,11 @@ struct NotesModuleView: View {
                         .font(Theme.subFont)
                         .lineLimit(1)
                         .foregroundStyle(Theme.textTertiary)
+                    Spacer(minLength: 8)
+                    RowRemoveButton {
+                        withAnimation(.snappy(duration: 0.3)) { store.delete(note) }
+                    }
+                    .help(L10n.t(.calDelete))
                 }
                 Text(note.title)
                     .font(Theme.heroFont)
@@ -121,7 +139,8 @@ struct NotesModuleView: View {
         L10n.age(since: note.modifiedAt, olderThanADay: dateFormatter)
     }
 
-    private static let dateFormatter: DateFormatter = {
+    /// Dates past a day, in the list and the trash.
+    static let dateFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateStyle = .medium
         formatter.timeStyle = .none
@@ -129,15 +148,14 @@ struct NotesModuleView: View {
     }()
 }
 
-/// One note in the grouped list; the remove button shows on hover only.
+/// One note in the grouped list, its age and an always-visible remove
+/// button: a hover-only one went undiscovered.
 private struct NoteRow: View {
     let note: NoteFile
     let age: String
     let isLast: Bool
     let onOpen: () -> Void
     let onDelete: () -> Void
-
-    @State private var hovered = false
 
     var body: some View {
         Button(action: onOpen) {
@@ -149,22 +167,18 @@ private struct NoteRow: View {
                     .truncationMode(.tail)
                     .foregroundStyle(Theme.textPrimary)
                 Spacer(minLength: 0)
-                if hovered {
-                    RowRemoveButton(action: onDelete)
-                        .transition(.opacity)
-                } else {
-                    Text(age)
-                        .font(Theme.subFont)
-                        .monospacedDigit()
-                        .foregroundStyle(Theme.textTertiary)
-                }
+                Text(age)
+                    .font(Theme.subFont)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .foregroundStyle(Theme.textTertiary)
+                RowRemoveButton(action: onDelete)
+                    .help(L10n.t(.calDelete))
             }
             .frame(minHeight: 24)
             .groupedRow(isLast: isLast)
         }
         .buttonStyle(PressableStyle())
-        .onHover { hovered = $0 }
-        .animation(.easeOut(duration: 0.15), value: hovered)
     }
 }
 
@@ -232,15 +246,8 @@ struct NoteEditorView: View {
                 .onChange(of: store.editorText) { _, _ in
                     store.editorChanged()
                 }
-            if let notice = store.lastError {
-                // Save failures and conflict diversions surface here.
-                Text(notice)
-                    .font(Theme.captionFont)
-                    .foregroundStyle(Theme.textTertiary)
-                    .lineLimit(2)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .transition(.opacity)
-            }
+            // Save and delete failures and conflict diversions surface here.
+            NotesNotice(text: store.lastError)
             SpeechStatusRow(speech: speech)
             HStack {
                 SpeechMicControl(speech: speech) { text in
@@ -249,14 +256,16 @@ struct NoteEditorView: View {
                 Spacer(minLength: 0)
                 // Labelled and in the note itself, like Shelf's: an icon
                 // in the panel header went unnoticed.
-                if let note = store.openNote {
+                // Acts on the note shown now: the click can commit a title
+                // rename first, which moves the file to a new path.
+                if store.openNote != nil {
                     ModuleButton(
                         label: L10n.t(.calDelete),
                         systemName: "trash",
                         height: Theme.inputHeight,
                         tint: Theme.critical.opacity(0.9)
                     ) {
-                        withAnimation(.snappy(duration: 0.3)) { store.delete(note) }
+                        withAnimation(.snappy(duration: 0.3)) { store.deleteOpenNote() }
                     }
                 }
             }

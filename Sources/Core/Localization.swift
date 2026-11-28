@@ -120,6 +120,9 @@ enum L10nKey {
     // Notes
     case notesEmptyTitle, notesEmptySub, notesQuickPlaceholder, notesNew
     case notesFolder, notesChange, notesContinue
+    case notesDeleteFailed, notesUndoFailed, notesRestoreFailed, notesSystemTrashFailed, notesShowInFinder
+    case notesMovedToTrash, notesMovedCountToTrash, notesMovedCountToGroup, notesUndo
+    case notesTrash, notesRestore, notesDeleteForever, notesEmptyTrash, notesTrashEmpty, notesDeletedAgo
 
     // Speech
     case speechListening, speechDenied, speechOpenSettings
@@ -326,6 +329,21 @@ enum L10nKey {
         case .notesQuickPlaceholder: return ["Quick note…", "Быстрая заметка…", "Note rapide…", "Nota rápida…", "快速记录…", "Nota rápida…", "Schnellnotiz…", "Nota rapida…", "クイックメモ…", "빠른 메모…"]
         case .notesNew: return ["New", "Новая", "Nouvelle", "Nueva", "新建", "Nova", "Neu", "Nuova", "新規", "새로 만들기"]
         case .notesFolder: return ["Notes folder", "Папка заметок", "Dossier des notes", "Carpeta de notas", "备忘录文件夹", "Pasta de notas", "Notizen-Ordner", "Cartella note", "メモフォルダ", "메모 폴더"]
+        case .notesDeleteFailed: return ["Could not delete: %@", "Не удалось удалить: %@", "Suppression impossible : %@", "No se pudo eliminar: %@", "无法删除：%@", "Não foi possível apagar: %@", "Löschen nicht möglich: %@", "Impossibile eliminare: %@", "削除できませんでした：%@", "삭제할 수 없음: %@"]
+        case .notesSystemTrashFailed: return ["macOS would not move %@ to its Trash — use Show in Finder", "macOS не перенёс %@ в Корзину — откройте в Finder", "macOS n'a pas placé %@ dans sa corbeille — ouvrez-la dans le Finder", "macOS no movió %@ a su Papelera: ábrela en el Finder", "macOS 未能将 %@ 移到废纸篓 — 请在访达中打开", "O macOS não moveu %@ para o Lixo — abra no Finder", "macOS hat %@ nicht in den Papierkorb gelegt — im Finder öffnen", "macOS non ha spostato %@ nel Cestino: aprilo nel Finder", "macOS が %@ をゴミ箱に移動できませんでした — Finderで開いてください", "macOS가 %@을(를) 휴지통으로 옮기지 못함 — Finder에서 여세요"]
+        case .notesShowInFinder: return ["Show in Finder", "Показать в Finder", "Afficher dans le Finder", "Mostrar en el Finder", "在访达中显示", "Mostrar no Finder", "Im Finder zeigen", "Mostra nel Finder", "Finderで表示", "Finder에서 보기"]
+        case .notesUndoFailed: return ["Could not undo — some notes are still in the trash", "Не удалось отменить — часть заметок осталась в корзине", "Annulation impossible — des notes sont encore dans la corbeille", "No se pudo deshacer: algunas notas siguen en la papelera", "无法撤销 — 部分笔记仍在废纸篓中", "Não foi possível anular — algumas notas continuam no lixo", "Rückgängig nicht möglich — einige Notizen liegen noch im Papierkorb", "Impossibile annullare: alcune note sono ancora nel cestino", "取り消せませんでした — 一部のメモはゴミ箱に残っています", "실행 취소할 수 없음 — 일부 메모가 휴지통에 남아 있습니다"]
+        case .notesRestoreFailed: return ["Could not restore: %@", "Не удалось восстановить: %@", "Restauration impossible : %@", "No se pudo restaurar: %@", "无法恢复：%@", "Não foi possível restaurar: %@", "Wiederherstellen nicht möglich: %@", "Impossibile ripristinare: %@", "復元できませんでした：%@", "복원할 수 없음: %@"]
+        case .notesMovedToTrash: return ["Moved to trash", "Перемещено в корзину", "Placée dans la corbeille", "Movida a la papelera", "已移到废纸篓", "Movida para o lixo", "In den Papierkorb gelegt", "Spostata nel cestino", "ゴミ箱に移動しました", "휴지통으로 이동함"]
+        case .notesMovedCountToTrash: return ["Moved %d to trash", "В корзину: %d", "%d placée(s) dans la corbeille", "%d movidas a la papelera", "已将 %d 条移到废纸篓", "%d movidas para o lixo", "%d in den Papierkorb gelegt", "%d spostate nel cestino", "%d件をゴミ箱に移動しました", "%d개를 휴지통으로 이동함"]
+        case .notesMovedCountToGroup: return ["Grouped %d", "В группе: %d", "%d regroupée(s)", "%d agrupadas", "已归组 %d 条", "%d agrupadas", "%d gruppiert", "%d raggruppate", "%d件をグループ化しました", "%d개를 그룹으로 묶음"]
+        case .notesUndo: return ["Undo", "Отменить", "Annuler", "Deshacer", "撤销", "Anular", "Widerrufen", "Annulla", "取り消す", "실행 취소"]
+        case .notesTrash: return ["Trash", "Корзина", "Corbeille", "Papelera", "废纸篓", "Lixo", "Papierkorb", "Cestino", "ゴミ箱", "휴지통"]
+        case .notesRestore: return ["Restore", "Восстановить", "Restaurer", "Restaurar", "恢复", "Restaurar", "Wiederherstellen", "Ripristina", "復元", "복원"]
+        case .notesDeleteForever: return ["Delete forever", "Удалить навсегда", "Supprimer définitivement", "Eliminar para siempre", "永久删除", "Apagar para sempre", "Endgültig löschen", "Elimina per sempre", "完全に削除", "영구 삭제"]
+        case .notesEmptyTrash: return ["Empty trash", "Очистить корзину", "Vider la corbeille", "Vaciar papelera", "清空废纸篓", "Esvaziar lixo", "Papierkorb leeren", "Svuota cestino", "ゴミ箱を空にする", "휴지통 비우기"]
+        case .notesTrashEmpty: return ["trash is empty", "корзина пуста", "corbeille vide", "papelera vacía", "废纸篓为空", "lixo vazio", "Papierkorb ist leer", "cestino vuoto", "ゴミ箱は空です", "휴지통이 비어 있음"]
+        case .notesDeletedAgo: return ["deleted %@", "удалено %@", "supprimée %@", "eliminada %@", "删除于 %@", "apagada %@", "gelöscht %@", "eliminata %@", "%@ に削除", "%@ 삭제됨"]
         case .notesChange: return ["Change…", "Изменить…", "Modifier…", "Cambiar…", "更改…", "Alterar…", "Ändern…", "Cambia…", "変更…", "변경…"]
 
         case .speechListening: return ["Listening…", "Слушаю…", "J'écoute…", "Escuchando…", "正在聆听…", "A ouvir…", "Höre zu…", "In ascolto…", "聞き取り中…", "듣는 중…"]
