@@ -5,7 +5,9 @@ import Foundation
 struct TrashedNote: Identifiable, Equatable, Sendable {
     /// Where it lies now, inside the trash folder.
     let url: URL
-    /// Path relative to the notes folder it came from ("Work/Plan.md").
+    /// Where it was deleted from, and goes back to on restore.
+    let origin: URL
+    /// The origin relative to the notes folder it came from ("Work/Plan.md").
     let originPath: String
     /// When it was trashed: the date it was added to its trash folder,
     /// else its modification date.
@@ -38,18 +40,31 @@ struct NotesUndo: Equatable, Sendable {
     var count: Int { moves.count }
 }
 
-/// The Pocket trash: a hidden `.pocketNotesTrash` folder inside the notes
-/// folder. Not `.trash`: on a case-insensitive volume any spelling of it is
-/// Obsidian's own trash, which Pocket must never purge. Trashed notes stay
-/// plain Markdown files at their relative path. File work only, no state.
-enum NotesTrash {
+/// The Pocket trash: one hidden `.pocketNotesTrash` folder in Pocket's own
+/// Application Support folder, for every notes folder. Outside the notes
+/// folder, because a Documents folder synced to iCloud Drive refuses the
+/// move on to the macOS Trash (Cocoa error 513); a local folder does not.
+/// Not `.trash`: that is Obsidian's, which Pocket must never purge.
+///
+/// A trashed note keeps its full original path below the trash
+/// (`.pocketNotesTrash/Users/me/Documents/Pocket Notes/Work/Plan.md`), so
+/// restore knows where it came from without a side database, whichever
+/// notes folder is chosen now. File work only, no state.
+struct NotesTrash: Sendable {
     static let folderName = ".pocketNotesTrash"
     /// How long a note sits in the Pocket trash before the macOS Trash.
     static let retention: TimeInterval = 30 * 86_400
 
-    static func folder(in notesFolder: URL) -> URL {
-        notesFolder.appendingPathComponent(folderName, isDirectory: true)
+    /// `~/Library/Application Support/Pocket/.pocketNotesTrash`.
+    static var standard: NotesTrash {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        return NotesTrash(root: support
+            .appendingPathComponent("Pocket", isDirectory: true)
+            .appendingPathComponent(folderName, isDirectory: true))
     }
+
+    /// The `.pocketNotesTrash` folder itself.
+    let root: URL
 
     /// `url`'s path below `root`, or nil when it is not inside it. Symlinks
     /// are resolved on both sides (`/var` vs `/private/var`).
@@ -62,20 +77,24 @@ enum NotesTrash {
         return parts.dropFirst(rootParts.count).joined(separator: "/")
     }
 
-    /// Moves a note into the trash at its relative path; a clash there gets
+    /// Where a note from `url` lies in the trash: its full path mirrored
+    /// below `root`.
+    func location(for url: URL) -> URL {
+        let path = url.resolvingSymlinksInPath().standardizedFileURL.pathComponents.dropFirst()
+        return root.appendingPathComponent(path.joined(separator: "/"))
+    }
+
+    /// Moves a note into the trash at its mirrored path; a clash there gets
     /// a free name. Returns where it landed.
-    static func moveIn(_ note: URL, notesFolder: URL) throws -> URL {
-        guard let path = relativePath(of: note, in: notesFolder) else {
-            throw CocoaError(.fileNoSuchFile, userInfo: [NSFilePathErrorKey: note.path])
-        }
-        return try move(note, to: folder(in: notesFolder).appendingPathComponent(path))
+    func moveIn(_ note: URL) throws -> URL {
+        try Self.move(note, to: location(for: note))
     }
 
     /// Moves a trashed note back to its origin, recreating its folder; a
     /// taken name gets a free one. Returns where it landed.
     @discardableResult
-    static func restore(_ item: TrashedNote, notesFolder: URL) throws -> URL {
-        try move(item.url, to: notesFolder.appendingPathComponent(item.originPath))
+    func restore(_ item: TrashedNote) throws -> URL {
+        try Self.move(item.url, to: item.origin)
     }
 
     /// Moves `source` to `target`, or to the first free name next to it.
@@ -91,15 +110,15 @@ enum NotesTrash {
         return free
     }
 
-    /// Every note in the trash, newest trashed first.
-    static func scan(notesFolder: URL) -> [TrashedNote] {
-        let trash = folder(in: notesFolder)
+    /// The notes trashed from `notesFolder`, or from every folder when nil,
+    /// newest trashed first.
+    func scan(notesFolder: URL?) -> [TrashedNote] {
         let keys: [URLResourceKey] = [.isDirectoryKey, .addedToDirectoryDateKey, .contentModificationDateKey]
         // Hidden entries are skipped by hand: `.skipsHiddenFiles` on an
         // enumerator rooted at a hidden folder (the trash is one) returns
         // nothing at all on an iCloud-synced Documents folder.
         guard let enumerator = FileManager.default.enumerator(
-            at: trash,
+            at: root,
             includingPropertiesForKeys: keys
         ) else { return [] }
         var items: [TrashedNote] = []
@@ -111,19 +130,45 @@ enum NotesTrash {
             guard url.pathExtension.lowercased() == "md",
                   let values = try? url.resourceValues(forKeys: Set(keys)),
                   values.isDirectory != true,
-                  let origin = relativePath(of: url, in: trash)
+                  let mirrored = Self.relativePath(of: url, in: root)
             else { continue }
+            let origin = URL(fileURLWithPath: "/" + mirrored)
+            let originPath: String
+            if let notesFolder {
+                guard let inFolder = Self.relativePath(of: origin, in: notesFolder) else { continue }
+                originPath = inFolder
+            } else {
+                originPath = origin.path
+            }
             let trashedAt = values.addedToDirectoryDate ?? values.contentModificationDate ?? .distantPast
-            items.append(TrashedNote(url: url, originPath: origin, trashedAt: trashedAt))
+            items.append(TrashedNote(url: url, origin: origin, originPath: originPath, trashedAt: trashedAt))
         }
         items.sort { $0.trashedAt > $1.trashedAt }
         return items
     }
 
+    /// Moves notes left in a `.pocketNotesTrash` inside the notes folder,
+    /// where development builds of 0.3.3 kept the trash, into this one.
+    /// What cannot move stays where it is.
+    func adoptLegacyTrash(in notesFolder: URL) {
+        let legacy = notesFolder.appendingPathComponent(Self.folderName, isDirectory: true)
+        guard legacy.standardizedFileURL != root.standardizedFileURL,
+              FileManager.default.fileExists(atPath: legacy.path)
+        else { return }
+        let old = NotesTrash(root: legacy)
+        for item in old.scan(notesFolder: nil) {
+            // Its origin is its path inside the notes folder.
+            guard let inFolder = Self.relativePath(of: item.url, in: legacy) else { continue }
+            let origin = notesFolder.appendingPathComponent(inFolder)
+            _ = try? Self.move(item.url, to: location(for: origin))
+        }
+        old.pruneEmptyFolders()
+    }
+
     /// Removes folders left empty inside the trash, then the trash itself
     /// once nothing is left in it.
-    static func pruneEmptyFolders(notesFolder: URL) {
-        removeEmptyFolders(at: folder(in: notesFolder))
+    func pruneEmptyFolders() {
+        Self.removeEmptyFolders(at: root)
     }
 
     /// Depth first: a folder whose subfolders all went is empty too.

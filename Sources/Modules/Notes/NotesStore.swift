@@ -41,6 +41,7 @@ final class NotesStore {
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let now: @MainActor () -> Date
     @ObservationIgnored private let systemTrash: any SystemTrash
+    @ObservationIgnored private let trash: NotesTrash
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var watcher: NotesFolderWatcher?
     @ObservationIgnored private var openNoteLoadedMtime: Date?
@@ -56,8 +57,8 @@ final class NotesStore {
     @ObservationIgnored private var localChanges = 0
     @ObservationIgnored private static let folderKey = "settings.notes.folder"
     @ObservationIgnored private static let lastPurgeKey = "notes.trash.lastPurge"
-    /// Folders never worth walking: Obsidian internals, its trash, Pocket's
-    /// trash, JS deps. Hidden ones are skipped anyway; these are explicit.
+    /// Folders never worth walking: Obsidian internals, its trash, a Pocket
+    /// trash left by a development build, JS deps. Hidden ones are skipped anyway; these are explicit.
     @ObservationIgnored nonisolated private static let skippedDirectories: Set<String> = [
         ".obsidian", ".trash", NotesTrash.folderName, "node_modules",
     ]
@@ -68,11 +69,13 @@ final class NotesStore {
     init(
         defaults: UserDefaults = .standard,
         now: @escaping @MainActor () -> Date = { Date() },
-        systemTrash: any SystemTrash = MacTrash()
+        systemTrash: any SystemTrash = MacTrash(),
+        trash: NotesTrash = .standard
     ) {
         self.defaults = defaults
         self.now = now
         self.systemTrash = systemTrash
+        self.trash = trash
         if let stored = defaults.string(forKey: Self.folderKey) {
             folderURL = URL(fileURLWithPath: stored, isDirectory: true)
         } else {
@@ -211,11 +214,13 @@ final class NotesStore {
         }
         scanInFlight = true
         rescanRequested = false
+        trash.adoptLegacyTrash(in: folderURL)
         let folder = folderURL
         let changes = localChanges
+        let trash = trash
         Task.detached(priority: .utility) { [weak self] in
             let scanned = Self.scanFolder(folder)
-            let trashed = NotesTrash.scan(notesFolder: folder)
+            let trashed = trash.scan(notesFolder: folder)
             await self?.applyScan(scanned, trashed: trashed, for: folder, changes: changes)
         }
     }
@@ -229,11 +234,13 @@ final class NotesStore {
     /// on its own schedule, for callers that need the result (tests, the
     /// trash after a batch).
     func reload() async {
+        trash.adoptLegacyTrash(in: folderURL)
         while true {
             let folder = folderURL
             let changes = localChanges
+            let trash = trash
             let (scanned, trashed) = await Task.detached(priority: .utility) {
-                (Self.scanFolder(folder), NotesTrash.scan(notesFolder: folder))
+                (Self.scanFolder(folder), trash.scan(notesFolder: folder))
             }.value
             guard folder == folderURL else { return }
             if changes == localChanges {
@@ -513,7 +520,7 @@ final class NotesStore {
         var failed: [NoteFile] = []
         for note in batch {
             do {
-                let target = try NotesTrash.moveIn(note.url, notesFolder: folderURL)
+                let target = try trash.moveIn(note.url)
                 moves.append(NotesUndo.Move(from: note.url, to: target))
             } catch {
                 failed.append(note)
@@ -567,13 +574,11 @@ extension NotesStore {
         isShowingTrash = false
     }
 
-    /// Opens the trash folder in Finder. The way out when macOS refuses
-    /// the move to its Trash, as it does for notes in a Documents folder
-    /// synced to iCloud Drive (Cocoa error 513).
+    /// Opens the trash folder in Finder: the way out whenever macOS still
+    /// refuses the move to its Trash.
     func revealTrash() {
-        let trash = NotesTrash.folder(in: folderURL)
-        guard FileManager.default.fileExists(atPath: trash.path) else { return }
-        NSWorkspace.shared.open(trash)
+        guard FileManager.default.fileExists(atPath: trash.root.path) else { return }
+        NSWorkspace.shared.open(trash.root)
     }
 
     /// Reverses the last delete or group move, back to the exact paths; a
@@ -594,7 +599,7 @@ extension NotesStore {
         if let created = step.createdFolder {
             NotesTrash.removeIfEmpty(created)
         }
-        NotesTrash.pruneEmptyFolders(notesFolder: folderURL)
+        trash.pruneEmptyFolders()
         lastError = failures == 0 ? nil : L10n.t(.notesUndoFailed)
         refreshTrash()
         rescan()
@@ -612,7 +617,7 @@ extension NotesStore {
         // The toast's step may point at this very file: it is moving on.
         pendingUndo = nil
         do {
-            try NotesTrash.restore(item, notesFolder: folderURL)
+            try trash.restore(item)
             lastError = nil
         } catch {
             lastError = L10n.f(.notesRestoreFailed, item.title)
@@ -644,7 +649,8 @@ extension NotesStore {
             return
         }
         defaults.set(now, forKey: Self.lastPurgeKey)
-        let due = trashedNotes.filter { now.timeIntervalSince($0.trashedAt) >= NotesTrash.retention }
+        // Every notes folder's trashed notes, not only the current one's.
+        let due = trash.scan(notesFolder: nil).filter { now.timeIntervalSince($0.trashedAt) >= NotesTrash.retention }
         guard !due.isEmpty else { return }
         let failed = sendToSystemTrash(due)
         log.info("purged \(due.count - failed.count, privacy: .public) trashed note(s)")
@@ -665,14 +671,14 @@ extension NotesStore {
     }
 
     private func afterTrashChange() {
-        NotesTrash.pruneEmptyFolders(notesFolder: folderURL)
+        trash.pruneEmptyFolders()
         refreshTrash()
         rescan()
     }
 
     fileprivate func refreshTrash() {
         noteLocalChange()
-        trashedNotes = NotesTrash.scan(notesFolder: folderURL)
+        trashedNotes = trash.scan(notesFolder: folderURL)
     }
 
     fileprivate func offerUndo(_ kind: NotesUndo.Kind, moves: [NotesUndo.Move], createdFolder: URL? = nil) {

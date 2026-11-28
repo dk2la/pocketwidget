@@ -7,6 +7,7 @@ final class NotesStoreTests: XCTestCase {
     private var suiteName = ""
     private var defaults: UserDefaults!
     private var folder: URL!
+    private var trashRoot: URL!
     private var clock: FakeClock!
     private var systemTrash: FakeSystemTrash!
 
@@ -16,6 +17,9 @@ final class NotesStoreTests: XCTestCase {
         folder = FileManager.default.temporaryDirectory
             .appendingPathComponent(suiteName, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        trashRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent(suiteName + "-support", isDirectory: true)
+            .appendingPathComponent(".pocketNotesTrash", isDirectory: true)
         clock = FakeClock(Date())
         systemTrash = FakeSystemTrash()
     }
@@ -23,10 +27,20 @@ final class NotesStoreTests: XCTestCase {
     override func tearDown() async throws {
         defaults.removePersistentDomain(forName: suiteName)
         try? FileManager.default.removeItem(at: folder)
+        try? FileManager.default.removeItem(at: trashRoot.deletingLastPathComponent())
+    }
+
+    /// Where a note at `relativePath` in the notes folder lies once trashed.
+    private func trashed(_ relativePath: String) -> URL {
+        NotesTrash(root: trashRoot).location(for: folder.appendingPathComponent(relativePath))
+    }
+
+    private func inTrash(_ relativePath: String) -> Bool {
+        FileManager.default.fileExists(atPath: trashed(relativePath).path)
     }
 
     private func makeStore() async -> NotesStore {
-        let store = NotesStore(defaults: defaults, now: { [clock] in clock!.now }, systemTrash: systemTrash)
+        let store = NotesStore(defaults: defaults, now: { [clock] in clock!.now }, systemTrash: systemTrash, trash: NotesTrash(root: trashRoot))
         store.setFolder(folder)
         await store.reload()
         return store
@@ -56,7 +70,7 @@ final class NotesStoreTests: XCTestCase {
     func testChosenFolderIsRememberedInTheInjectedDefaults() async throws {
         try makeNote("A.md")
         _ = await makeStore()
-        let again = NotesStore(defaults: defaults, systemTrash: systemTrash)
+        let again = NotesStore(defaults: defaults, systemTrash: systemTrash, trash: NotesTrash(root: trashRoot))
         await again.reload()
         XCTAssertEqual(again.folderURL.standardizedFileURL, folder.standardizedFileURL)
         XCTAssertEqual(titles(again), ["A"])
@@ -64,7 +78,41 @@ final class NotesStoreTests: XCTestCase {
 
     // MARK: - Delete to the Pocket trash
 
-    private let trash = ".pocketNotesTrash"
+    private func makeTrashUnusable() throws {
+        try FileManager.default.createDirectory(at: trashRoot.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data().write(to: trashRoot)
+    }
+
+    func testTheTrashLivesOutsideTheNotesFolder() async throws {
+        try makeNote("A.md")
+        let store = await makeStore()
+        store.delete(try XCTUnwrap(store.notes.first))
+        XCTAssertFalse(exists(".pocketNotesTrash"), "an iCloud-synced notes folder would refuse the macOS Trash")
+        XCTAssertTrue(inTrash("A.md"))
+    }
+
+    func testEachNotesFolderSeesOnlyItsOwnTrashedNotes() async throws {
+        try makeNote("A.md")
+        let store = await makeStore()
+        store.delete(try XCTUnwrap(store.notes.first))
+        let other = folder.appendingPathComponent("Other", isDirectory: true)
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        store.setFolder(other)
+        await store.reload()
+        XCTAssertTrue(store.trashedNotes.isEmpty)
+        store.setFolder(folder)
+        await store.reload()
+        XCTAssertEqual(store.trashedNotes.map(\.title), ["A"])
+    }
+
+    func testATrashLeftInTheNotesFolderMovesToThePocketTrash() async throws {
+        try makeNote(".pocketNotesTrash/Work/Old.md")
+        let store = await makeStore()
+        XCTAssertFalse(exists(".pocketNotesTrash"))
+        XCTAssertTrue(inTrash("Work/Old.md"))
+        store.restore(try XCTUnwrap(store.trashedNotes.first))
+        XCTAssertTrue(exists("Work/Old.md"))
+    }
 
     func testDeleteMovesTheNoteIntoThePocketTrashKeepingItsPath() async throws {
         try makeNote("Work/Plan.md")
@@ -74,7 +122,7 @@ final class NotesStoreTests: XCTestCase {
         store.delete(plan)
         XCTAssertEqual(titles(store), ["Keep"], "the note leaves the list at once")
         XCTAssertFalse(exists("Work/Plan.md"))
-        XCTAssertTrue(exists("\(trash)/Work/Plan.md"))
+        XCTAssertTrue(inTrash("Work/Plan.md"))
         XCTAssertTrue(systemTrash.trashed.isEmpty, "nothing goes to the macOS Trash yet")
         await store.reload()
         XCTAssertEqual(titles(store), ["Keep"], "trashed notes are not notes")
@@ -89,7 +137,7 @@ final class NotesStoreTests: XCTestCase {
         await store.reload()
         store.delete(try XCTUnwrap(store.notes.first))
         let texts = try ["Plan.md", "Plan 2.md"].map {
-            try String(contentsOf: folder.appendingPathComponent("\(trash)/\($0)"), encoding: .utf8)
+            try String(contentsOf: trashed($0), encoding: .utf8)
         }
         XCTAssertEqual(Set(texts), ["first", "second"])
     }
@@ -113,7 +161,7 @@ final class NotesStoreTests: XCTestCase {
         store.undo()
         XCTAssertNil(store.pendingUndo)
         XCTAssertTrue(exists("Work/Plan.md"))
-        XCTAssertFalse(exists("\(trash)/Work/Plan.md"))
+        XCTAssertFalse(inTrash("Work/Plan.md"))
         await store.reload()
         XCTAssertEqual(titles(store), ["Plan"])
         XCTAssertTrue(store.trashedNotes.isEmpty)
@@ -137,7 +185,7 @@ final class NotesStoreTests: XCTestCase {
     func testFailedDeleteKeepsTheNoteAndSaysSo() async throws {
         try makeNote("A.md")
         // A file where the trash folder should be: the move cannot happen.
-        try Data().write(to: folder.appendingPathComponent(trash))
+        try makeTrashUnusable()
         let store = await makeStore()
         store.delete(try XCTUnwrap(store.notes.first))
         XCTAssertNotNil(store.lastError)
@@ -158,7 +206,7 @@ final class NotesStoreTests: XCTestCase {
         XCTAssertNil(store.openNote, "the editor closes")
         XCTAssertFalse(exists("A.md"))
         XCTAssertFalse(exists("B.md"))
-        XCTAssertTrue(exists("\(trash)/B.md"))
+        XCTAssertTrue(inTrash("B.md"))
         XCTAssertNil(store.lastError)
     }
 
@@ -198,7 +246,7 @@ final class NotesStoreTests: XCTestCase {
 
     func testFailedDeleteFromTheEditorKeepsItOpen() async throws {
         try makeNote("A.md")
-        try Data().write(to: folder.appendingPathComponent(trash))
+        try makeTrashUnusable()
         let store = await makeStore()
         store.open(try XCTUnwrap(store.notes.first))
         store.deleteOpenNote()
@@ -269,7 +317,7 @@ final class NotesStoreTests: XCTestCase {
         store.emptyTrash()
         XCTAssertEqual(systemTrash.trashed.sorted(), ["A.md", "B.md"])
         XCTAssertTrue(store.trashedNotes.isEmpty)
-        XCTAssertFalse(exists(trash), "nothing is left behind, not even empty folders")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: trashRoot.path), "nothing is left behind, not even empty folders")
     }
 
     func testTrashFailuresAreShown() async throws {
