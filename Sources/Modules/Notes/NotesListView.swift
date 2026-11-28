@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import SwiftUI
 
 /// The notes list screen: the last edited note as a hero card, root notes,
@@ -162,15 +163,8 @@ struct NotesListView: View {
         }
     }
 
-    /// The rows of every expanded group as drawn, the hero on top. A hero
-    /// inside a folder also shows as a row there; that row is its place, so
-    /// a range across that group includes it.
     private var visibleOrder: [String] {
-        let rows = store.sections
-            .filter { $0.isRoot || !store.isCollapsed($0.path) }
-            .flatMap { $0.notes.map(\.id) }
-        guard let hero = store.notes.first?.id, !rows.contains(hero) else { return rows }
-        return [hero] + rows
+        NoteSections.visibleOrder(store.sections, hero: store.notes.first?.id, isCollapsed: store.isCollapsed)
     }
 
     private var selectedNotes: [NoteFile] {
@@ -192,7 +186,10 @@ struct NotesListView: View {
         guard active else { return }
         escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             // Only in Pocket's panels: an update alert keeps its own Esc.
-            guard event.keyCode == 53, store.selection.isActive, event.window is FloatingPanel else { return event }
+            let bare = event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift])
+            guard event.keyCode == UInt16(kVK_Escape), bare, store.selection.isActive,
+                  event.window is FloatingPanel
+            else { return event }
             if groupName != nil {
                 groupName = nil
             } else {

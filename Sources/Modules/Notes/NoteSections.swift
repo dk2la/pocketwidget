@@ -36,6 +36,22 @@ enum NoteSections {
         return paths.map { NoteSection(path: $0, notes: byPath[$0] ?? []) }
     }
 
+    /// Note ids in the order the list draws them, for Shift ranges: the
+    /// hero on top, then the rows of the root and every expanded group. A
+    /// hero inside a folder also shows as a row there; that row is its
+    /// place, so a range across that group includes it.
+    static func visibleOrder(
+        _ sections: [NoteSection],
+        hero: String?,
+        isCollapsed: (String) -> Bool
+    ) -> [String] {
+        let rows = sections
+            .filter { $0.isRoot || !isCollapsed($0.path) }
+            .flatMap { $0.notes.map(\.id) }
+        guard let hero, !rows.contains(hero) else { return rows }
+        return [hero] + rows
+    }
+
     static func folderPath(of note: NoteFile, in folder: URL) -> String {
         guard let relative = NotesTrash.relativePath(of: note.url, in: folder) else { return "" }
         return (relative as NSString).deletingLastPathComponent

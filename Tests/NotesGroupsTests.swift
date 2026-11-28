@@ -98,6 +98,28 @@ final class NotesGroupsTests: XCTestCase {
         XCTAssertFalse(third.isCollapsed("Work"))
     }
 
+    func testVisibleOrderIsTheDrawnOrderWithoutCollapsedRows() async throws {
+        try makeNote("Hero.md")
+        try makeNote("Work/Plan.md")
+        try makeNote("Loose.md")
+        try makeNote("Home/List.md")
+        let store = await makeStore()
+        let id = { (title: String) in store.notes.first { $0.title == title }!.id }
+        let order = { (collapsed: Set<String>) in
+            NoteSections.visibleOrder(store.sections, hero: store.notes.first?.id) { collapsed.contains($0) }
+        }
+        XCTAssertEqual(order([]), ["Hero", "Loose", "Plan", "List"].map(id))
+        XCTAssertEqual(order(["Work"]), ["Hero", "Loose", "List"].map(id), "a collapsed group's rows are not on screen")
+    }
+
+    func testAHeroInAFolderTakesItsRowPlaceInTheOrder() async throws {
+        try makeNote("Work/Hero.md")
+        try makeNote("Loose.md")
+        let store = await makeStore()
+        let order = NoteSections.visibleOrder(store.sections, hero: store.notes.first?.id) { _ in false }
+        XCTAssertEqual(order.map { URL(fileURLWithPath: $0).lastPathComponent }, ["Loose.md", "Hero.md"])
+    }
+
     // MARK: - Bulk delete
 
     func testBulkDeleteTrashesAllAndOneUndoBringsThemBack() async throws {
