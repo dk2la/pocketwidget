@@ -95,13 +95,19 @@ enum NotesTrash {
     static func scan(notesFolder: URL) -> [TrashedNote] {
         let trash = folder(in: notesFolder)
         let keys: [URLResourceKey] = [.isDirectoryKey, .addedToDirectoryDateKey, .contentModificationDateKey]
+        // Hidden entries are skipped by hand: `.skipsHiddenFiles` on an
+        // enumerator rooted at a hidden folder (the trash is one) returns
+        // nothing at all on an iCloud-synced Documents folder.
         guard let enumerator = FileManager.default.enumerator(
             at: trash,
-            includingPropertiesForKeys: keys,
-            options: [.skipsHiddenFiles]
+            includingPropertiesForKeys: keys
         ) else { return [] }
         var items: [TrashedNote] = []
         for case let url as URL in enumerator {
+            if url.lastPathComponent.hasPrefix(".") {
+                enumerator.skipDescendants()
+                continue
+            }
             guard url.pathExtension.lowercased() == "md",
                   let values = try? url.resourceValues(forKeys: Set(keys)),
                   values.isDirectory != true,
