@@ -150,12 +150,7 @@ struct ModuleAccessoriesView: View {
         case .assistant:
             assistantAccessories
         case .notes:
-            // An open note carries its own Delete, in the editor.
-            if services.notesStore.openNote == nil, !services.notesStore.isShowingTrash {
-                HeaderIconButton("plus", help: L10n.t(.notesNew)) {
-                    services.notesStore.create()
-                }
-            }
+            notesAccessories
         case .clipboard:
             if !services.clipboardStore.entries.isEmpty {
                 HeaderIconButton("trash", help: L10n.t(.clipClear)) {
@@ -174,6 +169,35 @@ struct ModuleAccessoriesView: View {
             }
         default:
             EmptyView()
+        }
+    }
+
+    /// "Select" / "Done" toggles the list's selection mode; "+" hides
+    /// while it is on, since a click there should pick, not create.
+    @ViewBuilder
+    private var notesAccessories: some View {
+        let store = services.notesStore
+        // An open note carries its own Delete, in the editor.
+        if store.openNote == nil, !store.isShowingTrash {
+            if !store.notes.isEmpty || store.selection.isActive {
+                HeaderModeButton(
+                    label: L10n.t(store.selection.isActive ? .notesDone : .notesSelect),
+                    active: store.selection.isActive
+                ) {
+                    withAnimation(Theme.stateSpring) {
+                        if store.selection.isActive {
+                            store.selection.clear()
+                        } else {
+                            store.selection.begin()
+                        }
+                    }
+                }
+            }
+            if !store.selection.isActive {
+                HeaderIconButton("plus", help: L10n.t(.notesNew)) {
+                    store.create()
+                }
+            }
         }
     }
 
@@ -345,5 +369,35 @@ struct HeaderIconButton: View {
         .onHover { hovered = $0 }
         .animation(.easeOut(duration: 0.15), value: hovered)
         .help(help ?? "")
+    }
+}
+
+/// A worded header action ("Select" / "Done") for the rare mode switch an
+/// icon alone would hide; accent while the mode is on.
+struct HeaderModeButton: View {
+    let label: String
+    var active = false
+    let action: () -> Void
+
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(label)
+                .font(Theme.subFont)
+                .fontWeight(.medium)
+                .lineLimit(1)
+                .foregroundStyle(active ? Theme.accent : hovered ? Theme.textPrimary : Theme.textSecondary)
+                .padding(.horizontal, 8)
+                .frame(height: 28)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(hovered ? Theme.raisedFill : .clear)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressableStyle())
+        .onHover { hovered = $0 }
+        .animation(.easeOut(duration: 0.15), value: hovered)
     }
 }

@@ -26,6 +26,9 @@ final class NotesStore {
     private(set) var isShowingTrash = false
     /// Folder paths (relative to the notes folder) the list shows collapsed.
     private(set) var collapsedGroups: Set<String> = []
+    /// The list's selection mode. UI state, kept here so the panel header's
+    /// "Select" and the list read the same value.
+    var selection = NoteSelection()
 
     /// The list's groups: root notes, then one per folder holding notes.
     var sections: [NoteSection] { NoteSections.build(notes, in: folderURL) }
@@ -93,6 +96,7 @@ final class NotesStore {
         closeEditor()
         isShowingTrash = false
         pendingUndo = nil
+        selection.clear()
         folderURL = url
         loadCollapsedGroups()
         defaults.set(url.path, forKey: Self.folderKey)
@@ -526,6 +530,7 @@ final class NotesStore {
 extension NotesStore {
     func showTrash() {
         closeEditor()
+        selection.clear()
         isShowingTrash = true
     }
 
