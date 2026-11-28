@@ -288,6 +288,26 @@ final class NotesStoreTests: XCTestCase {
         XCTAssertTrue(exists("A.md"))
     }
 
+    func testARestoredNoteIsNeverHidden() async throws {
+        // iCloud marks files inside a hidden folder hidden, and the flag
+        // travels with every move: a restored note was invisible to Pocket,
+        // Finder and Obsidian alike.
+        var inTrashURL = trashed("Work/Plan.md")
+        try FileManager.default.createDirectory(at: inTrashURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try "plan".write(to: inTrashURL, atomically: true, encoding: .utf8)
+        var values = URLResourceValues()
+        values.isHidden = true
+        try inTrashURL.setResourceValues(values)
+        let store = await makeStore()
+        store.restore(try XCTUnwrap(store.trashedNotes.first))
+        await store.reload()
+        XCTAssertEqual(store.notes.map(\.title), ["Plan"])
+        var restored = folder.appendingPathComponent("Work/Plan.md")
+        restored.removeAllCachedResourceValues()
+        XCTAssertEqual(try restored.resourceValues(forKeys: [.isHiddenKey]).isHidden, false)
+        inTrashURL.removeAllCachedResourceValues()
+    }
+
     func testRestoreIntoATakenNamePicksAFreeOne() async throws {
         try makeNote("Plan.md", text: "old")
         let store = await makeStore()
