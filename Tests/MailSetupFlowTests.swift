@@ -5,7 +5,7 @@ import XCTest
 /// either hands the account over or keeps everything typed with a reason.
 @MainActor
 final class MailSetupFlowTests: XCTestCase {
-    private final class FakePasteboard: MailSetupPasteboard {
+    final class FakePasteboard: MailSetupPasteboard {
         private(set) var changeCount = 0
         private(set) var text: String?
         private(set) var readCount = 0
@@ -21,34 +21,34 @@ final class MailSetupFlowTests: XCTestCase {
         }
     }
 
-    private var pasteboard = FakePasteboard()
-    private var probeResult: Result<Void, Error> = .success(())
-    private var probed: [(EmailAccountConfig, MailCredential)] = []
-    private var saved: [(EmailAccountConfig, String)] = []
-    private var saveSucceeds = true
-    private var claimed: [String] = []
+    var pasteboard = FakePasteboard()
+    var probeResult: Result<Void, Error> = .success(())
+    var probed: [(EmailAccountConfig, MailCredential)] = []
+    var saved: [(EmailAccountConfig, String)] = []
+    var saveSucceeds = true
+    var claimed: [String] = []
     /// Runs inside the probe, while the flow is connecting.
-    private var duringProbe: (() -> Void)?
+    var duringProbe: (() -> Void)?
 
     /// Providers this build is registered with. None, like the build
     /// without identifiers: the password tests below run as before; the
     /// sign-in tests register Gmail.
-    private var signInProviders: Set<EmailProvider> = []
+    var signInProviders: Set<EmailProvider> = []
     /// What the fake browser sign-in ends with.
-    private var signInOutcome: Result<MailSignInResult, MailSignInError> = .success(MailSetupFlowTests.signedIn)
-    private var signInStarts: [(EmailProvider, String?)] = []
-    private var signInCancels = 0
+    var signInOutcome: Result<MailSignInResult, MailSignInError> = .success(MailSetupFlowTests.signedIn)
+    var signInStarts: [(EmailProvider, String?)] = []
+    var signInCancels = 0
     /// Runs while the fake browser is "open", in the waiting phase.
-    private var duringSignIn: (() async -> Void)?
-    private var signedInSaved: [(EmailAccountConfig, MailSignInResult)] = []
+    var duringSignIn: (() async -> Void)?
+    var signedInSaved: [(EmailAccountConfig, MailSignInResult)] = []
 
-    private static let signedIn = MailSignInResult(
+    static let signedIn = MailSignInResult(
         email: "ann@gmail.com",
         refreshToken: "refresh-key",
         accessToken: MailAccessToken(value: "ya29.access", expiresAt: .distantFuture)
     )
 
-    private func makeFlow() -> MailSetupFlow {
+    func makeFlow() -> MailSetupFlow {
         let signIn = MailSetupSignIn(
             isAvailable: { [unowned self] in signInProviders.contains($0) },
             start: { [unowned self] provider, hint in
@@ -532,7 +532,7 @@ extension MailSetupFlowTests {
             (.unreachable, .signInUnreachable),
             (.provider("invalid_scope"), .signInRefused),
             (.stateMismatch, .signInRefused),
-            (.browserUnavailable, .signInRefused),
+            (.browserUnavailable, .signInBrowserUnavailable),
         ]
         for (error, failure) in cases {
             let flow = makeFlow()
@@ -576,7 +576,7 @@ extension MailSetupFlowTests {
 
     // MARK: - Signing in again
 
-    private func signedInAccount(_ email: String) -> EmailAccountConfig {
+    func signedInAccount(_ email: String) -> EmailAccountConfig {
         var draft = MailSetupDraft()
         draft.email = email
         var config = draft.config

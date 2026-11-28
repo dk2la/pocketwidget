@@ -712,19 +712,19 @@ private struct MailSignInAgainCard: View {
                     .foregroundStyle(Theme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 4)
-                if case .failed(let failure) = flow.phase {
-                    Text(EmailModuleSetupView.text(for: failure, passwordOffered: false))
-                        .font(Theme.subFont)
-                        .foregroundStyle(Theme.critical)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 4)
-                }
-                MailSignInButton(
-                    label: L10n.t(.mailSignInAgain),
-                    busy: flow.phase == .connecting,
-                    enabled: flow.phase != .connecting
-                ) {
-                    service.signInAgain()
+                MailSetupFailureNote(flow: flow, passwordOffered: false, place: .module)
+                if service.canSignInAgain {
+                    MailSignInButton(
+                        label: L10n.t(.mailSignInAgain),
+                        busy: flow.phase == .connecting,
+                        enabled: flow.phase != .connecting
+                    ) {
+                        service.signInAgain()
+                    }
+                } else {
+                    // A build without the provider's identifier: a plain
+                    // line, not a button that cannot work.
+                    MailSetupNote(text: L10n.t(.mailSignInNotAvailable), place: .module)
                 }
             }
         }

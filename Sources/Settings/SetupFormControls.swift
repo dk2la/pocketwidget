@@ -1,9 +1,7 @@
 import SwiftUI
 
-/// Shared scaffolding for the account forms on the Settings → Accounts page
-/// (mail, and whatever connects next).
-
-/// A SettingRow whose control is a fixed-width "input box" of text fields.
+/// A SettingRow whose control is a fixed-width "input box" of text fields,
+/// for the account forms on the Settings → Accounts page.
 struct SetupFieldRow<Fields: View>: View {
     let title: String
     var subtitle: String?

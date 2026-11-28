@@ -88,6 +88,11 @@ enum MailSetupFailure: Equatable {
     case signInTimedOut
     /// The provider's sign-in could not be reached.
     case signInUnreachable
+    /// The port Pocket waits on for the browser is taken by another app
+    /// (Yandex comes back to one fixed port).
+    case signInPortInUse
+    /// Nothing could open the provider's page.
+    case signInBrowserUnavailable
     /// The provider refused the sign-in, or the mailbox did not open with
     /// the key it gave.
     case signInRefused
@@ -107,6 +112,8 @@ enum MailSetupFailure: Equatable {
         case MailSignInError.denied: self = .signInDenied
         case MailSignInError.timedOut: self = .signInTimedOut
         case MailSignInError.unreachable: self = .signInUnreachable
+        case MailSignInError.portUnavailable: self = .signInPortInUse
+        case MailSignInError.browserUnavailable: self = .signInBrowserUnavailable
         default: self = .signInRefused
         }
     }
@@ -119,6 +126,51 @@ enum MailSetupFailure: Equatable {
         // throws: the conversation with the server never got going.
         default: self = .unreachable
         }
+    }
+}
+
+extension MailSetupFailure {
+    /// What the form says, in the app's language. `passwordOffered` adds
+    /// the way out by password to a refused sign-in.
+    @MainActor
+    func message(passwordOffered: Bool) -> String {
+        switch self {
+        case .rejected: L10n.t(.mailErrorRejected)
+        case .unreachable: L10n.t(.mailErrorUnreachable)
+        case .notSaved: L10n.t(.mailErrorNotSaved)
+        case .other(let message): message
+        case .signInDenied: L10n.t(.mailErrorSignInDenied)
+        case .signInTimedOut: L10n.t(.mailErrorSignInTimedOut)
+        case .signInUnreachable: L10n.t(.mailErrorSignInUnreachable)
+        case .signInPortInUse: L10n.t(.mailErrorSignInPortInUse)
+        case .signInBrowserUnavailable: L10n.t(.mailErrorSignInBrowserUnavailable)
+        case .signInWrongAccount(let expected): L10n.f(.mailErrorSignInWrongAccount, expected)
+        case .signInMailClientsOff: L10n.t(.mailErrorYandexMailClientsOff)
+        case .signInRefused:
+            passwordOffered
+                ? L10n.t(.mailErrorSignInRefused) + " " + L10n.t(.mailErrorSignInOrPassword)
+                : L10n.t(.mailErrorSignInRefused)
+        }
+    }
+}
+
+extension MailSignInError {
+    /// The error in the app's language, for the status line and the send
+    /// error outside setup; `errorDescription` stays for log lines.
+    @MainActor
+    var message: String {
+        switch self {
+        case .accessRevoked: L10n.t(.mailSignedOut)
+        case .notSignInCapable: L10n.t(.mailSignInNotAvailable)
+        default: (MailSetupFailure(signIn: self) ?? .signInRefused).message(passwordOffered: false)
+        }
+    }
+
+    /// `error` in the app's language when it is a sign-in error, else in
+    /// its own words as before.
+    @MainActor
+    static func message(for error: Error) -> String {
+        (error as? MailSignInError)?.message ?? error.localizedDescription
     }
 }
 
@@ -267,9 +319,16 @@ final class MailSetupFlow {
     var routes: [Route] {
         let provider = draft.provider
         var routes: [Route] = []
-        if provider.signInProvider != nil, signInPort.isAvailable(provider) { routes.append(.signIn) }
+        if offersSignIn(provider) { routes.append(.signIn) }
         if provider.offersPassword { routes.append(.password) }
         return routes
+    }
+
+    /// This build can sign in at `provider`: it has the provider's
+    /// identifier. Without it "Sign in" and "Sign in again" are a plain
+    /// line saying so, not a button.
+    func offersSignIn(_ provider: EmailProvider) -> Bool {
+        provider.signInProvider != nil && signInPort.isAvailable(provider)
     }
 
     /// Sign-in where none is offered: the choice screen then says that
@@ -418,6 +477,19 @@ final class MailSetupFlow {
             }
             phase = .failed(provider == .yandex ? .signInMailClientsOff : .signInRefused)
         }
+    }
+
+    /// "Sign in again" for a saved signed-in account whose access is gone:
+    /// whatever setup was open gives way, and the sign-in must come back
+    /// with that account's address. Nothing new starts while a sign-in is
+    /// under way.
+    func signInAgain(as config: EmailAccountConfig) async {
+        guard phase != .waitingForBrowser, phase != .connecting else { return }
+        cancel()
+        begin(from: config)
+        expectedAddress = config.email
+        choose(.signIn)
+        await signIn()
     }
 
     /// "Cancel" while waiting for the browser: back to the choice, quietly.

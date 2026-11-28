@@ -44,6 +44,14 @@ extension EmailAccountConfig {
         presetID = try container.decode(String.self, forKey: .presetID)
         auth = try container.decodeIfPresent(EmailAuthKind.self, forKey: .auth) ?? .password
     }
+
+    /// Saving this account over `old` keeps the letters already loaded:
+    /// signing in again to the same mailbox. A password save starts the
+    /// lists over, as it always did.
+    func keepsLetters(replacing old: EmailAccountConfig?) -> Bool {
+        guard auth == .signIn, let old else { return false }
+        return old.email == email && old.imapHost == imapHost
+    }
 }
 
 /// How a saved account authenticates.

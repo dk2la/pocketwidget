@@ -69,8 +69,8 @@ enum MailSignInError: Error, Equatable {
     case provider(String)
 }
 
-// For the status line and log lines; the setup screen says it in its own
-// localized words (`MailSetupFailure`).
+// For log lines; what the person sees is in the app's language
+// (`MailSignInError.message`, `MailSetupFailure`).
 extension MailSignInError: LocalizedError {
     var errorDescription: String? {
         switch self {
@@ -124,14 +124,20 @@ actor MailSignIn {
     /// - Parameter loginHint: the address, if known. Pre-fills the
     ///   provider's page; for a provider that does not tell the address
     ///   (`.loginHint`) it is required and becomes the address.
-    func signIn(provider: MailSignInProvider, loginHint: String? = nil) async throws -> MailSignInResult {
+    /// - Parameter returnMessage: the line the browser shows once it is
+    ///   done, in the app's language.
+    func signIn(
+        provider: MailSignInProvider,
+        loginHint: String? = nil,
+        returnMessage: String = LoopbackRedirectListener.defaultReturnMessage
+    ) async throws -> MailSignInResult {
         guard provider.isSignInCapable else { throw MailSignInError.notSignInCapable }
         let hint = loginHint?.trimmingCharacters(in: .whitespaces) ?? ""
         if provider.addressSource == .loginHint, hint.isEmpty {
             throw MailSignInError.addressUnknown
         }
         listener?.stop()
-        let listener = LoopbackRedirectListener(redirect: provider.redirect, timeout: timeout)
+        let listener = LoopbackRedirectListener(redirect: provider.redirect, timeout: timeout, returnMessage: returnMessage)
         self.listener = listener
         defer {
             listener.stop()

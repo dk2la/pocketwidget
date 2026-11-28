@@ -179,7 +179,11 @@ final class EmailService {
             isAvailable: { $0.signInProvider?.isSignInCapable ?? false },
             start: { provider, hint in
                 guard let signInProvider = provider.signInProvider else { throw MailSignInError.notSignInCapable }
-                return try await signIn.signIn(provider: signInProvider, loginHint: hint)
+                return try await signIn.signIn(
+                    provider: signInProvider,
+                    loginHint: hint,
+                    returnMessage: L10n.t(.mailSignInReturnPage)
+                )
             },
             cancel: { Task { await signIn.cancel() } }
         )
@@ -241,7 +245,7 @@ final class EmailService {
 
     private func adopt(_ newConfig: EmailAccountConfig) {
         // Signing in again to the same mailbox: the letters on screen stay.
-        let isSameMailbox = config?.email == newConfig.email && config?.imapHost == newConfig.imapHost
+        let keepsLetters = newConfig.keepsLetters(replacing: config)
         // However the account was added, setup in the module is over.
         setup.cancel()
         dropSessions()
@@ -252,7 +256,7 @@ final class EmailService {
         if let data = try? JSONEncoder().encode(newConfig) {
             defaults.set(data, forKey: EmailAccountConfig.defaultsKey)
         }
-        if !isSameMailbox {
+        if !keepsLetters {
             resetLists()
         }
         log.info("account saved host=\(newConfig.imapHost, privacy: .public) auth=\(newConfig.auth.rawValue, privacy: .public)")
@@ -270,11 +274,15 @@ final class EmailService {
     /// address. The setup flow runs it, so the wait, Cancel and the reasons
     /// are the same as in setup; the inbox stays on screen meanwhile.
     func signInAgain() {
-        guard needsSignInAgain else { return }
-        if !setup.isActive {
-            setup.begin(from: config)
-        }
-        Task { await setup.signIn() }
+        guard needsSignInAgain, let config else { return }
+        Task { await setup.signInAgain(as: config) }
+    }
+
+    /// This build can sign in at the connected account's provider. Without
+    /// it "Sign in again" is a line saying so, not a button.
+    var canSignInAgain: Bool {
+        guard let config else { return false }
+        return setup.offersSignIn(EmailProvider(rawValue: config.presetID) ?? .custom)
     }
 
     func removeAccount() {
@@ -458,6 +466,17 @@ final class EmailService {
         return true
     }
 
+    /// The account's secret is not in the Keychain: a signed-in account is
+    /// signed out, a password account needs its password again.
+    private func noteSecretMissing() {
+        if config?.auth == .signIn {
+            enterSignedOut()
+        } else {
+            isPasswordMissing = true
+            connection = .failed("No password in Keychain")
+        }
+    }
+
     private func enterSignedOut() {
         if !isSignedOut {
             log.info("signed out: access refused by the provider")
@@ -516,12 +535,7 @@ final class EmailService {
         // Asking again would only be refused again: wait for "Sign in again".
         guard !isSignedOut else { return }
         guard hasSecret else {
-            if config.auth == .signIn {
-                enterSignedOut()
-            } else {
-                isPasswordMissing = true
-                connection = .failed("No password in Keychain")
-            }
+            noteSecretMissing()
             return
         }
         isPasswordMissing = false
@@ -574,7 +588,7 @@ final class EmailService {
                 guard let self, !Task.isCancelled else { return }
                 self.log.error("refresh failed: \(error.localizedDescription, privacy: .public)")
                 guard !self.noteSignedOut(by: error) else { return }
-                self.connection = .failed(error.localizedDescription)
+                self.connection = .failed(MailSignInError.message(for: error))
             }
         }
     }
@@ -1142,6 +1156,12 @@ final class EmailService {
             sendDemoCompose(from: config.email)
             return
         }
+        // A signed-in account without its key is signed out, as on reading.
+        guard config.auth == .password || (!isSignedOut && hasSecret) else {
+            enterSignedOut()
+            sendError = L10n.t(.mailSignedOut)
+            return
+        }
         guard hasSecret else {
             sendError = "No password in Keychain"
             return
@@ -1176,7 +1196,7 @@ final class EmailService {
                 await client.quit()
                 guard let self else { return }
                 self.isSending = false
-                self.sendError = self.noteSignedOut(by: error) ? L10n.t(.mailSignedOut) : error.localizedDescription
+                self.sendError = self.noteSignedOut(by: error) ? L10n.t(.mailSignedOut) : MailSignInError.message(for: error)
                 self.log.error("send failed: \(error.localizedDescription, privacy: .public)")
             }
         }

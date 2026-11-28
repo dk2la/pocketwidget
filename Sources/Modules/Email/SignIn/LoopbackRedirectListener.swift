@@ -20,6 +20,8 @@ final class LoopbackRedirectListener: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.dk2la.pocket.mail-signin.listener")
     private let redirect: MailSignInProvider.Redirect
     private let timeout: Duration
+    /// The return page, with the text it was given.
+    private let page: String
     private var listener: NWListener?
     private var connections: [ObjectIdentifier: NWConnection] = [:]
     private var startContinuation: CheckedContinuation<URL, Error>?
@@ -28,9 +30,16 @@ final class LoopbackRedirectListener: @unchecked Sendable {
     private var outcome: Result<[String: String], Error>?
     private var isFinished = false
 
-    init(redirect: MailSignInProvider.Redirect, timeout: Duration) {
+    /// - Parameter returnMessage: the line on the return page, in the app's
+    ///   language.
+    init(
+        redirect: MailSignInProvider.Redirect,
+        timeout: Duration,
+        returnMessage: String = LoopbackRedirectListener.defaultReturnMessage
+    ) {
         self.redirect = redirect
         self.timeout = timeout
+        page = Self.page(returnMessage)
     }
 
     deinit {
@@ -172,7 +181,7 @@ final class LoopbackRedirectListener: @unchecked Sendable {
         }
         let items = components.queryItems ?? []
         let query = Dictionary(items.map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { first, _ in first })
-        send(Self.response(status: "200 OK", body: Self.page), on: connection)
+        send(Self.response(status: "200 OK", body: page), on: connection)
         finish(.success(query))
     }
 
@@ -226,14 +235,22 @@ final class LoopbackRedirectListener: @unchecked Sendable {
         return Data(head.utf8) + bytes
     }
 
-    /// Plain and in English: the browser part is over, whatever the outcome;
-    /// Pocket itself says how it went.
-    static let page = """
-    <!doctype html>
-    <html><head><meta charset="utf-8"><title>Pocket</title>
-    <style>body{font:16px -apple-system,sans-serif;display:flex;align-items:center;justify-content:center;\
-    height:90vh;margin:0;color:#222;background:#fafafa}@media(prefers-color-scheme:dark){body{color:#eee;\
-    background:#1e1e1e}}</style></head>
-    <body><p>You can close this tab and return to Pocket.</p></body></html>
-    """
+    static let defaultReturnMessage = "You can close this tab and return to Pocket."
+
+    /// Plain: the browser part is over, whatever the outcome; Pocket itself
+    /// says how it went.
+    private static func page(_ message: String) -> String {
+        let text = message
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+        return """
+        <!doctype html>
+        <html><head><meta charset="utf-8"><title>Pocket</title>
+        <style>body{font:16px -apple-system,sans-serif;display:flex;align-items:center;justify-content:center;\
+        height:90vh;margin:0;color:#222;background:#fafafa}@media(prefers-color-scheme:dark){body{color:#eee;\
+        background:#1e1e1e}}</style></head>
+        <body><p>\(text)</p></body></html>
+        """
+    }
 }

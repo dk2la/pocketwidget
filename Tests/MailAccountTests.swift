@@ -34,6 +34,36 @@ final class MailAccountTests: XCTestCase {
         }
     }
 
+    // MARK: - Saving over the account
+
+    private static func account(_ email: String, _ auth: EmailAuthKind, host: String = "imap.gmail.com") -> EmailAccountConfig {
+        EmailAccountConfig(
+            email: email, imapHost: host, imapPort: 993, smtpHost: "smtp.gmail.com", smtpPort: 465,
+            smtpUsesSTARTTLS: false, presetID: "gmail", auth: auth
+        )
+    }
+
+    /// Signing in again to the same mailbox keeps the letters on screen.
+    func testSigningInAgainToTheSameMailboxKeepsTheLetters() {
+        let saved = Self.account("d@example.com", .signIn)
+        XCTAssertTrue(Self.account("d@example.com", .signIn).keepsLetters(replacing: saved))
+    }
+
+    /// A password save starts the lists over, as it always did, even for
+    /// the same address.
+    func testSavingAPasswordStartsTheListsOver() {
+        let saved = Self.account("d@example.com", .password)
+        XCTAssertFalse(Self.account("d@example.com", .password).keepsLetters(replacing: saved))
+        XCTAssertFalse(Self.account("d@example.com", .password).keepsLetters(replacing: Self.account("d@example.com", .signIn)))
+    }
+
+    func testAnotherMailboxStartsTheListsOver() {
+        let saved = Self.account("d@example.com", .signIn)
+        XCTAssertFalse(Self.account("e@example.com", .signIn).keepsLetters(replacing: saved))
+        XCTAssertFalse(Self.account("d@example.com", .signIn, host: "imap.other.com").keepsLetters(replacing: saved))
+        XCTAssertFalse(Self.account("d@example.com", .signIn).keepsLetters(replacing: nil))
+    }
+
     // MARK: - Keychain
 
     private final class InMemorySecretStore: SecretStore {

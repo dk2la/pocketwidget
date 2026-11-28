@@ -239,7 +239,11 @@ final class MailSignInTests: XCTestCase {
     }
 
     func testListenerServesTheReturnPageAndIgnoresOtherPaths() async throws {
-        let listener = LoopbackRedirectListener(redirect: .anyPort(host: "127.0.0.1", path: "/"), timeout: .seconds(10))
+        let listener = LoopbackRedirectListener(
+            redirect: .anyPort(host: "127.0.0.1", path: "/"),
+            timeout: .seconds(10),
+            returnMessage: "Закройте вкладку & вернитесь в <Pocket>."
+        )
         let redirect = try await listener.start()
         let port = try XCTUnwrap(redirect.port)
 
@@ -250,7 +254,8 @@ final class MailSignInTests: XCTestCase {
         let callback = try XCTUnwrap(URL(string: "http://127.0.0.1:\(port)/?code=abc&state=xyz"))
         let (page, pageResponse) = try await URLSession.shared.data(from: callback)
         XCTAssertEqual((pageResponse as? HTTPURLResponse)?.statusCode, 200)
-        XCTAssertTrue((String(bytes: page, encoding: .utf8) ?? "").contains("return to Pocket"))
+        // The text it was given, in the app's language, safe inside HTML.
+        XCTAssertTrue((String(bytes: page, encoding: .utf8) ?? "").contains("Закройте вкладку &amp; вернитесь в &lt;Pocket&gt;."))
 
         let answer = try await listener.callback()
         XCTAssertEqual(answer, ["code": "abc", "state": "xyz"])

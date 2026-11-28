@@ -188,4 +188,8 @@ extension EmailProvider {
         case .icloud, .custom: nil
         }
     }
+
+    /// Who the person signs in with: "Google" for Gmail, "Microsoft" for
+    /// Outlook; the provider's own title where there is no sign-in.
+    var signInName: String { signInProvider?.name ?? title }
 }

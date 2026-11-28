@@ -43,7 +43,7 @@ struct EmailSetupView: View {
     private func accountRow(_ config: EmailAccountConfig) -> some View {
         let provider = EmailProvider(rawValue: config.presetID) ?? .custom
         let how = config.auth == .signIn
-            ? L10n.f(.mailSignedInWith, provider.signInProvider?.name ?? provider.title)
+            ? L10n.f(.mailSignedInWith, provider.signInName)
             : L10n.t(.mailPasswordAccount)
         return SettingRow(title: config.email, subtitle: how) {
             HStack(spacing: 14) {
@@ -68,18 +68,27 @@ struct EmailSetupView: View {
                 PaletteButton(L10n.t(.mailRemove), color: Theme.critical.opacity(0.9)) {
                     service.removeAccount()
                 }
-                PaletteButton(busy ? L10n.t(.mailChecking) : L10n.t(.mailSignInAgain), filled: true) {
-                    service.signInAgain()
+                if service.canSignInAgain {
+                    PaletteButton(busy ? L10n.t(.mailChecking) : L10n.t(.mailSignInAgain), filled: true) {
+                        service.signInAgain()
+                    }
+                    .disabled(busy)
                 }
-                .disabled(busy)
             }
         }
-        if flow.phase == .waitingForBrowser {
+        if !service.canSignInAgain {
+            // A build without the provider's identifier: a plain line, not
+            // a button that cannot work.
+            MailSetupNote(text: L10n.t(.mailSignInNotAvailable), place: .settings)
+                .padding(.bottom, 12)
+        } else if flow.phase == .waitingForBrowser {
             MailSignInWaitingCard { flow.cancelSignIn() }
                 .padding(.bottom, 12)
         } else if case .failed = flow.phase {
-            failureNote(passwordOffered: false)
-                .padding(.bottom, 12)
+            VStack(alignment: .leading, spacing: 10) {
+                MailSetupFailureNote(flow: flow, passwordOffered: false, place: .settings)
+            }
+            .padding(.bottom, 12)
         }
     }
 
@@ -100,11 +109,6 @@ struct EmailSetupView: View {
         }
     }
 
-    private var signInLabel: String {
-        let provider = flow.draft.provider
-        return L10n.f(.mailSignInWith, provider.signInProvider?.name ?? provider.title)
-    }
-
     /// Sign-in first, "Connect with a password" under it — the module's
     /// choice, with its button and waiting card.
     @ViewBuilder
@@ -113,24 +117,7 @@ struct EmailSetupView: View {
             if flow.phase == .waitingForBrowser {
                 MailSignInWaitingCard { flow.cancelSignIn() }
             } else {
-                // Yandex does not tell Pocket the address: it is asked first.
-                if flow.signInNeedsAddress {
-                    SetupFieldRow(title: L10n.t(.mailAddress)) {
-                        TextField("name@yandex.ru", text: Bindable(flow).draft.email)
-                    }
-                }
-                if flow.routes.contains(.signIn) {
-                    MailSignInButton(label: signInLabel, busy: flow.phase == .connecting, enabled: flow.canSignIn) {
-                        Task { await flow.signIn() }
-                    }
-                } else {
-                    // Outlook in a build without Microsoft's identifier.
-                    note(L10n.t(.mailSignInNotAvailable), color: Palette.ink40)
-                }
-                if flow.draft.provider == .gmail {
-                    note(L10n.t(.mailGoogleUnverifiedNote), color: Palette.ink40)
-                }
-                failureNote(passwordOffered: flow.routes.contains(.password))
+                MailSignInChoiceFields(flow: flow, place: .settings)
             }
         }
         .padding(.vertical, 12)
@@ -175,20 +162,22 @@ struct EmailSetupView: View {
                         .font(Theme.subFont)
                         .foregroundStyle(Palette.accent)
                 } else {
-                    note(L10n.t(.mailAppPasswordStep), color: Palette.ink40)
+                    MailSetupNote(text: L10n.t(.mailAppPasswordStep), place: .settings)
                 }
             }
             .padding(.vertical, 12)
         }
         if case .failed = flow.phase {
-            failureNote(passwordOffered: true)
-                .padding(.top, 8)
+            VStack(alignment: .leading, spacing: 10) {
+                MailSetupFailureNote(flow: flow, passwordOffered: true, place: .settings)
+            }
+            .padding(.top, 8)
         }
         Hairline(color: Palette.hairline)
         actionRow {
             // The way back to the provider's sign-in.
             if flow.routes.contains(.signIn) {
-                PaletteButton(signInLabel) { flow.choose(.signIn) }
+                PaletteButton(L10n.f(.mailSignInWith, provider.signInName)) { flow.choose(.signIn) }
             }
         } trailing: {
             PaletteButton(
@@ -214,30 +203,13 @@ struct EmailSetupView: View {
             Spacer(minLength: 0)
             if service.config != nil {
                 PaletteButton(L10n.t(.mailRemove), color: Theme.critical.opacity(0.9)) {
+                    // Ends setup too.
                     service.removeAccount()
-                    flow.cancel()
                 }
             }
             PaletteButton(L10n.t(.mailCancel), color: Palette.ink60) { flow.cancel() }
             trailing()
         }
         .padding(.top, 12)
-    }
-
-    @ViewBuilder
-    private func failureNote(passwordOffered: Bool) -> some View {
-        if case .failed(let failure) = flow.phase {
-            note(EmailModuleSetupView.text(for: failure, passwordOffered: passwordOffered), color: Theme.critical.opacity(0.9))
-            if failure == .signInMailClientsOff, let url = flow.draft.provider.mailClientSettingsURL {
-                PaletteButton(L10n.t(.mailOpenYandexMailSettings)) { NSWorkspace.shared.open(url) }
-            }
-        }
-    }
-
-    private func note(_ text: String, color: Color) -> some View {
-        Text(text)
-            .font(Theme.subFont)
-            .foregroundStyle(color)
-            .fixedSize(horizontal: false, vertical: true)
     }
 }

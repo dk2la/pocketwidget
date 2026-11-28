@@ -34,41 +34,10 @@ struct EmailModuleSetupView: View {
 
     @ViewBuilder
     private var signInChoice: some View {
-        let provider = flow.draft.provider
         if flow.phase == .waitingForBrowser {
             MailSignInWaitingCard { flow.cancelSignIn() }
         } else {
-            // Yandex does not tell Pocket the address: it is asked first.
-            if flow.signInNeedsAddress {
-                SetupLine {
-                    TextField(L10n.t(.mailAddress), text: Bindable(flow).draft.email)
-                }
-                .background(Theme.cardFill, in: card)
-            }
-            if flow.routes.contains(.signIn) {
-                MailSignInButton(
-                    label: L10n.f(.mailSignInWith, provider.signInProvider?.name ?? provider.title),
-                    busy: flow.phase == .connecting,
-                    enabled: flow.canSignIn
-                ) {
-                    Task { await flow.signIn() }
-                }
-            } else {
-                // Outlook in a build without Microsoft's identifier: a plain
-                // line, not a button that cannot work.
-                note(L10n.t(.mailSignInNotAvailable), color: Theme.textTertiary)
-            }
-            if provider == .gmail {
-                note(L10n.t(.mailGoogleUnverifiedNote), color: Theme.textTertiary)
-            }
-            if case .failed(let failure) = flow.phase {
-                note(Self.text(for: failure, passwordOffered: flow.routes.contains(.password)), color: Theme.critical)
-                if failure == .signInMailClientsOff, let url = provider.mailClientSettingsURL {
-                    ModuleButton(label: L10n.t(.mailOpenYandexMailSettings), systemName: "arrow.up.forward") {
-                        NSWorkspace.shared.open(url)
-                    }
-                }
-            }
+            MailSignInChoiceFields(flow: flow, place: .module)
             HStack(spacing: 8) {
                 if flow.routes.contains(.password) {
                     ModuleButton(label: L10n.t(.mailConnectWithPassword)) {
@@ -124,17 +93,15 @@ struct EmailModuleSetupView: View {
                         .foregroundStyle(Theme.accent)
                         .padding(.horizontal, 4)
                 } else {
-                    note(L10n.t(.mailAppPasswordStep), color: Theme.textTertiary)
+                    MailSetupNote(text: L10n.t(.mailAppPasswordStep), place: .module)
                 }
             }
         }
-        if case .failed(let failure) = flow.phase {
-            note(Self.text(for: failure, passwordOffered: true), color: Theme.critical)
-        }
+        MailSetupFailureNote(flow: flow, passwordOffered: true, place: .module)
         HStack(spacing: 8) {
             // The way back to the provider's sign-in.
             if flow.routes.contains(.signIn) {
-                ModuleButton(label: L10n.f(.mailSignInWith, provider.signInProvider?.name ?? provider.title)) {
+                ModuleButton(label: L10n.f(.mailSignInWith, provider.signInName)) {
                     flow.choose(.signIn)
                 }
             }
@@ -175,32 +142,6 @@ struct EmailModuleSetupView: View {
                 }
                 .buttonStyle(PressableStyle())
             }
-        }
-    }
-
-    private func note(_ text: String, color: Color) -> some View {
-        Text(text)
-            .font(Theme.subFont)
-            .foregroundStyle(color)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 4)
-    }
-
-    static func text(for failure: MailSetupFailure, passwordOffered: Bool) -> String {
-        switch failure {
-        case .rejected: L10n.t(.mailErrorRejected)
-        case .unreachable: L10n.t(.mailErrorUnreachable)
-        case .notSaved: L10n.t(.mailErrorNotSaved)
-        case .other(let message): message
-        case .signInDenied: L10n.t(.mailErrorSignInDenied)
-        case .signInTimedOut: L10n.t(.mailErrorSignInTimedOut)
-        case .signInUnreachable: L10n.t(.mailErrorSignInUnreachable)
-        case .signInWrongAccount(let expected): L10n.f(.mailErrorSignInWrongAccount, expected)
-        case .signInMailClientsOff: L10n.t(.mailErrorYandexMailClientsOff)
-        case .signInRefused:
-            passwordOffered
-                ? L10n.t(.mailErrorSignInRefused) + " " + L10n.t(.mailErrorSignInOrPassword)
-                : L10n.t(.mailErrorSignInRefused)
         }
     }
 }
@@ -253,6 +194,105 @@ struct MailSignInWaitingCard: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .background(Theme.cardFill, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+    }
+}
+
+/// Where a piece of mail setup sits. What it shows is the same in both
+/// places; the look is each place's own.
+enum MailSetupPlace {
+    /// The Mail module in the widget.
+    case module
+    /// Settings → Accounts.
+    case settings
+}
+
+/// The sign-in choice above its buttons, the same in the module and in
+/// Settings: the address first for Yandex, "Sign in with …" or the line
+/// that this build cannot sign in, Google's warning for Gmail, and why the
+/// last try failed.
+struct MailSignInChoiceFields: View {
+    var flow: MailSetupFlow
+    var place: MailSetupPlace
+
+    var body: some View {
+        let provider = flow.draft.provider
+        // Yandex does not tell Pocket the address: it is asked first.
+        if flow.signInNeedsAddress {
+            switch place {
+            case .module:
+                SetupLine {
+                    TextField(L10n.t(.mailAddress), text: Bindable(flow).draft.email)
+                }
+                .background(Theme.cardFill, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            case .settings:
+                SetupFieldRow(title: L10n.t(.mailAddress)) {
+                    TextField("name@yandex.ru", text: Bindable(flow).draft.email)
+                }
+            }
+        }
+        if flow.routes.contains(.signIn) {
+            MailSignInButton(
+                label: L10n.f(.mailSignInWith, provider.signInName),
+                busy: flow.phase == .connecting,
+                enabled: flow.canSignIn
+            ) {
+                Task { await flow.signIn() }
+            }
+        } else {
+            // Outlook in a build without Microsoft's identifier: a plain
+            // line, not a button that cannot work.
+            MailSetupNote(text: L10n.t(.mailSignInNotAvailable), place: place)
+        }
+        if provider == .gmail {
+            MailSetupNote(text: L10n.t(.mailGoogleUnverifiedNote), place: place)
+        }
+        MailSetupFailureNote(flow: flow, passwordOffered: flow.routes.contains(.password), place: place)
+    }
+}
+
+/// Why the last Connect or sign-in failed, with the way to Yandex's mail
+/// settings when that is what is missing. Nothing when nothing failed.
+struct MailSetupFailureNote: View {
+    var flow: MailSetupFlow
+    var passwordOffered: Bool
+    var place: MailSetupPlace
+
+    var body: some View {
+        if case .failed(let failure) = flow.phase {
+            MailSetupNote(text: failure.message(passwordOffered: passwordOffered), place: place, isFailure: true)
+            if failure == .signInMailClientsOff, let url = flow.draft.provider.mailClientSettingsURL {
+                switch place {
+                case .module:
+                    ModuleButton(label: L10n.t(.mailOpenYandexMailSettings), systemName: "arrow.up.forward") {
+                        NSWorkspace.shared.open(url)
+                    }
+                case .settings:
+                    PaletteButton(L10n.t(.mailOpenYandexMailSettings)) { NSWorkspace.shared.open(url) }
+                }
+            }
+        }
+    }
+}
+
+/// A short line of text under the setup fields.
+struct MailSetupNote: View {
+    var text: String
+    var place: MailSetupPlace
+    var isFailure = false
+
+    var body: some View {
+        Text(text)
+            .font(Theme.subFont)
+            .foregroundStyle(color)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, place == .module ? 4 : 0)
+    }
+
+    private var color: Color {
+        switch place {
+        case .module: isFailure ? Theme.critical : Theme.textTertiary
+        case .settings: isFailure ? Theme.critical.opacity(0.9) : Palette.ink40
+        }
     }
 }
 
