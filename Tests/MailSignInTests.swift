@@ -146,7 +146,7 @@ final class MailSignInTests: XCTestCase {
 
         XCTAssertEqual(result.email, "person@gmail.com")
         XCTAssertEqual(result.refreshToken, "1//refresh")
-        XCTAssertEqual(result.accessToken.value, "ya29.access")
+        XCTAssertEqual(result.accessToken.value, "fake-token.access")
         XCTAssertEqual(result.accessToken.expiresAt.timeIntervalSince(before), 3599, accuracy: 5)
 
         let requests = await recorder.requests
@@ -327,10 +327,10 @@ final class MailSignInTests: XCTestCase {
 
     func testRenewalSendsTheRefreshKeyAndReturnsAFreshAccessKey() async throws {
         let recorder = Recorder()
-        let body = #"{"access_token": "ya29.renewed", "expires_in": 3599, "token_type": "Bearer"}"#
+        let body = #"{"access_token": "fake-token.renewed", "expires_in": 3599, "token_type": "Bearer"}"#
         let renewal = try await signIn(recorder: recorder, body: body).refresh(provider: Self.google, refreshToken: "1//refresh")
 
-        XCTAssertEqual(renewal.accessToken.value, "ya29.renewed")
+        XCTAssertEqual(renewal.accessToken.value, "fake-token.renewed")
         XCTAssertTrue(renewal.accessToken.isValid(at: Date()))
         XCTAssertFalse(renewal.accessToken.isValid(at: Date().addingTimeInterval(3599)))
         XCTAssertNil(renewal.refreshToken)
@@ -376,7 +376,7 @@ final class MailSignInTests: XCTestCase {
         let recorder = Recorder()
         let result = try await signIn(recorder: recorder).signIn(provider: Self.google)
         for text in [String(describing: result), String(reflecting: result), "\(result.accessToken)"] {
-            XCTAssertFalse(text.contains("ya29.access"), text)
+            XCTAssertFalse(text.contains("fake-token.access"), text)
             XCTAssertFalse(text.contains("1//refresh"), text)
         }
     }
@@ -444,7 +444,7 @@ final class MailSignInTests: XCTestCase {
 
     static func tokenJSON(idClaims: [String: String]) -> String {
         """
-        {"access_token": "ya29.access", "expires_in": 3599, "refresh_token": "1//refresh",
+        {"access_token": "fake-token.access", "expires_in": 3599, "refresh_token": "1//refresh",
          "scope": "https://mail.google.com/ openid email", "token_type": "Bearer",
          "id_token": "\(idToken(idClaims))"}
         """

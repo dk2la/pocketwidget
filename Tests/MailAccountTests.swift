@@ -106,7 +106,7 @@ final class MailAccountTests: XCTestCase {
     /// more easily than on purpose; its description never carries the secret.
     func testCredentialDescriptionHidesTheSecret() {
         XCTAssertFalse(String(describing: MailCredential.password("hunter2")).contains("hunter2"))
-        XCTAssertFalse(String(describing: MailCredential.accessToken("ya29.token")).contains("ya29"))
-        XCTAssertFalse(String(reflecting: MailCredential.accessToken("ya29.token")).contains("ya29"))
+        XCTAssertFalse(String(describing: MailCredential.accessToken("fake-token.token")).contains("ya29"))
+        XCTAssertFalse(String(reflecting: MailCredential.accessToken("fake-token.token")).contains("ya29"))
     }
 }

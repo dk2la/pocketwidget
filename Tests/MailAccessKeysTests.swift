@@ -52,7 +52,7 @@ final class MailAccessKeysTests: XCTestCase {
     override func setUp() {
         signInKeys = InMemorySecretStore()
         keychain = MailKeychain(passwords: SecretVault(store: InMemorySecretStore()), signInKeys: SecretVault(store: signInKeys))
-        provider = FakeProvider(answer: .success(renewal("ya29.renewed")))
+        provider = FakeProvider(answer: .success(renewal("fake-token.renewed")))
     }
 
     private func renewal(_ access: String, refresh: String? = nil) -> MailTokenRenewal {
@@ -71,7 +71,7 @@ final class MailAccessKeysTests: XCTestCase {
         try keys.store(MailSignInResult(
             email: Self.address,
             refreshToken: "refresh-key",
-            accessToken: MailAccessToken(value: "ya29.first", expiresAt: now.addingTimeInterval(accessExpiresIn))
+            accessToken: MailAccessToken(value: "fake-token.first", expiresAt: now.addingTimeInterval(accessExpiresIn))
         ), for: Self.address)
     }
 
@@ -79,7 +79,7 @@ final class MailAccessKeysTests: XCTestCase {
         let keys = makeKeys()
         try signedIn(keys, accessExpiresIn: 3000)
         let token = try await keys.accessToken(for: Self.address, provider: Self.provider)
-        XCTAssertEqual(token.value, "ya29.first")
+        XCTAssertEqual(token.value, "fake-token.first")
         let renewals = await provider.renewals
         XCTAssertTrue(renewals.isEmpty)
     }
@@ -88,12 +88,12 @@ final class MailAccessKeysTests: XCTestCase {
         let keys = makeKeys()
         try signedIn(keys, accessExpiresIn: 30)
         let token = try await keys.accessToken(for: Self.address, provider: Self.provider)
-        XCTAssertEqual(token.value, "ya29.renewed")
+        XCTAssertEqual(token.value, "fake-token.renewed")
         let renewals = await provider.renewals
         XCTAssertEqual(renewals, ["refresh-key"])
         // The renewed key is the one handed out from now on.
         let again = try await keys.accessToken(for: Self.address, provider: Self.provider)
-        XCTAssertEqual(again.value, "ya29.renewed")
+        XCTAssertEqual(again.value, "fake-token.renewed")
         let total = await provider.renewals.count
         XCTAssertEqual(total, 1)
     }
@@ -104,7 +104,7 @@ final class MailAccessKeysTests: XCTestCase {
         try keychain.setSignInKey("stored-refresh-key", for: Self.address)
         let keys = makeKeys()
         let token = try await keys.accessToken(for: Self.address, provider: Self.provider)
-        XCTAssertEqual(token.value, "ya29.renewed")
+        XCTAssertEqual(token.value, "fake-token.renewed")
         let renewals = await provider.renewals
         XCTAssertEqual(renewals, ["stored-refresh-key"])
     }
@@ -120,13 +120,13 @@ final class MailAccessKeysTests: XCTestCase {
         for _ in 0..<20 { await Task.yield() }
         await provider.release()
         let tokens = try await [first, second, third].map(\.value)
-        XCTAssertEqual(tokens, ["ya29.renewed", "ya29.renewed", "ya29.renewed"])
+        XCTAssertEqual(tokens, ["fake-token.renewed", "fake-token.renewed", "fake-token.renewed"])
         let renewals = await provider.renewals
         XCTAssertEqual(renewals.count, 1)
     }
 
     func testARotatedRefreshKeyReplacesTheOldOne() async throws {
-        await provider.set(.success(renewal("ya29.renewed", refresh: "rotated-key")))
+        await provider.set(.success(renewal("fake-token.renewed", refresh: "rotated-key")))
         let keys = makeKeys()
         try signedIn(keys, accessExpiresIn: 0)
         _ = try await keys.accessToken(for: Self.address, provider: Self.provider)
@@ -136,8 +136,8 @@ final class MailAccessKeysTests: XCTestCase {
     func testARejectedKeyIsRenewedEvenWhenItLooksFresh() async throws {
         let keys = makeKeys()
         try signedIn(keys, accessExpiresIn: 3000)
-        let token = try await keys.renewedAccessToken(for: Self.address, provider: Self.provider, rejected: "ya29.first")
-        XCTAssertEqual(token.value, "ya29.renewed")
+        let token = try await keys.renewedAccessToken(for: Self.address, provider: Self.provider, rejected: "fake-token.first")
+        XCTAssertEqual(token.value, "fake-token.renewed")
         let renewals = await provider.renewals
         XCTAssertEqual(renewals.count, 1)
     }
@@ -147,9 +147,9 @@ final class MailAccessKeysTests: XCTestCase {
     func testAKeyAlreadyReplacedIsNotRenewedAgain() async throws {
         let keys = makeKeys()
         try signedIn(keys, accessExpiresIn: 3000)
-        _ = try await keys.renewedAccessToken(for: Self.address, provider: Self.provider, rejected: "ya29.first")
-        let token = try await keys.renewedAccessToken(for: Self.address, provider: Self.provider, rejected: "ya29.first")
-        XCTAssertEqual(token.value, "ya29.renewed")
+        _ = try await keys.renewedAccessToken(for: Self.address, provider: Self.provider, rejected: "fake-token.first")
+        let token = try await keys.renewedAccessToken(for: Self.address, provider: Self.provider, rejected: "fake-token.first")
+        XCTAssertEqual(token.value, "fake-token.renewed")
         let renewals = await provider.renewals
         XCTAssertEqual(renewals.count, 1)
     }
@@ -175,9 +175,9 @@ final class MailAccessKeysTests: XCTestCase {
             XCTFail("expected unreachable")
         } catch MailSignInError.unreachable {}
         // Retried on the next connection.
-        await provider.set(.success(renewal("ya29.renewed")))
+        await provider.set(.success(renewal("fake-token.renewed")))
         let token = try await keys.accessToken(for: Self.address, provider: Self.provider)
-        XCTAssertEqual(token.value, "ya29.renewed")
+        XCTAssertEqual(token.value, "fake-token.renewed")
     }
 
     func testNoRefreshKeyMeansSignInAgain() async throws {

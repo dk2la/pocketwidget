@@ -213,7 +213,7 @@ final class MailSessionTests: XCTestCase {
             user: "d@example.com",
             credentialSource: { _ in
                 await keys.add("key")
-                return .accessToken(await keys.events.count == 1 ? "ya29.token" : "ya29.renewed")
+                return .accessToken(await keys.events.count == 1 ? "fake-token.token" : "fake-token.renewed")
             },
             makeTransport: { factory.make($0, $1) }
         )
@@ -225,7 +225,7 @@ final class MailSessionTests: XCTestCase {
         let freshWritten = await fresh.written
         XCTAssertEqual(
             freshWritten.first,
-            "A1 AUTHENTICATE XOAUTH2 \(MailCredential.xoauth2(user: "d@example.com", accessToken: "ya29.renewed"))"
+            "A1 AUTHENTICATE XOAUTH2 \(MailCredential.xoauth2(user: "d@example.com", accessToken: "fake-token.renewed"))"
         )
     }
 
@@ -473,7 +473,7 @@ extension MailSessionTests {
             user: "d@example.com",
             credentialSource: { rejected in
                 await asked.add(rejected.map(String.init(describing:)) ?? "current")
-                return .accessToken(rejected == nil ? "ya29.token" : "ya29.renewed")
+                return .accessToken(rejected == nil ? "fake-token.token" : "fake-token.renewed")
             },
             makeTransport: { factory.make($0, $1) }
         )
@@ -486,7 +486,7 @@ extension MailSessionTests {
         XCTAssertEqual(written.prefix(3), [
             "A1 AUTHENTICATE XOAUTH2 \(IMAPXOAuth2Tests.xoauth2Initial)",
             "",
-            "A2 AUTHENTICATE XOAUTH2 \(MailCredential.xoauth2(user: "d@example.com", accessToken: "ya29.renewed"))",
+            "A2 AUTHENTICATE XOAUTH2 \(MailCredential.xoauth2(user: "d@example.com", accessToken: "fake-token.renewed"))",
         ])
         XCTAssertEqual(factory.count, 1)
     }
@@ -505,7 +505,7 @@ extension MailSessionTests {
             user: "d@example.com",
             credentialSource: { rejected in
                 await asked.add("ask")
-                return .accessToken(rejected == nil ? "ya29.token" : "ya29.renewed")
+                return .accessToken(rejected == nil ? "fake-token.token" : "fake-token.renewed")
             },
             makeTransport: { factory.make($0, $1) }
         )

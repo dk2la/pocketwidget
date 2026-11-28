@@ -45,7 +45,7 @@ final class MailSetupFlowTests: XCTestCase {
     static let signedIn = MailSignInResult(
         email: "ann@gmail.com",
         refreshToken: "refresh-key",
-        accessToken: MailAccessToken(value: "ya29.access", expiresAt: .distantFuture)
+        accessToken: MailAccessToken(value: "fake-token.access", expiresAt: .distantFuture)
     )
 
     func makeFlow() -> MailSetupFlow {
@@ -473,7 +473,7 @@ extension MailSetupFlowTests {
 
         XCTAssertEqual(probed.count, 1)
         XCTAssertEqual(probed.first?.0.email, "ann@gmail.com")
-        XCTAssertEqual(probed.first?.1, .accessToken("ya29.access"))
+        XCTAssertEqual(probed.first?.1, .accessToken("fake-token.access"))
         XCTAssertEqual(signedInSaved.count, 1)
         XCTAssertEqual(signedInSaved.first?.0.email, "ann@gmail.com")
         XCTAssertEqual(signedInSaved.first?.0.auth, .signIn)
@@ -635,7 +635,7 @@ extension MailSetupFlowTests {
         signInOutcome = .success(MailSignInResult(
             email: "bob@gmail.com",
             refreshToken: "bobs-key",
-            accessToken: MailAccessToken(value: "ya29.bob", expiresAt: .distantFuture)
+            accessToken: MailAccessToken(value: "fake-token.bob", expiresAt: .distantFuture)
         ))
         let flow = makeFlow()
         flow.begin(from: signedInAccount("Ann@gmail.com"))
