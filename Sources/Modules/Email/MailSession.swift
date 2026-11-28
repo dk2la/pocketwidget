@@ -43,11 +43,15 @@ enum MailSessionError: Error, LocalizedError {
 actor MailSession {
     /// Builds the transport for a fresh connection to (host, port).
     typealias TransportFactory = @Sendable (String, UInt16) -> any MailLineTransport
+    /// What a fresh connection logs in with. Asked on every open rather
+    /// than once per session, because an access key expires and a
+    /// reconnect must use the one that is current by then.
+    typealias CredentialSource = @Sendable () async throws -> MailCredential
 
     private let host: String
     private let port: UInt16
     private let user: String
-    private let password: String
+    private let credentialSource: CredentialSource
     private let makeTransport: TransportFactory
     private var client: IMAPClient?
     private var openedAt = Date.distantPast
@@ -65,14 +69,25 @@ actor MailSession {
         host: String,
         port: UInt16,
         user: String,
-        password: String,
+        credentialSource: @escaping CredentialSource,
         makeTransport: @escaping TransportFactory = { TLSTransport(host: $0, port: $1) }
     ) {
         self.host = host
         self.port = port
         self.user = user
-        self.password = password
+        self.credentialSource = credentialSource
         self.makeTransport = makeTransport
+    }
+
+    /// A session that always logs in with the same credential — a password.
+    init(
+        host: String,
+        port: UInt16,
+        user: String,
+        credential: MailCredential,
+        makeTransport: @escaping TransportFactory = { TLSTransport(host: $0, port: $1) }
+    ) {
+        self.init(host: host, port: port, user: user, credentialSource: { credential }, makeTransport: makeTransport)
     }
 
     /// Tail of the command chain; the next `run` waits for it to settle.
@@ -155,9 +170,11 @@ actor MailSession {
             }
         }
         await close()
+        // Before the socket: no point connecting without something to log in with.
+        let credential = try await credentialSource()
         let fresh = IMAPClient(transport: makeTransport(host, port))
         try await fresh.connect()
-        try await fresh.login(user: user, password: password)
+        try await fresh.login(user: user, credential: credential)
         _ = try await fresh.selectInbox()
         client = fresh
         openedAt = Date()

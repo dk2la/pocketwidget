@@ -33,7 +33,7 @@ final class IMAPClientTests: XCTestCase {
             status: "OK [READ-WRITE] SELECT completed"
         )
 
-        try await client.login(user: "d@example.com", password: "p\"w\\d")
+        try await client.login(user: "d@example.com", credential: .password("p\"w\\d"))
         let exists = try await client.selectInbox()
 
         XCTAssertEqual(exists, 42)
@@ -95,7 +95,7 @@ final class IMAPClientTests: XCTestCase {
             status: "OK SELECT completed"
         )
 
-        try await client.login(user: "u", password: "p")
+        try await client.login(user: "u", credential: .password("p"))
         let exists = try await client.selectInbox()
         XCTAssertEqual(exists, 5)
     }
@@ -106,7 +106,7 @@ final class IMAPClientTests: XCTestCase {
         await transport.enqueueResponse(tag: "A1", status: "NO [AUTHENTICATIONFAILED] Invalid credentials")
 
         do {
-            try await client.login(user: "u", password: "p")
+            try await client.login(user: "u", credential: .password("p"))
             XCTFail("expected authFailed")
         } catch let MailError.authFailed(message) {
             XCTAssertEqual(message, "NO [AUTHENTICATIONFAILED] Invalid credentials")
@@ -120,7 +120,7 @@ final class IMAPClientTests: XCTestCase {
         let client = try await connectedClient(transport)
 
         do {
-            try await client.login(user: "u", password: "p")
+            try await client.login(user: "u", credential: .password("p"))
             XCTFail("expected connectionClosed")
         } catch MailError.connectionClosed {
             // expected
@@ -374,7 +374,7 @@ final class IMAPClientTests: XCTestCase {
         XCTAssertFalse(before)
         await transport.enqueueResponse(tag: "A1", status: "OK [CAPABILITY IMAP4rev1 IDLE MOVE] Logged in")
 
-        try await client.login(user: "u", password: "p")
+        try await client.login(user: "u", credential: .password("p"))
 
         let after = await client.supportsIdle
         XCTAssertTrue(after)

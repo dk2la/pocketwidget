@@ -128,7 +128,7 @@ final class EmailService {
 
     @ObservationIgnored private let log = Logger(subsystem: "com.dk2la.pocket", category: "email")
     @ObservationIgnored private let defaults = UserDefaults.app
-    @ObservationIgnored private let vault = SecretVault(service: EmailAccountConfig.keychainService)
+    @ObservationIgnored private let keychain = MailKeychain()
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private var prefetchTask: Task<Void, Never>?
@@ -159,7 +159,7 @@ final class EmailService {
 
     init() {
         setup = MailSetupFlow(pasteboard: SystemMailSetupPasteboard()) { config, password in
-            await EmailService.testConnection(config, password: password)
+            await EmailService.testConnection(config, credential: .password(password))
         }
         if let data = defaults.data(forKey: EmailAccountConfig.defaultsKey),
            let stored = try? JSONDecoder().decode(EmailAccountConfig.self, from: data) {
@@ -183,7 +183,7 @@ final class EmailService {
     func saveAccount(_ newConfig: EmailAccountConfig, password: String) -> Bool {
         guard !isDemo else { return false }
         do {
-            try vault.set(password, account: newConfig.email)
+            try keychain.setPassword(password, for: newConfig.email)
         } catch {
             log.error("keychain write failed: \(error.localizedDescription, privacy: .public)")
             return false
@@ -213,7 +213,7 @@ final class EmailService {
     func removeAccount() {
         guard !isDemo else { return }
         if let config {
-            vault.delete(account: config.email)
+            keychain.removeAll(for: config.email)
         }
         dropSessions()
         config = nil
@@ -241,12 +241,12 @@ final class EmailService {
     /// Standalone connectivity probe for the setup form.
     nonisolated static func testConnection(
         _ config: EmailAccountConfig,
-        password: String
+        credential: MailCredential
     ) async -> Result<Void, Error> {
         let client = IMAPClient(host: config.imapHost, port: config.imapPort)
         do {
             try await client.connect()
-            try await client.login(user: config.email, password: password)
+            try await client.login(user: config.email, credential: credential)
             _ = try await client.selectInbox()
             await client.logout()
             return .success(())
@@ -343,17 +343,27 @@ final class EmailService {
         }
     }
 
-    private func accountPassword() -> String? {
-        config.flatMap { vault.secret(account: $0.email) }
+    /// What the account logs in with; nil when its secret is missing. A
+    /// signed-in account has none yet: getting an access key from the
+    /// sign-in module is wired in with that module, and until then such an
+    /// account cannot be saved.
+    private func accountCredential() -> MailCredential? {
+        guard let config else { return nil }
+        switch config.auth {
+        case .password:
+            return keychain.password(for: config.email).map(MailCredential.password)
+        case .signIn:
+            return nil
+        }
     }
 
     private func makeSession() -> MailSession? {
-        guard !isDemo, let config, let password = accountPassword() else { return nil }
+        guard !isDemo, let config, let credential = accountCredential() else { return nil }
         return MailSession(
             host: config.imapHost,
             port: config.imapPort,
             user: config.email,
-            password: password
+            credential: credential
         )
     }
 
@@ -390,7 +400,7 @@ final class EmailService {
 
     func refresh() {
         guard !isDemo, refreshTask == nil, config != nil else { return }
-        guard accountPassword() != nil else {
+        guard accountCredential() != nil else {
             isPasswordMissing = true
             connection = .failed("No password in Keychain")
             return
@@ -1010,7 +1020,7 @@ final class EmailService {
             sendDemoCompose(from: config.email)
             return
         }
-        guard let password = accountPassword() else {
+        guard let credential = accountCredential() else {
             sendError = "No password in Keychain"
             return
         }
@@ -1025,7 +1035,7 @@ final class EmailService {
             )
             do {
                 try await client.connect()
-                try await client.login(user: config.email, password: password)
+                try await client.login(user: config.email, credential: credential)
                 try await client.send(mail)
                 await client.quit()
                 guard let self else { return }

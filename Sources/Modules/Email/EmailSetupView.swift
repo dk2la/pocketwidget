@@ -81,6 +81,6 @@ struct EmailSetupView: View {
     private func runCheck() {
         let config = draft.config
         let secret = draft.password
-        probeSetup($checkState) { await EmailService.testConnection(config, password: secret) }
+        probeSetup($checkState) { await EmailService.testConnection(config, credential: .password(secret)) }
     }
 }

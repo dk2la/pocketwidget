@@ -5,7 +5,7 @@ import OSLog
 /// AUTH → MAIL FROM → RCPT TO → DATA → QUIT. One session per send, like the
 /// IMAP side.
 actor SMTPClient {
-    private let transport: StreamTransport
+    private let transport: any SMTPLineTransport
     private let usesSTARTTLS: Bool
     private var capabilities = ""
     private let log = Logger(subsystem: "com.dk2la.pocket", category: "email")
@@ -15,7 +15,12 @@ actor SMTPClient {
     private static let clientName = "[127.0.0.1]"
 
     init(host: String, port: UInt16, usesSTARTTLS: Bool) {
-        transport = StreamTransport(host: host, port: port)
+        self.init(transport: StreamTransport(host: host, port: port), usesSTARTTLS: usesSTARTTLS)
+    }
+
+    /// Wire the protocol onto any transport — tests pass a scripted one.
+    init(transport: any SMTPLineTransport, usesSTARTTLS: Bool) {
+        self.transport = transport
         self.usesSTARTTLS = usesSTARTTLS
     }
 
@@ -33,21 +38,40 @@ actor SMTPClient {
         log.info("smtp ready starttls=\(self.usesSTARTTLS, privacy: .public)")
     }
 
-    func login(user: String, password: String) async throws {
+    /// AUTH PLAIN (or LOGIN) for a password, AUTH XOAUTH2 for an access
+    /// key. A refusal of either is `MailError.authFailed`; no line carrying
+    /// the secret is logged.
+    func login(user: String, credential: MailCredential) async throws {
         do {
-            if capabilities.uppercased().contains("PLAIN") {
-                var token = Data([0])
-                token.append(contentsOf: user.utf8)
-                token.append(0)
-                token.append(contentsOf: password.utf8)
-                _ = try await command("AUTH PLAIN \(token.base64EncodedString())", expecting: [235], redacted: true)
-            } else {
-                _ = try await command("AUTH LOGIN", expecting: [334])
-                _ = try await command(Data(user.utf8).base64EncodedString(), expecting: [334], redacted: true)
-                _ = try await command(Data(password.utf8).base64EncodedString(), expecting: [235], redacted: true)
+            switch credential {
+            case .password(let password):
+                try await authenticate(user: user, password: password)
+            case .accessToken(let token):
+                // A rejected key comes back as 334 with a base64 JSON
+                // error, and the server waits for an answer before its
+                // 535. An empty line is that answer.
+                let initial = MailCredential.xoauth2(user: user, accessToken: token)
+                let reply = try await command("AUTH XOAUTH2 \(initial)", expecting: [235, 334], redacted: true)
+                if reply.hasPrefix("334") {
+                    _ = try await command("", expecting: [235])
+                }
             }
         } catch let MailError.badResponse(message) {
             throw MailError.authFailed(message)
+        }
+    }
+
+    private func authenticate(user: String, password: String) async throws {
+        if capabilities.uppercased().contains("PLAIN") {
+            var token = Data([0])
+            token.append(contentsOf: user.utf8)
+            token.append(0)
+            token.append(contentsOf: password.utf8)
+            _ = try await command("AUTH PLAIN \(token.base64EncodedString())", expecting: [235], redacted: true)
+        } else {
+            _ = try await command("AUTH LOGIN", expecting: [334])
+            _ = try await command(Data(user.utf8).base64EncodedString(), expecting: [334], redacted: true)
+            _ = try await command(Data(password.utf8).base64EncodedString(), expecting: [235], redacted: true)
         }
     }
 
@@ -87,7 +111,7 @@ actor SMTPClient {
     private func readReply(expecting codes: Set<Int>) async throws -> String {
         var full = ""
         while true {
-            let line = try await transport.readLine()
+            let line = try await transport.readLine(timeout: .seconds(30))
             let text = String(decoding: line, as: UTF8.self)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             full += full.isEmpty ? text : "\n\(text)"

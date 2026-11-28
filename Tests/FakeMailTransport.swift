@@ -149,3 +149,12 @@ func waitUntil(_ condition: @escaping @Sendable () async -> Bool) async {
         try? await Task.sleep(for: .milliseconds(5))
     }
 }
+
+/// The same script drives `SMTPClient`; TLS is not simulated.
+extension FakeMailTransport: SMTPLineTransport {
+    func connect(useTLS: Bool) async throws {
+        try await connect()
+    }
+
+    func startTLS() async throws {}
+}
