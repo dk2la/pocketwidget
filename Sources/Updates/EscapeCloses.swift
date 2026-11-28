@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 
 /// Esc for update windows that leave it unassigned. Sparkle's "You're up to
 /// date" and error alerts and its "Checking…" window each have a single
@@ -42,7 +43,7 @@ struct EscapeKeyMonitor {
             install: {
                 guard monitor.token == nil else { return }
                 monitor.token = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-                    let isBareEscape = event.keyCode == 53
+                    let isBareEscape = event.keyCode == UInt16(kVK_Escape)
                         && event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift])
                     guard isBareEscape else { return event }
                     let pressed = MainActor.assumeIsolated {

@@ -18,12 +18,17 @@ final class UpdateWindowYield {
     private var current: PanelHold.Yield?
     private var watchingEscape = false
 
+    /// Longer than a consent dialog's: a download and install, or release
+    /// notes left open, can outlast five minutes. Still a safety net for a
+    /// session that never reports finishing.
+    static let sessionTimeout: Duration = .seconds(30 * 60)
+
     /// `activate` brings Pocket forward so the update window becomes key and
     /// takes Esc and Return. `escapeKey` is watched from the first show until
     /// the session finishes.
     init(
         hold: PanelHold = .shared,
-        timeout: Duration = PanelHold.defaultYieldTimeout,
+        timeout: Duration = UpdateWindowYield.sessionTimeout,
         activate: @escaping @MainActor () -> Void = { NSApp.activate(ignoringOtherApps: true) },
         escapeKey: EscapeKeyMonitor = .off
     ) {
