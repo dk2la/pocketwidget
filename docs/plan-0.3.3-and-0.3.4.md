@@ -36,13 +36,13 @@ regressed in 0.3.1, when Settings moved into the widget panel.
 
 ### Pocket trash
 
-- [ ] Deleted notes move to a hidden `.Trash` folder inside the notes folder,
-  not to the macOS Trash. The note scan skips `.Trash`.
+- [ ] Deleted notes move to a hidden `.pocketNotesTrash` folder inside the notes folder,
+  not to the macOS Trash. The note scan skips `.pocketNotesTrash`.
 - [ ] A "Trash (N)" row at the bottom of the notes list opens the trashed
   notes. Each has "Restore" and "Delete forever" (forever = macOS Trash).
-- [ ] An "Empty trash" button sends everything in `.Trash` to the macOS
+- [ ] An "Empty trash" button sends everything in `.pocketNotesTrash` to the macOS
   Trash.
-- [ ] Notes older than 30 days in `.Trash` move to the macOS Trash on their
+- [ ] Notes older than 30 days in `.pocketNotesTrash` move to the macOS Trash on their
   own.
 - [ ] After a delete, a short toast shows "Moved to trash · Undo" for a few
   seconds.
@@ -53,7 +53,7 @@ Branch `feat/notes-select` from develop, after 0.3.3 ships.
 
 - [ ] A "Select" button in the notes header shows checkboxes on every note.
   Cmd-click and Shift-click also select.
-- [ ] Selected notes can be deleted together. They go to `.Trash`, with the
+- [ ] Selected notes can be deleted together. They go to `.pocketNotesTrash`, with the
   same undo toast.
 - [ ] "Group" creates a subfolder and moves the selected notes into it. A
   group is a folder, so notes stay plain files in Finder.
