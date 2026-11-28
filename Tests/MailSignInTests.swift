@@ -210,12 +210,13 @@ final class MailSignInTests: XCTestCase {
 
     func testCancelStopsTheListener() async throws {
         let recorder = Recorder()
-        let signIn = signIn(answer: .ignore, recorder: recorder)
-        let attempt = Task { try await signIn.signIn(provider: Self.google) }
+        let session = signIn(answer: .ignore, recorder: recorder)
+        let provider = Self.google
+        let attempt = Task { [session] in try await session.signIn(provider: provider) }
         while await recorder.opened.isEmpty {
             try await Task.sleep(for: .milliseconds(10))
         }
-        await signIn.cancel()
+        await session.cancel()
 
         await assertThrows(.cancelled) { try await attempt.value }
         try await assertNothingListens(on: recorder)
@@ -223,8 +224,9 @@ final class MailSignInTests: XCTestCase {
 
     func testCancellingTheTaskStopsTheListener() async throws {
         let recorder = Recorder()
-        let signIn = signIn(answer: .ignore, recorder: recorder)
-        let attempt = Task { try await signIn.signIn(provider: Self.google) }
+        let session = signIn(answer: .ignore, recorder: recorder)
+        let provider = Self.google
+        let attempt = Task { [session] in try await session.signIn(provider: provider) }
         while await recorder.opened.isEmpty {
             try await Task.sleep(for: .milliseconds(10))
         }
