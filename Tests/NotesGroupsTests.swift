@@ -8,6 +8,7 @@ final class NotesGroupsTests: XCTestCase {
     private var suiteName = ""
     private var defaults: UserDefaults!
     private var folder: URL!
+    private var trashRoot: URL!
     private var systemTrash: FakeSystemTrash!
     private var age: TimeInterval = 0
 
@@ -17,6 +18,9 @@ final class NotesGroupsTests: XCTestCase {
         folder = FileManager.default.temporaryDirectory
             .appendingPathComponent(suiteName, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        trashRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent(suiteName + "-support", isDirectory: true)
+            .appendingPathComponent(".pocketNotesTrash", isDirectory: true)
         systemTrash = FakeSystemTrash()
         age = 0
     }
@@ -24,10 +28,20 @@ final class NotesGroupsTests: XCTestCase {
     override func tearDown() async throws {
         defaults.removePersistentDomain(forName: suiteName)
         try? FileManager.default.removeItem(at: folder)
+        try? FileManager.default.removeItem(at: trashRoot.deletingLastPathComponent())
+    }
+
+    /// Where a note at `relativePath` in the notes folder lies once trashed.
+    private func trashed(_ relativePath: String) -> URL {
+        NotesTrash(root: trashRoot).location(for: folder.appendingPathComponent(relativePath))
+    }
+
+    private func inTrash(_ relativePath: String) -> Bool {
+        FileManager.default.fileExists(atPath: trashed(relativePath).path)
     }
 
     private func makeStore() async -> NotesStore {
-        let store = NotesStore(defaults: defaults, systemTrash: systemTrash)
+        let store = NotesStore(defaults: defaults, systemTrash: systemTrash, trash: NotesTrash(root: trashRoot))
         store.setFolder(folder)
         await store.reload()
         return store
@@ -129,8 +143,8 @@ final class NotesGroupsTests: XCTestCase {
         let store = await makeStore()
         store.delete(try notes(store, "A", "B"))
         XCTAssertEqual(store.notes.map(\.title), ["C"])
-        XCTAssertTrue(exists(".pocketNotesTrash/A.md"))
-        XCTAssertTrue(exists(".pocketNotesTrash/Work/B.md"))
+        XCTAssertTrue(inTrash("A.md"))
+        XCTAssertTrue(inTrash("Work/B.md"))
         XCTAssertEqual(store.pendingUndo?.count, 2)
         store.undo()
         XCTAssertTrue(exists("A.md"))
@@ -146,7 +160,7 @@ final class NotesGroupsTests: XCTestCase {
         let batch = try notes(store, "A", "Gone")
         try FileManager.default.removeItem(at: gone)
         store.delete(batch)
-        XCTAssertTrue(exists(".pocketNotesTrash/A.md"))
+        XCTAssertTrue(inTrash("A.md"))
         XCTAssertEqual(store.pendingUndo?.count, 1)
         let error = try XCTUnwrap(store.lastError)
         XCTAssertTrue(error.contains("Gone"))
