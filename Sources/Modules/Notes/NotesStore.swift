@@ -211,7 +211,14 @@ final class NotesStore {
         }
     }
 
-    /// Scans now and returns once the result is applied.
+    /// "A, B" for an error that names notes.
+    static func titles(_ titles: [String]) -> String {
+        titles.joined(separator: ", ")
+    }
+
+    /// Scans now and returns once the result is applied: what `rescan` does
+    /// on its own schedule, for callers that need the result (tests, the
+    /// trash after a batch).
     func reload() async {
         let folder = folderURL
         let (scanned, trashed) = await Task.detached(priority: .utility) {
@@ -501,7 +508,7 @@ final class NotesStore {
             log.info("trashed \(moves.count, privacy: .public) note(s)")
         }
         if !failed.isEmpty {
-            lastError = L10n.f(.notesDeleteFailed, failed.map(\.title).joined(separator: ", "))
+            lastError = L10n.f(.notesDeleteFailed, Self.titles(failed.map(\.title)))
         }
     }
 
@@ -575,6 +582,8 @@ extension NotesStore {
 
     /// Back to the folder it was deleted from, recreated if missing.
     func restore(_ item: TrashedNote) {
+        // The toast's step may point at this very file: it is moving on.
+        pendingUndo = nil
         do {
             try NotesTrash.restore(item, notesFolder: folderURL)
             lastError = nil
@@ -587,13 +596,15 @@ extension NotesStore {
 
     /// To the macOS Trash: gone from Pocket, still in Finder.
     func deleteForever(_ item: TrashedNote) {
+        pendingUndo = nil
         lastError = sendToSystemTrash([item]).isEmpty ? nil : L10n.f(.notesSystemTrashFailed, item.title)
         afterTrashChange()
     }
 
     func emptyTrash() {
+        pendingUndo = nil
         let failed = sendToSystemTrash(trashedNotes)
-        lastError = failed.isEmpty ? nil : L10n.f(.notesSystemTrashFailed, failed.map(\.title).joined(separator: ", "))
+        lastError = failed.isEmpty ? nil : L10n.f(.notesSystemTrashFailed, Self.titles(failed.map(\.title)))
         afterTrashChange()
     }
 
