@@ -47,6 +47,10 @@ final class NotesStore {
     @ObservationIgnored private var scanInFlight = false
     @ObservationIgnored private var rescanRequested = false
     @ObservationIgnored private var undoSerial = 0
+    /// Bumped by every change Pocket makes to the folder itself. A walk
+    /// that started before one is stale: it could bring back a note just
+    /// moved, so it is dropped for a fresh walk.
+    @ObservationIgnored private var localChanges = 0
     @ObservationIgnored private static let folderKey = "settings.notes.folder"
     @ObservationIgnored private static let lastPurgeKey = "notes.trash.lastPurge"
     /// Folders never worth walking: Obsidian internals, its trash, Pocket's
@@ -204,10 +208,11 @@ final class NotesStore {
         scanInFlight = true
         rescanRequested = false
         let folder = folderURL
+        let changes = localChanges
         Task.detached(priority: .utility) { [weak self] in
             let scanned = Self.scanFolder(folder)
             let trashed = NotesTrash.scan(notesFolder: folder)
-            await self?.applyScan(scanned, trashed: trashed, for: folder)
+            await self?.applyScan(scanned, trashed: trashed, for: folder, changes: changes)
         }
     }
 
@@ -220,15 +225,21 @@ final class NotesStore {
     /// on its own schedule, for callers that need the result (tests, the
     /// trash after a batch).
     func reload() async {
-        let folder = folderURL
-        let (scanned, trashed) = await Task.detached(priority: .utility) {
-            (Self.scanFolder(folder), NotesTrash.scan(notesFolder: folder))
-        }.value
-        guard folder == folderURL else { return }
-        apply(scanned, trashed: trashed)
+        while true {
+            let folder = folderURL
+            let changes = localChanges
+            let (scanned, trashed) = await Task.detached(priority: .utility) {
+                (Self.scanFolder(folder), NotesTrash.scan(notesFolder: folder))
+            }.value
+            guard folder == folderURL else { return }
+            if changes == localChanges {
+                apply(scanned, trashed: trashed)
+                return
+            }
+        }
     }
 
-    private func applyScan(_ scanned: [NoteFile], trashed: [TrashedNote], for folder: URL) {
+    private func applyScan(_ scanned: [NoteFile], trashed: [TrashedNote], for folder: URL, changes: Int) {
         scanInFlight = false
         defer {
             if rescanRequested {
@@ -237,7 +248,16 @@ final class NotesStore {
         }
         // A folder switch raced the walk: its result is for the old root.
         guard folder == folderURL else { return }
+        guard changes == localChanges else {
+            rescanRequested = true
+            return
+        }
         apply(scanned, trashed: trashed)
+    }
+
+    /// Call after Pocket moved, renamed or created a file.
+    fileprivate func noteLocalChange() {
+        localChanges += 1
     }
 
     private func apply(_ scanned: [NoteFile], trashed: [TrashedNote]) {
@@ -423,6 +443,7 @@ final class NotesStore {
         do {
             try FileManager.default.moveItem(at: note.url, to: target)
             let renamed = NoteFile(url: target, modifiedAt: note.modifiedAt)
+            noteLocalChange()
             openNote = renamed
             editorTitle = renamed.title
             // The scan is async; the list shows the new name right away.
@@ -447,6 +468,7 @@ final class NotesStore {
             try "".write(to: url, atomically: true, encoding: .utf8)
             // The scan is async; open the new note right away.
             let note = NoteFile(url: url, modifiedAt: Self.mtime(url) ?? Date())
+            noteLocalChange()
             notes.insert(note, at: 0)
             open(note)
             rescan()
@@ -644,6 +666,7 @@ extension NotesStore {
     }
 
     fileprivate func refreshTrash() {
+        noteLocalChange()
         trashedNotes = NotesTrash.scan(notesFolder: folderURL)
     }
 
