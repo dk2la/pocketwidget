@@ -1,0 +1,46 @@
+import AppKit
+
+/// Keeps update windows above the widget. While an update session shows
+/// anything (checking, an update found, "up to date", an error, download
+/// and install progress), the widget yields to it, as it does for file
+/// pickers and consent dialogs; once the session finishes it comes back on
+/// top.
+///
+/// Sparkle-free: `AppUpdater` forwards Sparkle's user-driver callbacks here.
+/// Repeated shows in one session share one yield, and a session that never
+/// reports finishing is released by the `PanelHold` timeout.
+@MainActor
+final class UpdateWindowYield {
+    private let hold: PanelHold
+    private let timeout: Duration
+    private let activate: @MainActor () -> Void
+    private var current: PanelHold.Yield?
+
+    /// `activate` brings Pocket forward so the update window becomes key and
+    /// takes Esc and Return.
+    init(
+        hold: PanelHold = .shared,
+        timeout: Duration = PanelHold.defaultYieldTimeout,
+        activate: @escaping @MainActor () -> Void = { NSApp.activate(ignoringOtherApps: true) }
+    ) {
+        self.hold = hold
+        self.timeout = timeout
+        self.activate = activate
+    }
+
+    /// An update window is about to show.
+    func windowWillShow() {
+        // A yield the timeout already ended no longer lowers the widget.
+        if current.map(hold.isOpen) != true {
+            current = hold.beginYield(timeout: timeout)
+        }
+        activate()
+    }
+
+    /// The update session ended; every window it showed is gone.
+    func sessionDidFinish() {
+        guard let current else { return }
+        hold.end(current)
+        self.current = nil
+    }
+}
