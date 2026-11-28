@@ -2,6 +2,14 @@ import Foundation
 import OSLog
 import Security
 
+/// Where `SecretVault` keeps secrets for one service: the Keychain in the
+/// app, a dictionary in tests.
+protocol SecretStore {
+    func setPassword(_ value: String, account: String) throws
+    func password(account: String) throws -> String?
+    func deletePassword(account: String) throws
+}
+
 /// Minimal generic-password Keychain wrapper. Uses the legacy file keychain
 /// deliberately: without an application-identifier entitlement (which needs
 /// a provisioning profile) the data-protection keychain would fail with
@@ -14,7 +22,7 @@ import Security
 ///   or every rebuild is "a different app".
 /// - Saving replaces the item (delete + add) rather than updating it, so the
 ///   item is always owned by the signature of the running build.
-struct KeychainStore {
+struct KeychainStore: SecretStore {
     let service: String
 
     enum KeychainError: Error {
@@ -76,11 +84,16 @@ struct KeychainStore {
 /// directly for secrets they read repeatedly.
 @MainActor
 final class SecretVault {
-    private let store: KeychainStore
+    private let store: any SecretStore
     private var cache: [String: String] = [:]
 
     init(service: String) {
         store = KeychainStore(service: service)
+    }
+
+    /// Any backing store — tests pass an in-memory one.
+    init(store: any SecretStore) {
+        self.store = store
     }
 
     /// The secret for `account`, or nil when absent or empty.

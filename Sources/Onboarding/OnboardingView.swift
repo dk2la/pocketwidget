@@ -237,7 +237,14 @@ private struct OnboardingAction: View {
                 StatusChip(text: config.email)
             } else {
                 PillButton(L10n.t(.obConnect), systemName: "at", size: .small) {
-                    requestSettings(page: .accounts)
+                    // Setup lives in the module: open it on the sign-in
+                    // choice, the same setup Settings shows.
+                    services.emailService.beginSetup()
+                    NotificationCenter.default.post(
+                        name: .pocketShowModule,
+                        object: nil,
+                        userInfo: ["tab": ModuleTab.email.rawValue]
+                    )
                 }
             }
         case .playbooks:

@@ -102,6 +102,10 @@ targets:
       - path: Sources/Modules/Email/IMAPClient.swift
       - path: Sources/Modules/Email/MailSession.swift
       - path: Sources/Modules/Email/MailSetup.swift
+      - path: Sources/Modules/Email/MailKeychain.swift
+      - path: Sources/Modules/Email/SMTPClient.swift
+      - path: Sources/Services/KeychainStore.swift
+      - path: Sources/Modules/Email/SignIn
       - path: Sources/Modules/Clipboard/ClipboardHistory.swift
       - path: Sources/Licensing/AccessPorts.swift
       - path: Sources/Licensing/Access.swift

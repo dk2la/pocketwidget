@@ -142,6 +142,26 @@ actor TLSTransport: MailLineTransport {
     }
 }
 
+/// What `SMTPClient` needs from a connection: the line protocol plus
+/// raising TLS mid-session for STARTTLS. Tests pass a scripted one.
+protocol SMTPLineTransport: Sendable {
+    func connect(useTLS: Bool) async throws
+    func startTLS() async throws
+    func send(_ data: Data) async throws
+    func readLine(timeout: Duration) async throws -> Data
+    func close() async
+}
+
+extension StreamTransport: SMTPLineTransport {
+    func connect(useTLS: Bool) async throws {
+        try await connect(useTLS: useTLS, timeout: .seconds(15))
+    }
+
+    func send(_ data: Data) async throws {
+        try await send(data, timeout: .seconds(15))
+    }
+}
+
 /// Stream-backed transport for SMTP. Unlike NWConnection, CFStream can raise
 /// TLS on a socket that is already open, which is exactly what STARTTLS (587)
 /// needs; implicit TLS (465) just switches it on before opening. The streams

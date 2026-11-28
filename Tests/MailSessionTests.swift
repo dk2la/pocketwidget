@@ -67,7 +67,7 @@ final class MailSessionTests: XCTestCase {
     }
 
     private func makeSession(_ factory: TransportFactory) -> MailSession {
-        MailSession(host: "imap.example.com", port: 993, user: "u", password: "p") { host, port in
+        MailSession(host: "imap.example.com", port: 993, user: "u", credential: .password("p")) { host, port in
             factory.make(host, port)
         }
     }
@@ -187,6 +187,67 @@ final class MailSessionTests: XCTestCase {
         XCTAssertEqual(factory.count, 1, "a NO/BAD is a protocol answer, and a repeated MOVE could act twice")
         let written = await transport.written
         XCTAssertEqual(written.last, "A3 UID MOVE 9 \"Archive\"")
+    }
+
+    // MARK: - Credentials
+
+    /// The credential is asked for on every fresh connection, not once per
+    /// session: an access key expires, and a reconnect must log in with
+    /// whatever key is current by then.
+    func testEachFreshConnectionLogsInWithTheCurrentAccessKey() async throws {
+        let stale = FakeMailTransport()
+        await stale.enqueueGreeting()
+        await stale.enqueueResponse(tag: "A1", status: "OK authenticated")
+        await stale.enqueueResponse(tag: "A2", untagged: ["* 1 EXISTS"], status: "OK SELECT completed")
+        await stale.enqueueFailure(.timeout)
+        let fresh = FakeMailTransport()
+        await fresh.enqueueGreeting()
+        await fresh.enqueueResponse(tag: "A1", status: "OK authenticated")
+        await fresh.enqueueResponse(tag: "A2", untagged: ["* 1 EXISTS"], status: "OK SELECT completed")
+        await fresh.enqueueResponse(tag: "A3", status: "OK NOOP completed")
+        let factory = TransportFactory([stale, fresh])
+        let keys = Recorder()
+        let session = MailSession(
+            host: "imap.example.com",
+            port: 993,
+            user: "d@example.com",
+            credentialSource: { _ in
+                await keys.add("key")
+                return .accessToken(await keys.events.count == 1 ? "ya29.token" : "ya29.renewed")
+            },
+            makeTransport: { factory.make($0, $1) }
+        )
+
+        try await session.run { try await $0.ping() }
+
+        let staleWritten = await stale.written
+        XCTAssertEqual(staleWritten.first, "A1 AUTHENTICATE XOAUTH2 \(IMAPXOAuth2Tests.xoauth2Initial)")
+        let freshWritten = await fresh.written
+        XCTAssertEqual(
+            freshWritten.first,
+            "A1 AUTHENTICATE XOAUTH2 \(MailCredential.xoauth2(user: "d@example.com", accessToken: "ya29.renewed"))"
+        )
+    }
+
+    /// A credential source that fails (no key to be had) fails the call
+    /// without opening a socket.
+    func testFailingCredentialSourceFailsTheRunBeforeConnecting() async throws {
+        let factory = TransportFactory([])
+        let session = MailSession(
+            host: "imap.example.com",
+            port: 993,
+            user: "u",
+            credentialSource: { _ in throw MailError.authFailed("signed out") },
+            makeTransport: { factory.make($0, $1) }
+        )
+
+        do {
+            try await session.run { _ in }
+            XCTFail("expected authFailed")
+        } catch let MailError.authFailed(message) {
+            XCTAssertEqual(message, "signed out")
+        }
+        XCTAssertEqual(factory.count, 0)
     }
 
     // MARK: - Mailboxes
@@ -389,5 +450,88 @@ final class MailSessionTests: XCTestCase {
 
         try await idle.value
         XCTAssertEqual(factory.count, 1)
+    }
+}
+
+/// Signed-in sessions: a refused access key is renewed once.
+extension MailSessionTests {
+    /// A key the server refuses is renewed once and the login retried on
+    /// the same connection.
+    func testARejectedAccessKeyIsRenewedOnceAndRetried() async throws {
+        let transport = FakeMailTransport()
+        await transport.enqueueGreeting()
+        await transport.enqueueLine("+ \(IMAPXOAuth2Tests.xoauth2ErrorChallenge)")
+        await transport.enqueueResponse(tag: "A1", status: "NO [AUTHENTICATIONFAILED] Invalid credentials (Failure)")
+        await transport.enqueueResponse(tag: "A2", status: "OK authenticated")
+        await transport.enqueueResponse(tag: "A3", untagged: ["* 1 EXISTS"], status: "OK SELECT completed")
+        await transport.enqueueResponse(tag: "A4", status: "OK NOOP completed")
+        let factory = TransportFactory([transport])
+        let asked = Recorder()
+        let session = MailSession(
+            host: "imap.example.com",
+            port: 993,
+            user: "d@example.com",
+            credentialSource: { rejected in
+                await asked.add(rejected.map(String.init(describing:)) ?? "current")
+                return .accessToken(rejected == nil ? "ya29.token" : "ya29.renewed")
+            },
+            makeTransport: { factory.make($0, $1) }
+        )
+
+        try await session.run { try await $0.ping() }
+
+        let questions = await asked.events
+        XCTAssertEqual(questions, ["current", "accessToken(<redacted>)"])
+        let written = await transport.written
+        XCTAssertEqual(written.prefix(3), [
+            "A1 AUTHENTICATE XOAUTH2 \(IMAPXOAuth2Tests.xoauth2Initial)",
+            "",
+            "A2 AUTHENTICATE XOAUTH2 \(MailCredential.xoauth2(user: "d@example.com", accessToken: "ya29.renewed"))",
+        ])
+        XCTAssertEqual(factory.count, 1)
+    }
+
+    /// The renewed key refused as well: an auth failure, no third try.
+    func testASecondRejectionIsAnAuthFailure() async throws {
+        let transport = FakeMailTransport()
+        await transport.enqueueGreeting()
+        await transport.enqueueResponse(tag: "A1", status: "NO [AUTHENTICATIONFAILED] Invalid credentials (Failure)")
+        await transport.enqueueResponse(tag: "A2", status: "NO [AUTHENTICATIONFAILED] Invalid credentials (Failure)")
+        let factory = TransportFactory([transport])
+        let asked = Recorder()
+        let session = MailSession(
+            host: "imap.example.com",
+            port: 993,
+            user: "d@example.com",
+            credentialSource: { rejected in
+                await asked.add("ask")
+                return .accessToken(rejected == nil ? "ya29.token" : "ya29.renewed")
+            },
+            makeTransport: { factory.make($0, $1) }
+        )
+
+        do {
+            try await session.run { try await $0.ping() }
+            XCTFail("expected authFailed")
+        } catch MailError.authFailed {}
+        let questions = await asked.events
+        XCTAssertEqual(questions.count, 2)
+        let written = await transport.written
+        XCTAssertEqual(written.count, 2)
+    }
+
+    /// A refused password is not retried: it would only be refused again.
+    func testARejectedPasswordIsNotRetried() async throws {
+        let transport = FakeMailTransport()
+        await transport.enqueueGreeting()
+        await transport.enqueueResponse(tag: "A1", status: "NO [AUTHENTICATIONFAILED] Invalid credentials")
+        let factory = TransportFactory([transport])
+        let session = makeSession(factory)
+        do {
+            try await session.run { try await $0.ping() }
+            XCTFail("expected authFailed")
+        } catch MailError.authFailed {}
+        let written = await transport.written
+        XCTAssertEqual(written.count, 1)
     }
 }
