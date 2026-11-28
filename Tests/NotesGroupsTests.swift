@@ -20,7 +20,7 @@ final class NotesGroupsTests: XCTestCase {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         trashRoot = FileManager.default.temporaryDirectory
             .appendingPathComponent(suiteName + "-support", isDirectory: true)
-            .appendingPathComponent(".pocketNotesTrash", isDirectory: true)
+            .appendingPathComponent("pocketNotesTrash", isDirectory: true)
         systemTrash = FakeSystemTrash()
         age = 0
     }

@@ -9,10 +9,14 @@ struct NotesUndoToast: View {
 
     var body: some View {
         if let step = store.pendingUndo {
-            HStack(spacing: 10) {
+            // The Trash row's shape and size: it shows right over that row.
+            HStack(spacing: 8) {
+                Image(systemName: "trash")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Theme.textTertiary)
                 Text(message(for: step))
                     .font(Theme.subFont)
-                    .foregroundStyle(Theme.textPrimary)
+                    .foregroundStyle(Theme.textSecondary)
                     .lineLimit(1)
                 Spacer(minLength: 0)
                 Button {
@@ -25,10 +29,7 @@ struct NotesUndoToast: View {
                 }
                 .buttonStyle(PressableStyle())
             }
-            .padding(.horizontal, 14)
-            .frame(height: 34)
-            .background(Theme.sheetFill, in: Capsule())
-            .overlay(Capsule().stroke(Theme.hairline, lineWidth: 1))
+            .cardRow(floating: true)
             .transition(.move(edge: .bottom).combined(with: .opacity))
             .task(id: step.serial) {
                 try? await Task.sleep(for: Self.lifetime)

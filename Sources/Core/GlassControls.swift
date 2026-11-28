@@ -109,12 +109,15 @@ struct RowRemoveButton: View {
 
 extension View {
     /// The mail-row frame every module list shares: 12/8 padding on card
-    /// fill; `raised` lifts the highlighted row.
-    func cardRow(raised: Bool = false) -> some View {
+    /// fill; `raised` lifts the highlighted row. `floating` puts an opaque
+    /// sheet under the fill, for a row laid over other content (a toast),
+    /// so it keeps the same shape and size as the rows it covers.
+    func cardRow(raised: Bool = false, floating: Bool = false) -> some View {
         let shape = RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous)
         return padding(.horizontal, 12)
             .padding(.vertical, 8)
             .background(raised ? Theme.raisedFill.opacity(0.7) : Theme.cardFill, in: shape)
+            .background(floating ? Theme.sheetFill : .clear, in: shape)
             .contentShape(shape)
     }
 }

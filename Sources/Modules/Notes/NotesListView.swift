@@ -26,11 +26,12 @@ struct NotesListView: View {
                     sublabel: L10n.t(.notesEmptySub)
                 )
             }
-            if store.notes.isEmpty {
-                NotesTrashRow(store: store)
-            }
             NotesNotice(text: store.lastError)
             SpeechStatusRow(speech: speech)
+            // Pinned right above the capture bar, with or without notes.
+            if !selection.isActive {
+                NotesTrashRow(store: store)
+            }
             if selection.isActive {
                 actionBar
                     .transition(.opacity)
@@ -68,9 +69,6 @@ struct NotesListView: View {
                     hero(latest)
                     ForEach(store.sections) { section in
                         sectionView(section)
-                    }
-                    if !selection.isActive {
-                        NotesTrashRow(store: store)
                     }
                 }
             }
