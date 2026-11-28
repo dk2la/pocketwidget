@@ -456,6 +456,7 @@ extension MailSetupFlowTests {
             phaseInBrowser = flow.phase
             watchedInBrowser = flow.isWatching
         }
+        XCTAssertFalse(flow.signInNeedsAddress)
         await flow.signIn()
         XCTAssertEqual(phaseInBrowser, .waitingForBrowser)
         XCTAssertEqual(watchedInBrowser, false)
@@ -763,14 +764,6 @@ extension MailSetupFlowTests {
         XCTAssertEqual(signedInSaved.first?.0.email, "person@yandex.ru")
         XCTAssertEqual(signedInSaved.first?.0.imapHost, "imap.yandex.com")
         XCTAssertEqual(signedInSaved.first?.0.auth, .signIn)
-    }
-
-    func testGmailSignInDoesNotAskForTheAddress() {
-        signInProviders = [.gmail]
-        let flow = makeFlow()
-        flow.begin()
-        XCTAssertFalse(flow.signInNeedsAddress)
-        XCTAssertTrue(flow.canSignIn)
     }
 
     func testYandexMailboxThatRefusesTheKeySaysWhatToSwitchOn() async {
