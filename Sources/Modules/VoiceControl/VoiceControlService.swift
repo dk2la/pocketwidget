@@ -98,6 +98,7 @@ final class VoiceControlService {
         settings.voiceControlEnabled = on
         syncHotkey()
         if on, !wasOn {
+            screenReader.warmInstalledApps()
             Task { await requestMissingAccess() }
         }
     }
@@ -192,9 +193,18 @@ final class VoiceControlService {
         return made
     }
 
+    private var screenReader: AccessibilityScreenReader {
+        if let reader { return reader }
+        let made = AccessibilityScreenReader()
+        reader = made
+        return made
+    }
+
     private func hotkeyPressed() {
         // One command at a time: a press while one runs is ignored.
         guard phase == .idle else { return }
+        // The installed-app list is ready by the time the phrase is.
+        screenReader.warmInstalledApps()
         refreshPermissions()
         loadKeyState()
         let readiness = VoiceReadiness(
@@ -288,8 +298,7 @@ final class VoiceControlService {
     }
 
     private func makeRunner(apiKey: String) -> VoiceCommandRunner {
-        let reader = reader ?? AccessibilityScreenReader()
-        self.reader = reader
+        let reader = screenReader
         let performer = performer ?? VoiceActionPerformer(reader: reader)
         self.performer = performer
         pendingRunnerStart = false

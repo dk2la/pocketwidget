@@ -15,12 +15,14 @@ final class AccessibilityScreenReader: ScreenReading {
     /// Chromium needs a moment to build its tree the first time it is asked.
     private static let chromiumWarmup: Duration = .milliseconds(500)
     private static let appCacheLifetime: TimeInterval = 5 * 60
-    private static let ownBundleID = "com.dk2la.pocket"
+    nonisolated private static let ownBundleID = Bundle.main.bundleIdentifier ?? ""
 
     private let log = Logger(subsystem: "com.dk2la.pocket", category: "voice")
     /// Apps already asked to expose their tree, by pid.
     private var preparedPIDs: Set<pid_t> = []
     private var appCache: (date: Date, apps: [LaunchableApp])?
+    /// The folder scan in flight, off the main actor.
+    private var appScan: Task<[LaunchableApp], Never>?
 
     init(registry: AXElementRegistry = AXElementRegistry()) {
         self.registry = registry
@@ -51,9 +53,15 @@ final class AccessibilityScreenReader: ScreenReading {
         let screens = Self.screenFrames()
         let budget = Self.walkBudget
         let started = Date()
-        let result = await Task.detached(priority: .userInitiated) {
-            AXTreeWalker.walk(app: appElement, screens: screens, budget: budget)
-        }.value
+        // Off the main actor; Esc cancels the caller, which stops the walk.
+        let walk = Task.detached(priority: .userInitiated) {
+            AXTreeWalker.walk(app: appElement, screens: screens, budget: budget) { Task.isCancelled }
+        }
+        let result = await withTaskCancellationHandler {
+            await walk.value
+        } onCancel: {
+            walk.cancel()
+        }
 
         let ordered = ScreenElementRules.ordered(result.candidates.map(\.element))
         var handles: [Int: AXHandle] = [:]
@@ -70,13 +78,33 @@ final class AccessibilityScreenReader: ScreenReading {
         return snapshot
     }
 
-    func installedApps() -> [LaunchableApp] {
-        if let cache = appCache, Date().timeIntervalSince(cache.date) < Self.appCacheLifetime {
+    /// Installed apps, cached for five minutes. The folder scan runs off the
+    /// main actor; a stale list is served while a fresh one is scanned.
+    func installedApps() async -> [LaunchableApp] {
+        if let cache = appCache {
+            if Date().timeIntervalSince(cache.date) >= Self.appCacheLifetime { warmInstalledApps() }
             return cache.apps
         }
-        let apps = Self.scanApplications()
-        appCache = (Date(), apps)
-        return apps
+        return await scan().value
+    }
+
+    /// Starts the scan ahead of the first command (switching voice control
+    /// on, the first hotkey press) unless a fresh list is cached.
+    func warmInstalledApps() {
+        if let cache = appCache, Date().timeIntervalSince(cache.date) < Self.appCacheLifetime { return }
+        _ = scan()
+    }
+
+    private func scan() -> Task<[LaunchableApp], Never> {
+        if let appScan { return appScan }
+        let task = Task.detached(priority: .utility) { Self.scanApplications() }
+        appScan = task
+        Task { [weak self] in
+            let apps = await task.value
+            self?.appCache = (Date(), apps)
+            self?.appScan = nil
+        }
+        return task
     }
 
     // MARK: - Apps
@@ -109,7 +137,7 @@ final class AccessibilityScreenReader: ScreenReading {
 
     /// One level of the usual app folders, plus .app bundles one folder
     /// down (/Applications/Vendor/App.app). The first copy of a bundle id wins.
-    private static func scanApplications() -> [LaunchableApp] {
+    nonisolated private static func scanApplications() -> [LaunchableApp] {
         let fileManager = FileManager.default
         let home = fileManager.homeDirectoryForCurrentUser
         let roots = [
@@ -164,9 +192,14 @@ final class AccessibilityScreenReader: ScreenReading {
             (try? FileManager.default.contentsOfDirectory(atPath: url.appendingPathComponent("Contents/Frameworks").path)) ?? []
         } ?? []
         guard ScreenElementRules.isChromiumLike(bundleID: app.bundleIdentifier, frameworkNames: frameworks) else { return }
-        let manual = AXCall.set(element, "AXManualAccessibility", kCFBooleanTrue)
-        let enhanced = AXCall.set(element, "AXEnhancedUserInterface", kCFBooleanTrue)
-        log.info("Asked a Chromium-based app for its tree (manual: \(manual), enhanced: \(enhanced))")
+        // AXEnhancedUserInterface also builds the tree but breaks the app's
+        // window animations: only when AXManualAccessibility is not taken.
+        if AXCall.set(element, "AXManualAccessibility", kCFBooleanTrue) {
+            log.info("Asked a Chromium-based app for its tree (AXManualAccessibility)")
+        } else {
+            let enhanced = AXCall.set(element, "AXEnhancedUserInterface", kCFBooleanTrue)
+            log.info("AXManualAccessibility not supported; AXEnhancedUserInterface: \(enhanced)")
+        }
         try? await Task.sleep(for: Self.chromiumWarmup)
     }
 

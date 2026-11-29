@@ -38,7 +38,7 @@ final class VoiceCommandRunner {
             return .stuck(steps: [], reason: VoiceText.noCommand(in: language))
         }
         let fragments = PhraseFragments.candidates(from: command)
-        let installed = screen.installedApps()
+        let installed = await screen.installedApps()
         var steps: [VoiceStepRecord] = []
 
         for index in 0..<maxSteps {

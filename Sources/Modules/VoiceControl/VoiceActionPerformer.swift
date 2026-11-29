@@ -14,7 +14,7 @@ import os
 @MainActor
 final class VoiceActionPerformer: ActionPerforming {
     private let registry: AXElementRegistry
-    private let installedApps: @MainActor () -> [LaunchableApp]
+    private let installedApps: @MainActor () async -> [LaunchableApp]
     private let log = Logger(subsystem: "com.dk2la.pocket", category: "voice")
     private let eventSource = CGEventSource(stateID: .hidSystemState)
 
@@ -22,14 +22,14 @@ final class VoiceActionPerformer: ActionPerforming {
     private static let glideSteps = 15
     private static let frameDelay: Duration = .milliseconds(16)
 
-    init(registry: AXElementRegistry, installedApps: @escaping @MainActor () -> [LaunchableApp]) {
+    init(registry: AXElementRegistry, installedApps: @escaping @MainActor () async -> [LaunchableApp]) {
         self.registry = registry
         self.installedApps = installedApps
     }
 
     /// Shares the reader's registry and installed-app list.
     convenience init(reader: AccessibilityScreenReader) {
-        self.init(registry: reader.registry, installedApps: { [weak reader] in reader?.installedApps() ?? [] })
+        self.init(registry: reader.registry, installedApps: { [weak reader] in await reader?.installedApps() ?? [] })
     }
 
     func perform(_ action: VoiceAction) async -> Bool {
@@ -76,7 +76,7 @@ final class VoiceActionPerformer: ActionPerforming {
 
     private func activate(_ name: String) async -> Bool {
         guard let app = Self.runningApp(named: name) else {
-            if let installed = installedApps().first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) {
+            if let installed = await installedApps().first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) {
                 return await launch(installed)
             }
             log.info("No running or installed app by that name")

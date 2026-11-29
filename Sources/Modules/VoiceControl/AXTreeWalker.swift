@@ -36,20 +36,29 @@ struct AXTreeWalker {
 
     private let screens: [CGRect]
     private let deadline: Date
+    private let isCancelled: @Sendable () -> Bool
     private var focused: AXUIElement?
     private var visited = 0
     private var failed = false
     private var candidates: [Candidate] = []
 
-    private init(screens: [CGRect], deadline: Date) {
+    private init(screens: [CGRect], deadline: Date, isCancelled: @escaping @Sendable () -> Bool) {
         self.screens = screens
         self.deadline = deadline
+        self.isCancelled = isCancelled
     }
 
     /// Open context menus, the menu bar (top-level items plus an open menu)
     /// and the focused window with its sheets and popovers.
-    static func walk(app: AXHandle, screens: [CGRect], budget: TimeInterval) -> Result {
-        var walker = AXTreeWalker(screens: screens, deadline: Date().addingTimeInterval(budget))
+    /// `isCancelled` is checked before every node: true ends the walk with
+    /// what was found so far.
+    static func walk(
+        app: AXHandle,
+        screens: [CGRect],
+        budget: TimeInterval,
+        isCancelled: @escaping @Sendable () -> Bool = { false }
+    ) -> Result {
+        var walker = AXTreeWalker(screens: screens, deadline: Date().addingTimeInterval(budget), isCancelled: isCancelled)
         let app = app.element
         AXUIElementSetMessagingTimeout(app, AXCall.timeout)
         walker.focused = AXCall.element(app, kAXFocusedUIElementAttribute)
@@ -75,7 +84,7 @@ struct AXTreeWalker {
     /// Visits one node and its subtree; returns the first static text found
     /// in it, the label of last resort for the node's ancestors.
     private mutating func visit(_ node: AXUIElement, depth: Int, clip: CGRect?, inRow: Bool) -> String? {
-        guard !failed, visited < Self.maxVisits, Date() < deadline else { return nil }
+        guard !failed, visited < Self.maxVisits, Date() < deadline, !isCancelled() else { return nil }
         visited += 1
         AXUIElementSetMessagingTimeout(node, AXCall.timeout)
         var raw: CFArray?

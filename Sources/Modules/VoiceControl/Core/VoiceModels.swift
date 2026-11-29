@@ -126,7 +126,7 @@ enum VoiceRunEvent: Equatable, Sendable {
 @MainActor
 protocol ScreenReading {
     func snapshot() async -> ScreenSnapshot
-    func installedApps() -> [LaunchableApp]
+    func installedApps() async -> [LaunchableApp]
 }
 
 /// Performs steps. The live one uses NSWorkspace, Accessibility and
