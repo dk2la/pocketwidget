@@ -20,3 +20,4 @@ enum ChatUIText {
     static func removeAccount(_ title: String) -> String { format(["Remove “%@”", "Удалить «%@»", "Supprimer « %@ »", "Eliminar «%@»", "移除“%@”", "Remover “%@”", "„%@“ entfernen", "Rimuovi “%@”", "「%@」を削除", "‘%@’ 삭제"], title) }
     static var addMessenger: String { pick(["Add messenger…", "Добавить мессенджер…", "Ajouter une messagerie…", "Añadir mensajería…", "添加聊天应用…", "Adicionar mensageiro…", "Messenger hinzufügen…", "Aggiungi messenger…", "メッセンジャーを追加…", "메신저 추가…"]) }
 }
+// swiftlint:enable line_length

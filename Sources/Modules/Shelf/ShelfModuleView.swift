@@ -204,7 +204,7 @@ private struct FilePreview: View {
             if let image {
                 Image(nsImage: image)
                     .resizable()
-                    .aspectRatio(contentMode: .fit)
+                    .scaledToFit()
                     .padding(10)
                     .transition(.opacity)
             }
