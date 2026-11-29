@@ -84,9 +84,10 @@ final class WebClientPage: NSObject {
         // The page stops its track when a recording ends, and the state
         // goes back to `.none` by itself; logged so a microphone that stays
         // open can be told from one that closed.
-        microphoneObservation = webView.observe(\.microphoneCaptureState, options: [.new]) { [weak self] webView, _ in
-            let state = webView.microphoneCaptureState.rawValue
-            Task { @MainActor in self?.log.info("microphone capture state: \(state, privacy: .public)") }
+        microphoneObservation = webView.observe(\.microphoneCaptureState) { [weak self] webView, _ in
+            Task { @MainActor in
+                self?.log.info("microphone capture state: \(webView.microphoneCaptureState.rawValue, privacy: .public)")
+            }
         }
         // Off screen (the panel closed, another account or module shown):
         // no page keeps recording.
@@ -187,9 +188,15 @@ final class WebClientWebView: WKWebView {
     /// The view was taken off screen.
     var onLeftWindow: (() -> Void)?
 
+    /// A host hands the view to the next one by removing it first, so it
+    /// is off screen only if it is still without a window a turn later.
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if window == nil { onLeftWindow?() }
+        guard window == nil else { return }
+        Task { @MainActor [weak self] in
+            guard let self, self.window == nil else { return }
+            self.onLeftWindow?()
+        }
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -253,7 +260,7 @@ extension WebClientPage: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-        // The page is about to unload.
+        // The page is leaving for another document (or reloading).
         stopMicrophone()
         onLoadState?(.loading)
     }
@@ -337,21 +344,36 @@ extension WebClientPage: WKUIDelegate {
         case .notDetermined: .notDetermined
         default: .denied
         }
-        let decision = WebClientMicrophone.decision(
-            kind: kind,
-            origin: .init(scheme: origin.protocol, host: origin.host),
-            profile: profile,
-            isOnScreen: webView.window?.isVisible == true,
-            systemAccess: systemAccess
-        )
-        switch decision {
+        // Both the top-level page and the frame that asks (an embed
+        // inside the messenger is not the messenger).
+        let origins = [origin, frame.securityOrigin].map {
+            WebClientMicrophone.Origin(scheme: $0.protocol, host: $0.host)
+        }
+        func decide(_ access: WebClientMicrophone.SystemAccess) -> WebClientMicrophone.Decision {
+            let isOnScreen = webView.window?.isVisible == true
+            let decisions = origins.map {
+                WebClientMicrophone.decision(
+                    kind: kind, origin: $0, profile: profile, isOnScreen: isOnScreen, systemAccess: access
+                )
+            }
+            return decisions.allSatisfy { $0 == decisions[0] } ? decisions[0] : .deny
+        }
+        switch decide(systemAccess) {
         case .grant:
             return .grant
         case .deny:
             return .deny
         case .askSystem:
-            return await AVCaptureDevice.requestAccess(for: .audio) ? .grant : .deny
+            // The page may have left the screen while the dialog was up.
+            let granted = await Self.requestMicrophoneAccess()
+            return decide(granted ? .authorized : .denied) == .grant ? .grant : .deny
         }
+    }
+
+    /// nonisolated: the TCC callback arrives on a background queue (see
+    /// `SpeechCaptureService.requestPermissions`).
+    nonisolated private static func requestMicrophoneAccess() async -> Bool {
+        await AVCaptureDevice.requestAccess(for: .audio)
     }
 }
 
