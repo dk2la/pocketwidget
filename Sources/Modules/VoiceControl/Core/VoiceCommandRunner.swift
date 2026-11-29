@@ -56,7 +56,7 @@ final class VoiceCommandRunner {
                 answers = try await decider.decide(state: plan.state, questions: plan.questions)
             } catch {
                 if Task.isCancelled || error is CancellationError { return .cancelled(steps: steps) }
-                return .failed(steps: steps, message: error.localizedDescription)
+                return .failed(steps: steps, message: (error as? JevError)?.message(in: language) ?? error.localizedDescription)
             }
             if Task.isCancelled { return .cancelled(steps: steps) }
 

@@ -225,7 +225,7 @@ final class VoiceCommandRunnerTests: XCTestCase {
     func testDecisionErrorFails() async {
         let decider = ScriptedDecider([{ _ in throw JevError.noCredits }])
         let outcome = await run(runner(screen: FakeScreen([.empty]), decider: decider), "open Telegram")
-        XCTAssertEqual(outcome, .failed(steps: [], message: JevError.noCredits.errorDescription ?? ""))
+        XCTAssertEqual(outcome, .failed(steps: [], message: JevError.noCredits.message(in: .en)))
     }
 
     func testCancellingTheTaskStops() async {

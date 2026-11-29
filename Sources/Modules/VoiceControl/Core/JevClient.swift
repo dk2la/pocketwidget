@@ -1,6 +1,7 @@
 import Foundation
 
-/// Why a Jev request failed, worded for the capsule.
+/// Why a Jev request failed. `message(in:)` words it for the capsule
+/// (without the model's name); `errorDescription` is that in English, for logs.
 enum JevError: Error, Equatable, LocalizedError {
     case badKey
     case noCredits
@@ -8,15 +9,18 @@ enum JevError: Error, Equatable, LocalizedError {
     case server(status: Int, message: String)
     case malformedResponse
 
-    var errorDescription: String? {
+    func message(in language: AppLanguage) -> String {
         switch self {
-        case .badKey: "The OpenRouter key was rejected. Check it in Settings → Voice control."
-        case .noCredits: "Not enough OpenRouter credits. Add more at openrouter.ai/credits."
-        case .rateLimited: "Too many requests to Jev. Try again in a moment."
-        case let .server(status, message): "Jev error \(status): \(message)"
-        case .malformedResponse: "Jev sent an unexpected response."
+        case .badKey: L10nKey.voiceErrBadKey.text(in: language)
+        case .noCredits: L10nKey.voiceErrNoCredits.text(in: language)
+        case .rateLimited: L10nKey.voiceErrRateLimited.text(in: language)
+        case let .server(status, message):
+            L10nKey.voiceErrServer.text(in: language).replacingOccurrences(of: "%@", with: "\(status): \(message)")
+        case .malformedResponse: L10nKey.voiceErrBadResponse.text(in: language)
         }
     }
+
+    var errorDescription: String? { message(in: .en) }
 }
 
 /// Jev (`typesafe/jev-1.14`) through OpenRouter's Decisions endpoint. Only

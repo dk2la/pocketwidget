@@ -237,6 +237,8 @@ enum L10nKey {
     case voiceOpened, voiceSwitched, voiceQuitted, voicePressed, voiceTyped
     case voiceDidntWork, voiceUnsure, voiceStepLimit, voiceDone
     case voiceConfirmSend, voiceConfirmDelete, voiceConfirmDiscard
+    // Voice control: decision request errors (%@ = "status: details")
+    case voiceErrBadKey, voiceErrNoCredits, voiceErrRateLimited, voiceErrServer, voiceErrBadResponse
 
     // Chats accounts (Settings → Accounts)
     case chatsAccountsEmpty, chatsAddAccount, chatsSignOut
@@ -769,6 +771,11 @@ enum L10nKey {
         case .voiceDone: return ["Done", "Готово", "Terminé", "Hecho", "完成", "Feito", "Fertig", "Fatto", "完了", "완료"]
         case .voiceConfirmSend: return ["Send?", "Отправить?", "Envoyer ?", "¿Enviar?", "发送？", "Enviar?", "Senden?", "Inviare?", "送信しますか？", "보낼까요?"]
         case .voiceConfirmDelete: return ["Delete?", "Удалить?", "Supprimer ?", "¿Eliminar?", "删除？", "Apagar?", "Löschen?", "Eliminare?", "削除しますか？", "삭제할까요?"]
+        case .voiceErrBadKey: return ["The OpenRouter key was rejected. Check it in Settings → Voice control.", "Ключ OpenRouter отклонён. Проверьте его в Настройках → Голосовое управление.", "La clé OpenRouter a été refusée. Vérifiez-la dans Réglages → Contrôle vocal.", "La clave de OpenRouter fue rechazada. Revísala en Ajustes → Control por voz.", "OpenRouter 密钥被拒绝。请在设置 → 语音控制中检查。", "A chave OpenRouter foi recusada. Verifique-a em Ajustes → Controlo por voz.", "Der OpenRouter-Schlüssel wurde abgelehnt. Prüfe ihn in Einstellungen → Sprachsteuerung.", "La chiave OpenRouter è stata rifiutata. Controllala in Impostazioni → Controllo vocale.", "OpenRouterキーが拒否されました。設定 → 音声コントロールで確認してください。", "OpenRouter 키가 거부되었습니다. 설정 → 음성 제어에서 확인하세요."]
+        case .voiceErrNoCredits: return ["Not enough OpenRouter credits. Add more at openrouter.ai/credits.", "Недостаточно кредитов OpenRouter. Пополните на openrouter.ai/credits.", "Crédits OpenRouter insuffisants. Rechargez sur openrouter.ai/credits.", "No hay suficientes créditos de OpenRouter. Añade más en openrouter.ai/credits.", "OpenRouter 额度不足。请在 openrouter.ai/credits 充值。", "Créditos OpenRouter insuficientes. Adicione mais em openrouter.ai/credits.", "Nicht genug OpenRouter-Guthaben. Lade es auf openrouter.ai/credits auf.", "Crediti OpenRouter insufficienti. Ricarica su openrouter.ai/credits.", "OpenRouterのクレジットが足りません。openrouter.ai/credits で追加してください。", "OpenRouter 크레딧이 부족합니다. openrouter.ai/credits에서 충전하세요."]
+        case .voiceErrRateLimited: return ["Too many requests. Try again in a moment.", "Слишком много запросов. Повторите через минуту.", "Trop de requêtes. Réessayez dans un instant.", "Demasiadas solicitudes. Inténtalo de nuevo en un momento.", "请求过多，请稍后再试。", "Demasiados pedidos. Tente novamente daqui a pouco.", "Zu viele Anfragen. Versuche es gleich noch einmal.", "Troppe richieste. Riprova tra poco.", "リクエストが多すぎます。少し待ってからもう一度お試しください。", "요청이 너무 많습니다. 잠시 후 다시 시도하세요."]
+        case .voiceErrServer: return ["OpenRouter error %@", "Ошибка OpenRouter %@", "Erreur OpenRouter %@", "Error de OpenRouter %@", "OpenRouter 错误 %@", "Erro do OpenRouter %@", "OpenRouter-Fehler %@", "Errore OpenRouter %@", "OpenRouterエラー %@", "OpenRouter 오류 %@"]
+        case .voiceErrBadResponse: return ["OpenRouter sent an unexpected response.", "OpenRouter прислал неожиданный ответ.", "OpenRouter a renvoyé une réponse inattendue.", "OpenRouter envió una respuesta inesperada.", "OpenRouter 返回了意外的响应。", "O OpenRouter enviou uma resposta inesperada.", "OpenRouter hat unerwartet geantwortet.", "OpenRouter ha inviato una risposta inattesa.", "OpenRouterから予期しない応答がありました。", "OpenRouter에서 예상치 못한 응답을 보냈습니다."]
         case .voiceConfirmDiscard: return ["Close without saving?", "Закрыть без сохранения?", "Fermer sans enregistrer ?", "¿Cerrar sin guardar?", "不保存就关闭？", "Fechar sem salvar?", "Ohne Sichern schließen?", "Chiudere senza salvare?", "保存せずに閉じますか？", "저장하지 않고 닫을까요?"]
         }
     }

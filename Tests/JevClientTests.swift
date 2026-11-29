@@ -66,8 +66,21 @@ final class JevClientTests: XCTestCase {
         XCTAssertEqual(JevClient.error(status: 429, json: nil, data: Data()), .rateLimited)
         let server = JevClient.error(status: 502, json: json(#"{"error": {"code": 502, "message": "Provider returned error"}}"#), data: Data())
         XCTAssertEqual(server, .server(status: 502, message: "Provider returned error"))
-        XCTAssertEqual(server.errorDescription, "Jev error 502: Provider returned error")
-        XCTAssertTrue(JevError.badKey.errorDescription?.contains("OpenRouter key") == true)
-        XCTAssertTrue(JevError.noCredits.errorDescription?.contains("credits") == true)
+        XCTAssertEqual(server.message(in: .en), "OpenRouter error 502: Provider returned error")
+        XCTAssertTrue(JevError.badKey.message(in: .en).contains("OpenRouter key"))
+        XCTAssertTrue(JevError.noCredits.message(in: .en).contains("credits"))
+    }
+
+    func testErrorMessagesAreLocalizedAndDoNotNameTheModel() {
+        let errors: [JevError] = [.badKey, .noCredits, .rateLimited, .server(status: 500, message: "x"), .malformedResponse]
+        for language in AppLanguage.allCases {
+            for error in errors {
+                let message = error.message(in: language)
+                XCTAssertFalse(message.isEmpty, "\(error) \(language)")
+                XCTAssertFalse(message.contains("Jev"), "\(error) \(language)")
+            }
+        }
+        XCTAssertEqual(JevError.rateLimited.message(in: .ru), "Слишком много запросов. Повторите через минуту.")
+        XCTAssertTrue(JevError.server(status: 503, message: "busy").message(in: .de).contains("503: busy"))
     }
 }
