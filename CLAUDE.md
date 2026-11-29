@@ -26,9 +26,11 @@ Calendar, Notes, Mail, Chats, …). Sold as a lifetime license.
   `develop` → `master`; the owner merges it.
 - No force push.
 - A PR `develop` → `master` lists `Closes #N` for every issue it finishes.
-- Every PR `develop` → `master` bumps `MARKETING_VERSION` in `project.yml`
-  (own commit "Set the version to X.Y.Z", patch bump unless told otherwise).
-  The Release workflow builds only for a version that has no release yet.
+- A PR `develop` → `master` that changes the app bumps `MARKETING_VERSION`
+  in `project.yml` (own commit "Set the version to X.Y.Z", patch bump unless
+  told otherwise). The Release workflow builds only for a version that has no
+  release yet. When the PR doesn't change the app (docs, CLAUDE.md, CI
+  only), ask the owner before bumping.
 
 ## CI
 
