@@ -1,7 +1,8 @@
 import Foundation
 
 /// Mail account configuration. Non-secret parts live in UserDefaults; the
-/// password lives in the Keychain under the account's email address.
+/// secrets live in the Keychain under the account's email address (see
+/// `MailKeychain`).
 struct EmailAccountConfig: Codable, Equatable {
     var email: String
     var imapHost: String
@@ -10,9 +11,85 @@ struct EmailAccountConfig: Codable, Equatable {
     var smtpPort: UInt16
     var smtpUsesSTARTTLS: Bool
     var presetID: String
+    /// How the account logs in. Accounts saved before sign-in existed have
+    /// no such field and read as `.password`.
+    var auth: EmailAuthKind = .password
 
     static let defaultsKey = "email.account.v1"
+    /// Keychain service of the account password; the entry is named by the
+    /// email address. Unchanged since the first release, so saved
+    /// passwords keep being found.
     static let keychainService = "com.dk2la.pocket.email"
+    /// Keychain service of the sign-in (refresh) key. A service of its own,
+    /// so a password and a sign-in key for one address can never overwrite
+    /// each other, whatever characters the address holds.
+    static let signInKeychainService = "com.dk2la.pocket.email.signin"
+}
+
+extension EmailAccountConfig {
+    private enum CodingKeys: String, CodingKey {
+        case email, imapHost, imapPort, smtpHost, smtpPort, smtpUsesSTARTTLS, presetID, auth
+    }
+
+    /// Written by hand only for `auth`: a synthesized decoder would refuse
+    /// the accounts saved before the field existed.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        email = try container.decode(String.self, forKey: .email)
+        imapHost = try container.decode(String.self, forKey: .imapHost)
+        imapPort = try container.decode(UInt16.self, forKey: .imapPort)
+        smtpHost = try container.decode(String.self, forKey: .smtpHost)
+        smtpPort = try container.decode(UInt16.self, forKey: .smtpPort)
+        smtpUsesSTARTTLS = try container.decode(Bool.self, forKey: .smtpUsesSTARTTLS)
+        presetID = try container.decode(String.self, forKey: .presetID)
+        auth = try container.decodeIfPresent(EmailAuthKind.self, forKey: .auth) ?? .password
+    }
+
+    /// Saving this account over `old` keeps the letters already loaded:
+    /// signing in again to the same mailbox. A password save starts the
+    /// lists over, as it always did.
+    func keepsLetters(replacing old: EmailAccountConfig?) -> Bool {
+        guard auth == .signIn, let old else { return false }
+        return old.email == email && old.imapHost == imapHost
+    }
+}
+
+/// How a saved account authenticates.
+enum EmailAuthKind: String, Codable, Sendable {
+    /// An (app) password typed or pasted during setup.
+    case password
+    /// The provider's own sign-in page; the account holds a refresh key.
+    case signIn
+}
+
+/// What an IMAP or SMTP session logs in with.
+enum MailCredential: Sendable, Equatable, CustomStringConvertible, CustomDebugStringConvertible {
+    /// LOGIN / AUTH PLAIN with the account password.
+    case password(String)
+    /// XOAUTH2 with a short-lived access key from the provider's sign-in.
+    case accessToken(String)
+
+    // A credential printed into a log line or an error by accident must
+    // not carry the secret.
+    var description: String {
+        switch self {
+        case .password: "password(<redacted>)"
+        case .accessToken: "accessToken(<redacted>)"
+        }
+    }
+
+    var debugDescription: String { description }
+
+    var isAccessToken: Bool {
+        if case .accessToken = self { return true }
+        return false
+    }
+
+    /// The XOAUTH2 initial response, the same for IMAP and SMTP: base64 of
+    /// "user=<address>\x01auth=Bearer <key>\x01\x01".
+    static func xoauth2(user: String, accessToken: String) -> String {
+        Data("user=\(user)\u{01}auth=Bearer \(accessToken)\u{01}\u{01}".utf8).base64EncodedString()
+    }
 }
 
 /// Provider presets — prefill hosts/ports and carry the auth hint.
@@ -46,8 +123,11 @@ enum EmailProvider: String, CaseIterable, Identifiable {
         }
     }
 
-    /// Personal Outlook killed password auth for IMAP — warn up front.
-    var isPasswordAuthUnreliable: Bool { self == .outlook }
+    /// Mail setup offers an address and (app) password. Not for Outlook:
+    /// Microsoft has switched passwords off for mail, so only its sign-in
+    /// is offered. An Outlook account saved with a password before keeps
+    /// working as it is.
+    var offersPassword: Bool { self != .outlook }
 
     /// The provider's page for creating an app password; nil where there is
     /// no such page to send the user to.
@@ -58,6 +138,16 @@ enum EmailProvider: String, CaseIterable, Identifiable {
         case .icloud: URL(string: "https://account.apple.com/account/manage")
         case .yandex: URL(string: "https://id.yandex.com/security/app-passwords")
         case .outlook, .custom: nil
+        }
+    }
+
+    /// Where a mailbox's own switches for mail clients live, when the
+    /// provider has them off for some mailboxes. Yandex Mail, "Email
+    /// clients": IMAP and "App passwords and OAuth tokens".
+    var mailClientSettingsURL: URL? {
+        switch self {
+        case .yandex: URL(string: "https://mail.yandex.com/#setup/client")
+        case .gmail, .icloud, .outlook, .custom: nil
         }
     }
 

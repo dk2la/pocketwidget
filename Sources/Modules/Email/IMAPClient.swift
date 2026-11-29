@@ -52,9 +52,21 @@ actor IMAPClient {
         _ = try await command("CAPABILITY")
     }
 
-    func login(user: String, password: String) async throws {
+    /// LOGIN for a password, AUTHENTICATE XOAUTH2 for an access key. A
+    /// refusal of either is `MailError.authFailed`. Neither line is logged.
+    func login(user: String, credential: MailCredential) async throws {
         do {
-            _ = try await command("LOGIN \(quote(user)) \(quote(password))")
+            switch credential {
+            case .password(let password):
+                _ = try await command("LOGIN \(quote(user)) \(quote(password))")
+            case .accessToken(let token):
+                // The initial response rides on the AUTHENTICATE line
+                // itself (SASL-IR), saving a round trip.
+                _ = try await command(
+                    "AUTHENTICATE XOAUTH2 \(MailCredential.xoauth2(user: user, accessToken: token))",
+                    answeringContinuations: true
+                )
+            }
         } catch let MailError.badResponse(message) {
             throw MailError.authFailed(message)
         }
@@ -488,7 +500,17 @@ actor IMAPClient {
     /// A `literal` rides as the last argument in its non-synchronizing form
     /// (LITERAL+, RFC 7888): `{n+}` needs no continuation round trip, so the
     /// whole command still goes out in one write.
-    private func command(_ text: String, literal: Data? = nil, timeout: Duration = .seconds(15)) async throws -> [Data] {
+    ///
+    /// `answeringContinuations` is for AUTHENTICATE: a server that rejects
+    /// the initial response sends a `+` continuation with its error (base64
+    /// JSON for XOAUTH2) and waits for the client before the tagged NO. An
+    /// empty line ends the exchange; without it the read would hang.
+    private func command(
+        _ text: String,
+        literal: Data? = nil,
+        answeringContinuations: Bool = false,
+        timeout: Duration = .seconds(15)
+    ) async throws -> [Data] {
         tagCounter += 1
         let tag = "A\(tagCounter)"
         var payload = Data("\(tag) \(text)".utf8)
@@ -498,14 +520,18 @@ actor IMAPClient {
         }
         payload.append(Data("\r\n".utf8))
         try await transport.send(payload)
-        return try await readResponse(tag: tag, timeout: timeout)
+        return try await readResponse(tag: tag, answeringContinuations: answeringContinuations, timeout: timeout)
     }
 
-    private func readResponse(tag: String, timeout: Duration) async throws -> [Data] {
+    private func readResponse(tag: String, answeringContinuations: Bool, timeout: Duration) async throws -> [Data] {
         var units: [Data] = []
         while true {
             let unit = try await readUnit(timeout: timeout)
             let line = String(decoding: unit.prefix(200), as: UTF8.self)
+            if answeringContinuations, line.hasPrefix("+") {
+                try await transport.send(Data("\r\n".utf8))
+                continue
+            }
             noteCapabilities(in: unit)
             if line.hasPrefix("\(tag) ") {
                 let upper = line.uppercased()

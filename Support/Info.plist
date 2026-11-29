@@ -34,6 +34,16 @@
 	<string>Pocket records audio only while you dictate a note.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Pocket transcribes your dictation into note text.</string>
+	<key>PocketMailGoogleClientID</key>
+	<string>$(POCKET_MAIL_GOOGLE_CLIENT_ID)</string>
+	<key>PocketMailGoogleClientSecret</key>
+	<string>$(POCKET_MAIL_GOOGLE_CLIENT_SECRET)</string>
+	<key>PocketMailMicrosoftClientID</key>
+	<string>$(POCKET_MAIL_MICROSOFT_CLIENT_ID)</string>
+	<key>PocketMailYandexClientID</key>
+	<string>$(POCKET_MAIL_YANDEX_CLIENT_ID)</string>
+	<key>PocketMailYandexClientSecret</key>
+	<string>$(POCKET_MAIL_YANDEX_CLIENT_SECRET)</string>
 	<key>SUEnableAutomaticChecks</key>
 	<true/>
 	<key>SUFeedURL</key>

@@ -98,6 +98,9 @@ struct EmailModuleView: View {
     private var inbox: some View {
         let state = InboxListState(messages: service.messages, searchResults: service.searchResults)
         return VStack(alignment: .leading, spacing: 14) {
+            if service.needsSignInAgain {
+                MailSignInAgainCard(service: service)
+            }
             mailboxRow
             if service.isSearchOpen {
                 searchRow
@@ -689,5 +692,42 @@ private struct MailDraftBody: View {
                 service.sendCompose()
             }
         }
+    }
+}
+
+/// A signed-in mailbox whose access is gone: one button to sign in again,
+/// above the letters already loaded. The wait for the browser and the
+/// reasons are the setup flow's, as in setup.
+private struct MailSignInAgainCard: View {
+    var service: EmailService
+
+    var body: some View {
+        let flow = service.setup
+        VStack(alignment: .leading, spacing: 8) {
+            if flow.phase == .waitingForBrowser {
+                MailSignInWaitingCard { flow.cancelSignIn() }
+            } else {
+                Text(L10n.t(.mailSignedOut))
+                    .font(Theme.subFont)
+                    .foregroundStyle(Theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 4)
+                MailSetupFailureNote(flow: flow, passwordOffered: false, place: .module)
+                if service.canSignInAgain {
+                    MailSignInButton(
+                        label: L10n.t(.mailSignInAgain),
+                        busy: flow.phase == .connecting,
+                        enabled: flow.phase != .connecting
+                    ) {
+                        service.signInAgain()
+                    }
+                } else {
+                    // A build without the provider's identifier: a plain
+                    // line, not a button that cannot work.
+                    MailSetupNote(text: L10n.t(.mailSignInNotAvailable), place: .module)
+                }
+            }
+        }
+        .animation(Theme.stateSpring, value: flow.phase)
     }
 }

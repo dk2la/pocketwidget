@@ -19,3 +19,15 @@ regexes = ['''38b1460a-5104-4067-a91d-77b872934d51''']
 [[allowlists]]
 description = "Sparkle public update key"
 regexes = ['''UGjt//S00q5DK/MpoFjPEGxmvvIHk/KvveXXAm7Lxjo=''']
+
+# XOAUTH2 test fixtures: base64 of a made-up login line
+# ("user=d@example.com\x01auth=Bearer fake-token.token\x01\x01", earlier
+# with "ya29.token", still in history) and of Gmail's documented error
+# JSON. None holds a real key.
+[[allowlists]]
+description = "XOAUTH2 test fixtures"
+regexes = [
+  '''dXNlcj1kQGV4YW1wbGUuY29tAWF1dGg9QmVhcmVyIHlhMjkudG9rZW4BAQ==''',
+  '''dXNlcj1kQGV4YW1wbGUuY29tAWF1dGg9QmVhcmVyIGZha2UtdG9rZW4udG9rZW4BAQ==''',
+  '''eyJzdGF0dXMiOiI0MDEiLCJzY2hlbWVzIjoiQmVhcmVyIiwic2NvcGUiOiJodHRwczovL21haWwuZ29vZ2xlLmNvbS8ifQ==''',
+]
