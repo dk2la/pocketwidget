@@ -56,8 +56,8 @@ final class VoiceControlService {
     @ObservationIgnored private let log = Logger(subsystem: "com.dk2la.pocket", category: "voice")
 
     private static let keyAccount = "openrouter"
-    /// A reason it cannot start stays up a little longer than a summary.
-    private static let noticeHold: Duration = .milliseconds(2500)
+    /// A reason it cannot start: the longest hold the spec allows ("fades 1–2 s").
+    private static let noticeHold: Duration = .seconds(2)
 
     init(settings: AppSettings, speech: SpeechCaptureService, hotkeys: HotkeyService) {
         self.settings = settings
