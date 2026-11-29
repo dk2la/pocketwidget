@@ -29,7 +29,7 @@ from.
 
 ### Trigger
 
-- [ ] Hold ⌃⌥P to listen, release to run. Push-to-talk, not live: nothing
+- [ ] Hold ⌃P to listen, release to run. Push-to-talk, not live: nothing
   happens while the user is still speaking.
 - [ ] The hotkey can be changed in Settings.
 - [ ] No wake word. A leading "Pocket" in the phrase is ignored.
