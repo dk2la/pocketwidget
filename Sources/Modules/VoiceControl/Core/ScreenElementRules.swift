@@ -1,3 +1,4 @@
+import Carbon.HIToolbox
 import CoreGraphics
 import Foundation
 
@@ -158,11 +159,14 @@ enum ScreenElementRules {
     /// Virtual key codes (HIToolbox Events.h).
     static func keyCode(for key: VoiceKey) -> CGKeyCode {
         switch key {
-        case .returnKey: 36
-        case .tab: 48
-        case .escape: 53
-        case .down: 125
-        case .up: 126
+        case .returnKey: CGKeyCode(kVK_Return)
+        case .tab: CGKeyCode(kVK_Tab)
+        case .escape: CGKeyCode(kVK_Escape)
+        case .down: CGKeyCode(kVK_DownArrow)
+        case .up: CGKeyCode(kVK_UpArrow)
         }
     }
+
+    /// The A key, for ⌘A.
+    static let selectAllKeyCode = CGKeyCode(kVK_ANSI_A)
 }

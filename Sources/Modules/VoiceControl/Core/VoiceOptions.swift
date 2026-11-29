@@ -101,7 +101,7 @@ enum VoiceOptions {
             }
         }
         for (key, description) in keys {
-            add("key_\(key == .returnKey ? "return" : key.rawValue)", description, .action(.key(key)))
+            add("key_\(key.rawValue)", description, .action(.key(key)))
         }
 
         var questions = [

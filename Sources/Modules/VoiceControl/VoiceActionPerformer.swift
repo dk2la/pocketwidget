@@ -162,7 +162,7 @@ final class VoiceActionPerformer: ActionPerforming {
         log.info("Fill: typing \(text.utf16.count) UTF-16 units instead")
         guard await click(element, fallbackFrame: target.frame) else { return false }
         try? await Task.sleep(for: .milliseconds(80))
-        postKey(0, flags: .maskCommand) // ⌘A (kVK_ANSI_A)
+        postKey(ScreenElementRules.selectAllKeyCode, flags: .maskCommand) // ⌘A
         try? await Task.sleep(for: .milliseconds(30))
         await typeText(text)
         return true
