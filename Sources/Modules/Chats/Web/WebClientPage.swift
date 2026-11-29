@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import OSLog
 import WebKit
 
@@ -36,6 +37,7 @@ final class WebClientPage: NSObject {
 
     private var titleObservation: NSKeyValueObservation?
     private var urlObservation: NSKeyValueObservation?
+    private var microphoneObservation: NSKeyValueObservation?
     private var lastTermination: Date?
     private let messages: WeakScriptHandler
     private let log = Logger(subsystem: "com.dk2la.pocket", category: "chats.web")
@@ -79,6 +81,16 @@ final class WebClientPage: NSObject {
         urlObservation = webView.observe(\.url, options: [.initial, .new]) { [weak self] webView, _ in
             Task { @MainActor in self?.onURLChange?(webView.url) }
         }
+        // The page stops its track when a recording ends, and the state
+        // goes back to `.none` by itself; logged so a microphone that stays
+        // open can be told from one that closed.
+        microphoneObservation = webView.observe(\.microphoneCaptureState, options: [.new]) { [weak self] webView, _ in
+            let state = webView.microphoneCaptureState.rawValue
+            Task { @MainActor in self?.log.info("microphone capture state: \(state, privacy: .public)") }
+        }
+        // Off screen (the panel closed, another account or module shown):
+        // no page keeps recording.
+        webView.onLeftWindow = { [weak self] in self?.stopMicrophone() }
     }
 
     func load() {
@@ -98,6 +110,10 @@ final class WebClientPage: NSObject {
     /// Frees the page: the web content process ends with the web view. The
     /// data store stays on disk, so the next `load()` is already signed in.
     func tearDown() {
+        stopMicrophone()
+        microphoneObservation?.invalidate()
+        microphoneObservation = nil
+        webView.onLeftWindow = nil
         titleObservation?.invalidate()
         titleObservation = nil
         urlObservation?.invalidate()
@@ -115,6 +131,15 @@ final class WebClientPage: NSObject {
         onBadge = nil
         onLoadState = nil
         onUserActivity = nil
+    }
+
+    /// Closes the microphone if the page still has it: the safety net for
+    /// a page that never stops its own track. An input left open keeps
+    /// Bluetooth headphones in their call profile and other audio flat.
+    func stopMicrophone() {
+        guard webView.microphoneCaptureState != .none else { return }
+        log.info("stopping the page's microphone")
+        webView.setMicrophoneCaptureState(.none)
     }
 
     /// Opens a link in the default browser — only what the system may open.
@@ -159,6 +184,13 @@ private final class WeakScriptHandler: NSObject, WKScriptMessageHandler {
 /// being spent on focusing the window.
 final class WebClientWebView: WKWebView {
     var onUserActivity: (() -> Void)?
+    /// The view was taken off screen.
+    var onLeftWindow: (() -> Void)?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { onLeftWindow?() }
+    }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
@@ -221,6 +253,8 @@ extension WebClientPage: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        // The page is about to unload.
+        stopMicrophone()
         onLoadState?(.loading)
     }
 
@@ -285,14 +319,39 @@ extension WebClientPage: WKUIDelegate {
         }
     }
 
-    /// Calls and voice notes are out of scope: no camera, no microphone.
+    /// Voice messages: the microphone for the messenger's own page on
+    /// screen (`WebClientMicrophone`). Calls are out of scope: no camera.
     func webView(
         _ webView: WKWebView,
         decideMediaCapturePermissionsFor origin: WKSecurityOrigin,
         initiatedBy frame: WKFrameInfo,
         type: WKMediaCaptureType
     ) async -> WKPermissionDecision {
-        .deny
+        let kind: WebClientMicrophone.Kind = switch type {
+        case .microphone: .microphone
+        case .camera: .camera
+        default: .cameraAndMicrophone
+        }
+        let systemAccess: WebClientMicrophone.SystemAccess = switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        case .authorized: .authorized
+        case .notDetermined: .notDetermined
+        default: .denied
+        }
+        let decision = WebClientMicrophone.decision(
+            kind: kind,
+            origin: .init(scheme: origin.protocol, host: origin.host),
+            profile: profile,
+            isOnScreen: webView.window?.isVisible == true,
+            systemAccess: systemAccess
+        )
+        switch decision {
+        case .grant:
+            return .grant
+        case .deny:
+            return .deny
+        case .askSystem:
+            return await AVCaptureDevice.requestAccess(for: .audio) ? .grant : .deny
+        }
     }
 }
 
