@@ -50,6 +50,10 @@ final class VoiceControlService {
     @ObservationIgnored private var keyLoaded = false
     @ObservationIgnored private var startTask: Task<Void, Never>?
     @ObservationIgnored private var runTask: Task<Void, Never>?
+    /// Bumped on every press. A continuation of an earlier command (its
+    /// microphone start, stop or run) checks it and steps aside, so a quick
+    /// re-press never has its new session stopped or ended by the old one.
+    @ObservationIgnored private var session = 0
     /// Released, the transcript still finishing: no step has run yet.
     @ObservationIgnored private var pendingRunnerStart = false
     @ObservationIgnored private var pendingConfirmation: CheckedContinuation<Bool, Never>?
@@ -207,6 +211,8 @@ final class VoiceControlService {
             }
             return
         }
+        session += 1
+        let token = session
         phase = .listening
         keyGrab.grabEscape()
         capsule.show(.listening)
@@ -214,7 +220,7 @@ final class VoiceControlService {
         startTask = Task { [weak self] in
             guard let self else { return }
             await self.speech.start(locale: locale)
-            guard self.phase == .listening, self.speech.phase != .recording else { return }
+            guard self.session == token, self.phase == .listening, self.speech.phase != .recording else { return }
             // Refused or no input device: nothing to listen with.
             self.end(.notice(L10n.t(self.speech.phase == .denied ? .voiceNeedsSpeech : .voiceMicFailed)))
         }
@@ -226,11 +232,13 @@ final class VoiceControlService {
         pendingRunnerStart = true
         capsule.show(.working(L10n.t(.voiceThinking)))
         let starting = startTask
+        let token = session
         runTask = Task { [weak self] in
             await starting?.value
-            guard let self else { return }
+            // A newer press means this session's microphone is long gone.
+            guard let self, self.session == token else { return }
             let transcript = await self.speech.stop()
-            guard !Task.isCancelled, self.phase == .running else { return }
+            guard !Task.isCancelled, self.session == token, self.phase == .running else { return }
             guard let phrase = VoicePhrase.command(from: transcript) else {
                 self.end(.notice(L10n.t(.voiceNotHeard)))
                 return
@@ -242,8 +250,10 @@ final class VoiceControlService {
             self.log.info("voice command chars=\(phrase.count, privacy: .public)")
             let runner = self.makeRunner(apiKey: key)
             let outcome = await runner.run(phrase: phrase) { [weak self] event in
+                guard self?.session == token else { return }
                 self?.show(event)
             }
+            guard self.session == token else { return }
             self.end(.finished(outcome.summaryLine, Self.mood(of: outcome)))
         }
     }
@@ -256,10 +266,12 @@ final class VoiceControlService {
         case .listening:
             // The microphone may still be coming up: stop it once it is.
             let starting = startTask
-            let speech = speech
-            Task {
+            let token = session
+            Task { [weak self] in
                 await starting?.value
-                _ = await speech.stop()
+                // Pressed again meanwhile: the microphone is the new session's.
+                guard let self, self.session == token else { return }
+                _ = await self.speech.stop()
             }
             end(.finished(L10n.t(.voiceStopped), .stopped))
         case .running:
