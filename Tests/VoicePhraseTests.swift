@@ -28,4 +28,14 @@ final class VoicePhraseTests: XCTestCase {
         XCTAssertNil(VoicePhrase.command(from: "   "))
         XCTAssertNil(VoicePhrase.command(from: "Pocket."))
     }
+
+    func testPartsSplitOnCommasAndConnectors() {
+        XCTAssertEqual(
+            VoicePhrase.parts(of: "open Telegram, open the chat with Masha and then write her: hi"),
+            ["open Telegram", "open the chat with Masha", "write her: hi"]
+        )
+        XCTAssertEqual(VoicePhrase.parts(of: "открой Телеграм и потом напиши Маше, затем отправь"), ["открой Телеграм", "напиши Маше", "отправь"])
+        XCTAssertEqual(VoicePhrase.parts(of: "open Safari then search cats"), ["open Safari", "search cats"])
+        XCTAssertEqual(VoicePhrase.parts(of: "open Android Studio"), ["open Android Studio"], "\"and\" inside a word is no connector")
+    }
 }

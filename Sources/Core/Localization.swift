@@ -235,7 +235,7 @@ enum L10nKey {
     // Voice control: step progress and summaries (%@ = app, label or text), the command's last line
     case voiceOpening, voiceSwitching, voiceQuitting, voicePressing, voiceTyping
     case voiceOpened, voiceSwitched, voiceQuitted, voicePressed, voiceTyped
-    case voiceDidntWork, voiceUnsure, voiceStepLimit, voiceDone
+    case voiceDidntWork, voiceUnsure, voiceStepLimit, voiceDone, voiceStuckAt
     case voiceConfirmSend, voiceConfirmDelete, voiceConfirmDiscard
     // Voice control: decision request errors (%@ = "status: details")
     case voiceErrBadKey, voiceErrNoCredits, voiceErrRateLimited, voiceErrServer, voiceErrBadResponse
@@ -769,6 +769,7 @@ enum L10nKey {
         case .voiceUnsure: return ["not sure what to do next", "не понял, что делать дальше", "je ne sais pas quoi faire ensuite", "no sé qué hacer ahora", "不确定下一步", "não sei o que fazer a seguir", "unklar, was als Nächstes", "non so cosa fare ora", "次の操作が分かりません", "다음 단계를 모르겠어요"]
         case .voiceStepLimit: return ["step limit reached", "слишком много шагов", "trop d'étapes", "demasiados pasos", "步骤过多", "passos demais", "zu viele Schritte", "troppi passaggi", "ステップが多すぎます", "단계가 너무 많아요"]
         case .voiceDone: return ["Done", "Готово", "Terminé", "Hecho", "完成", "Feito", "Fertig", "Fatto", "完了", "완료"]
+        case .voiceStuckAt: return ["stuck at %@", "застрял на %@", "bloqué à %@", "atascado en %@", "卡在 %@", "parei em %@", "hängt bei %@", "bloccato a %@", "%@ で止まりました", "%@에서 멈춤"]
         case .voiceConfirmSend: return ["Send?", "Отправить?", "Envoyer ?", "¿Enviar?", "发送？", "Enviar?", "Senden?", "Inviare?", "送信しますか？", "보낼까요?"]
         case .voiceConfirmDelete: return ["Delete?", "Удалить?", "Supprimer ?", "¿Eliminar?", "删除？", "Apagar?", "Löschen?", "Eliminare?", "削除しますか？", "삭제할까요?"]
         case .voiceErrBadKey: return ["The OpenRouter key was rejected. Check it in Settings → Voice control.", "Ключ OpenRouter отклонён. Проверьте его в Настройках → Голосовое управление.", "La clé OpenRouter a été refusée. Vérifiez-la dans Réglages → Contrôle vocal.", "La clave de OpenRouter fue rechazada. Revísala en Ajustes → Control por voz.", "OpenRouter 密钥被拒绝。请在设置 → 语音控制中检查。", "A chave OpenRouter foi recusada. Verifique-a em Ajustes → Controlo por voz.", "Der OpenRouter-Schlüssel wurde abgelehnt. Prüfe ihn in Einstellungen → Sprachsteuerung.", "La chiave OpenRouter è stata rifiutata. Controllala in Impostazioni → Controllo vocale.", "OpenRouterキーが拒否されました。設定 → 音声コントロールで確認してください。", "OpenRouter 키가 거부되었습니다. 설정 → 음성 제어에서 확인하세요."]

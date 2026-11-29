@@ -26,4 +26,29 @@ enum VoicePhrase {
         let command = clean(transcript).trimmingCharacters(in: separators)
         return command.isEmpty ? nil : command
     }
+
+    private static let partSeparator = try? NSRegularExpression(
+        pattern: #"[,;，、；]|[.!?](?=\s)|(?<![\p{L}\p{N}])(?:and then|and|then|и потом|и затем|потом|затем|и)(?![\p{L}\p{N}])"#,
+        options: [.caseInsensitive]
+    )
+
+    /// The command's parts in order, split on commas, semicolons, sentence
+    /// ends and "and" / "then" / "и" / "потом" / "затем"; edges trimmed,
+    /// empty and repeated parts dropped. For telling where a command got stuck.
+    static func parts(of command: String) -> [String] {
+        guard let partSeparator else { return [command] }
+        var parts: [String] = []
+        var start = command.startIndex
+        func add(_ upper: String.Index) {
+            let part = PhraseFragments.trimEdges(command[start..<upper])
+            if !part.isEmpty, !parts.contains(part) { parts.append(part) }
+        }
+        for match in partSeparator.matches(in: command, range: NSRange(command.startIndex..., in: command)) {
+            guard let range = Range(match.range, in: command) else { continue }
+            add(range.lowerBound)
+            start = range.upperBound
+        }
+        add(command.endIndex)
+        return parts
+    }
 }

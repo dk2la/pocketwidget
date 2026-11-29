@@ -63,15 +63,15 @@ final class VoiceCommandRunner {
             let action: VoiceAction
             switch plan.resolve(answers) {
             case .unanswered:
-                return .stuck(steps: steps, reason: VoiceText.unsure(in: language))
+                return await stuck(command: command, steps: steps, in: language, fallback: VoiceText.unsure(in: language))
             case .done(let confidence):
                 guard confidence >= minConfidence else {
-                    return .stuck(steps: steps, reason: VoiceText.unsure(in: language))
+                    return await stuck(command: command, steps: steps, in: language, fallback: VoiceText.unsure(in: language))
                 }
                 return .done(steps: steps)
             case let .action(picked, confidence):
                 guard confidence >= minConfidence else {
-                    return .stuck(steps: steps, reason: VoiceText.unsure(in: language))
+                    return await stuck(command: command, steps: steps, in: language, fallback: VoiceText.unsure(in: language))
                 }
                 action = picked
             }
@@ -92,9 +92,45 @@ final class VoiceCommandRunner {
                 nil
             }
             steps.append(VoiceStepRecord(action: action, summary: summary, succeeded: succeeded, field: field))
-            guard succeeded else { return .stuck(steps: steps, reason: summary) }
+            guard succeeded else { return await stuck(command: command, steps: steps, in: language, fallback: summary) }
             if Task.isCancelled { return .cancelled(steps: steps) }
         }
         return .stepLimit(steps: steps)
+    }
+
+    // MARK: - Where it got stuck
+
+    static let remainingQuestion = "remaining"
+
+    /// Stuck, with the reason naming the part of the command not done yet
+    /// ("stuck at “open the chat with Masha”"). One more decision request
+    /// picks it from the command's parts — Jev still only chooses. A command
+    /// of one part, a failed request or a low-confidence pick keeps
+    /// `fallback`.
+    private func stuck(command: String, steps: [VoiceStepRecord], in language: AppLanguage, fallback: String) async -> VoiceRunOutcome {
+        var parts = VoicePhrase.parts(of: command)
+        guard parts.count > 1, !Task.isCancelled else { return .stuck(steps: steps, reason: fallback) }
+        if !parts.contains(command) { parts.append(command) }
+        parts = Array(parts.prefix(VoiceOptions.maxOptions))
+        let question = DecisionQuestion(
+            instructions: "Which part of the user's command has NOT been done yet, given the steps already done? "
+                + "Choose the earliest part that is still not done; choose the whole command when nothing of it is done.",
+            options: parts.enumerated().map { (key: "p_\($0.offset)", description: "“\($0.element)”") }
+        )
+        let state: [String: Any] = [
+            "command": command,
+            "steps_done": steps.filter(\.succeeded).map(\.summary),
+            "task": "The command got stuck. Tell which part of it is still left to do.",
+        ]
+        let stateText = (try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]))
+            .flatMap { String(bytes: $0, encoding: .utf8) } ?? "{}"
+        guard let answers = try? await decider.decide(state: stateText, questions: [Self.remainingQuestion: question]) else {
+            return Task.isCancelled ? .cancelled(steps: steps) : .stuck(steps: steps, reason: fallback)
+        }
+        if Task.isCancelled { return .cancelled(steps: steps) }
+        guard let pick = answers[Self.remainingQuestion], pick.confidence >= minConfidence,
+              pick.choice.hasPrefix("p_"), let index = Int(pick.choice.dropFirst(2)), parts.indices.contains(index)
+        else { return .stuck(steps: steps, reason: fallback) }
+        return .stuck(steps: steps, reason: VoiceText.stuckAt(parts[index], in: language))
     }
 }

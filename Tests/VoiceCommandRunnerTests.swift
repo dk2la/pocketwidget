@@ -62,6 +62,10 @@ private actor ScriptedDecider: DecisionMaking {
     }
 }
 
+private final class QuestionRecorder: @unchecked Sendable {
+    var questions: [String: DecisionQuestion]?
+}
+
 private struct HangingDecider: DecisionMaking {
     func decide(state: String, questions: [String: DecisionQuestion]) async throws -> [String: DecisionAnswer] {
         try await Task.sleep(for: .seconds(30))
@@ -194,6 +198,55 @@ final class VoiceCommandRunnerTests: XCTestCase {
         )
         XCTAssertEqual(outcome, .stuck(steps: [], reason: "not sure what to do next"))
         XCTAssertEqual(hands.performed, [])
+    }
+
+    private let twoParts = "open Telegram, open the chat with Masha"
+
+    /// Picks the `remaining` option described as `part`.
+    private func remaining(_ part: String, _ confidence: Double = 0.8) -> ScriptedDecider.Reply {
+        { questions in
+            let key = questions["remaining"]?.options.first { $0.description == "“\(part)”" }?.key ?? "missing"
+            return ["remaining": DecisionAnswer(choice: key, confidence: confidence)]
+        }
+    }
+
+    func testStuckSaysWhichPartIsLeft() async {
+        let decider = ScriptedDecider([step("launch_0"), step("press_4", 0.2), remaining("open the chat with Masha")])
+        let outcome = await run(
+            runner(screen: FakeScreen([.empty, telegramScreen([masha])], apps: [telegram]), decider: decider),
+            twoParts
+        )
+        guard case let .stuck(steps, reason) = outcome else { return XCTFail("\(outcome)") }
+        XCTAssertEqual(reason, "stuck at “open the chat with Masha”")
+        XCTAssertEqual(outcome.summaryLine(in: .en), "Opened Telegram · stuck at “open the chat with Masha”")
+        XCTAssertEqual(steps.count, 1)
+        let states = await decider.states
+        XCTAssertEqual(states.count, 3, "one extra request for the reason")
+        XCTAssertTrue(states[2].contains("Opened Telegram"))
+    }
+
+    func testRemainingQuestionOffersThePartsAndTheWholeCommand() async {
+        let asked = QuestionRecorder()
+        let decider = ScriptedDecider([{ _ in [:] }, { questions in asked.questions = questions; return [:] }])
+        _ = await run(runner(screen: FakeScreen([.empty]), decider: decider), twoParts)
+        XCTAssertEqual(
+            asked.questions?["remaining"]?.options.map(\.description),
+            ["“open Telegram”", "“open the chat with Masha”", "“\(twoParts)”"]
+        )
+    }
+
+    func testUnsureAboutWhatIsLeftFallsBackToTheGenericReason() async {
+        let decider = ScriptedDecider([{ _ in [:] }, remaining("open Telegram", 0.2)])
+        let outcome = await run(runner(screen: FakeScreen([.empty]), decider: decider), twoParts)
+        XCTAssertEqual(outcome, .stuck(steps: [], reason: "not sure what to do next"))
+    }
+
+    func testFailedRemainingRequestFallsBackToTheStepsReason() async {
+        let hands = FakeHands()
+        hands.results = [false]
+        let decider = ScriptedDecider([step("press_4"), { _ in throw JevError.rateLimited }])
+        let outcome = await run(runner(screen: FakeScreen([telegramScreen([masha])]), hands: hands, decider: decider), twoParts)
+        XCTAssertEqual(outcome, .stuck(steps: [VoiceStepRecord(action: .press(masha), summary: "Pressing “Masha” — didn't work", succeeded: false)], reason: "Pressing “Masha” — didn't work"))
     }
 
     func testRefusalIsStuck() async {

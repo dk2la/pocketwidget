@@ -26,6 +26,11 @@ enum VoiceText {
         return question.text(in: language) + " ⏎ / Esc"
     }
 
+    /// Stuck reason naming the part of the command not done yet.
+    static func stuckAt(_ part: String, in language: AppLanguage) -> String {
+        fill(L10nKey.voiceStuckAt.text(in: language), quoted(part))
+    }
+
     static func unsure(in language: AppLanguage) -> String { L10nKey.voiceUnsure.text(in: language) }
     static func noCommand(in language: AppLanguage) -> String { L10nKey.voiceNotHeard.text(in: language) }
 
