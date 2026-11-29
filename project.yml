@@ -47,7 +47,7 @@ targets:
         NSAppleEventsUsageDescription: "Pocket controls your music players (Spotify, Apple Music) to show and manage playback from the widget."
         NSCalendarsUsageDescription: "Pocket shows your upcoming events in the widget."
         NSCalendarsFullAccessUsageDescription: "Pocket shows your upcoming events in the widget."
-        NSMicrophoneUsageDescription: "Pocket records audio only while you dictate a note."
+        NSMicrophoneUsageDescription: "Pocket records audio only while you dictate a note or record a voice message in Chats."
         NSSpeechRecognitionUsageDescription: "Pocket transcribes your dictation into note text."
     # Signing lives in the xcconfig: ad-hoc by default, overridable by a
     # gitignored Signing.local.xcconfig (stable cert → keychain stops asking).
@@ -57,7 +57,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.dk2la.pocket
-        MARKETING_VERSION: 0.3.5
+        MARKETING_VERSION: 0.3.6
         CURRENT_PROJECT_VERSION: 1
         SWIFT_VERSION: "6.0"
         # Drawn by Support/make-art.swift.
