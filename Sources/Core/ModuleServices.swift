@@ -51,6 +51,9 @@ final class ModuleServices {
     /// Global shortcuts — the AppDelegate binds their actions, Settings →
     /// Hotkeys rebinds their keys.
     let hotkeys = HotkeyService()
+    /// Hold ⌃P, speak, release. No strip module: it lives behind its
+    /// hotkey and Settings → Voice control.
+    let voiceControl: VoiceControlService
     /// Trial / License gate. `licensingEnforced` is false in debug builds,
     /// where the gate exists but never locks anything.
     let access: Access
@@ -65,6 +68,7 @@ final class ModuleServices {
         self.settings = settings
         access = Access.live(enforced: licensingEnforced)
         playbookRunner = PlaybookRunner(timer: timerService)
+        voiceControl = VoiceControlService(settings: settings, speech: speechCapture, hotkeys: hotkeys)
         // The toolbox needs the fully built container, so it attaches last.
         assistantService.attachToolbox(services: self)
         demo.attach(services: self)

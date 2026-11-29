@@ -24,6 +24,10 @@ final class HotkeyService {
         case togglePanelPin = 2
         /// Open/close the Settings module in the widget.
         case toggleSettings = 3
+        /// Push-to-talk for voice control: hold to listen, release to run.
+        /// Registered only while voice control is on, and rebound on the
+        /// Voice control page rather than with the others.
+        case voiceControl = 4
 
         var id: UInt32 { rawValue }
 
@@ -34,6 +38,11 @@ final class HotkeyService {
             case .toggleWidgetHidden: kVK_ANSI_H
             case .togglePanelPin: kVK_ANSI_P
             case .toggleSettings: kVK_ANSI_M
+            case .voiceControl: kVK_ANSI_P
+            }
+            // Held, not pressed: one modifier is easier to keep down.
+            if self == .voiceControl {
+                return KeyCombo(keyCode: UInt32(key), modifiers: UInt32(controlKey))
             }
             return KeyCombo(keyCode: UInt32(key), modifiers: UInt32(controlKey | optionKey))
         }
@@ -43,6 +52,7 @@ final class HotkeyService {
             case .toggleWidgetHidden: L10n.t(.setHideWidget)
             case .togglePanelPin: L10n.t(.setPinPanel)
             case .toggleSettings: L10n.t(.setModeToggle)
+            case .voiceControl: L10n.t(.setVoice)
             }
         }
 
@@ -75,7 +85,16 @@ final class HotkeyService {
     /// The last rejected attempt, shown on its row for a moment.
     private(set) var rejection: (action: Action, error: BindingError)?
 
-    @ObservationIgnored private var handlers: [UInt32: () -> Void] = [:]
+    /// What a shortcut does. With `onRelease` it is a hold (push-to-talk):
+    /// `onPress` once when it goes down, `onRelease` once when it comes up.
+    private struct Handler {
+        var onPress: () -> Void
+        var onRelease: (() -> Void)?
+    }
+
+    @ObservationIgnored private var handlers: [UInt32: Handler] = [:]
+    @ObservationIgnored private var holds: [UInt32: PushToTalkHold] = [:]
+    @ObservationIgnored private var holdPolls: [UInt32: Task<Void, Never>] = [:]
     @ObservationIgnored private var hotkeyRefs: [Action: EventHotKeyRef] = [:]
     @ObservationIgnored private var eventHandler: EventHandlerRef?
     @ObservationIgnored private var keyMonitor: Any?
@@ -84,7 +103,7 @@ final class HotkeyService {
     @ObservationIgnored private let log = Logger(subsystem: "com.dk2la.pocket", category: "hotkeys")
 
     /// Four-char-code namespace for our hotkey ids ("HTZI").
-    private static let signature: OSType = 0x48545A49
+    nonisolated fileprivate static let signature: OSType = 0x48545A49
 
     init() {
         for action in Action.allCases {
@@ -103,9 +122,28 @@ final class HotkeyService {
     }
 
     func register(_ action: Action, handler: @escaping () -> Void) {
+        register(action, onPress: handler, onRelease: nil)
+    }
+
+    /// A shortcut that is held: `onPress` when it goes down, `onRelease`
+    /// once it comes up — on Carbon's release event or, should that never
+    /// come (the modifier let go first), when a poll of the keyboard sees
+    /// the combination up, whichever is first.
+    func register(_ action: Action, onPress: @escaping () -> Void, onRelease: (() -> Void)?) {
         installEventHandlerIfNeeded()
-        handlers[action.rawValue] = handler
+        handlers[action.rawValue] = Handler(onPress: onPress, onRelease: onRelease)
         activate(action)
+    }
+
+    /// Takes the shortcut away; a hold in progress ends first.
+    func unregister(_ action: Action) {
+        endHold(action.rawValue)
+        handlers[action.rawValue] = nil
+        deactivate(action)
+    }
+
+    func isRegistered(_ action: Action) -> Bool {
+        handlers[action.rawValue] != nil
     }
 
     // MARK: - Rebinding
@@ -238,23 +276,90 @@ final class HotkeyService {
         }
     }
 
-    fileprivate func fire(id: UInt32) {
-        log.info("hotkey fired id=\(id, privacy: .public)")
-        handlers[id]?()
+    fileprivate func fire(id: UInt32, released: Bool) {
+        guard let handler = handlers[id] else { return }
+        guard handler.onRelease != nil else {
+            if !released {
+                log.info("hotkey fired id=\(id, privacy: .public)")
+                handler.onPress()
+            }
+            return
+        }
+        if released {
+            endHold(id)
+        } else {
+            var hold = holds[id] ?? PushToTalkHold()
+            guard hold.press() else { return }
+            holds[id] = hold
+            log.info("hotkey held id=\(id, privacy: .public)")
+            handler.onPress()
+            startHoldPoll(id)
+        }
+    }
+
+    /// Ends a hold once, whichever signal arrives first.
+    private func endHold(_ id: UInt32) {
+        guard var hold = holds[id], hold.release() else { return }
+        holds[id] = hold
+        finishHold(id)
+    }
+
+    private func finishHold(_ id: UInt32) {
+        holdPolls.removeValue(forKey: id)?.cancel()
+        log.info("hotkey let go id=\(id, privacy: .public)")
+        handlers[id]?.onRelease?()
+    }
+
+    private static let holdPollInterval: Duration = .milliseconds(50)
+
+    /// Carbon may not deliver the release when the modifier comes up before
+    /// the key, so the keyboard is also looked at while the hold lasts.
+    private func startHoldPoll(_ id: UInt32) {
+        holdPolls[id]?.cancel()
+        guard let action = Action(rawValue: id) else { return }
+        let combo = combo(for: action)
+        holdPolls[id] = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: Self.holdPollInterval)
+                guard let self, !Task.isCancelled else { return }
+                guard var hold = self.holds[id] else { return }
+                let ended = hold.poll(comboDown: Self.isDown(combo))
+                self.holds[id] = hold
+                if ended {
+                    self.finishHold(id)
+                    return
+                }
+            }
+        }
+    }
+
+    /// The combination's key and every one of its modifiers are down.
+    private static func isDown(_ combo: KeyCombo) -> Bool {
+        guard CGEventSource.keyState(.combinedSessionState, key: CGKeyCode(combo.keyCode)) else { return false }
+        let flags = CGEventSource.flagsState(.combinedSessionState)
+        let required: [(UInt32, CGEventFlags)] = [
+            (UInt32(controlKey), .maskControl),
+            (UInt32(optionKey), .maskAlternate),
+            (UInt32(shiftKey), .maskShift),
+            (UInt32(cmdKey), .maskCommand),
+        ]
+        return required.allSatisfy { mask, flag in
+            combo.modifiers & mask == 0 || flags.contains(flag)
+        }
     }
 
     private func installEventHandlerIfNeeded() {
         guard eventHandler == nil else { return }
-        var spec = EventTypeSpec(
-            eventClass: OSType(kEventClassKeyboard),
-            eventKind: UInt32(kEventHotKeyPressed)
-        )
+        var specs = [
+            EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed)),
+            EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyReleased)),
+        ]
         let selfPointer = Unmanaged.passUnretained(self).toOpaque()
         InstallEventHandler(
             GetApplicationEventTarget(),
             hotkeyEventCallback,
-            1,
-            &spec,
+            specs.count,
+            &specs,
             selfPointer,
             &eventHandler
         )
@@ -283,9 +388,12 @@ private func hotkeyEventCallback(
         &hotkeyID
     )
     guard status == noErr else { return status }
+    // Other handlers on the app target (VoiceKeyGrab) have their own ids.
+    guard hotkeyID.signature == HotkeyService.signature else { return OSStatus(eventNotHandledErr) }
+    let released = GetEventKind(event) == UInt32(kEventHotKeyReleased)
     let service = Unmanaged<HotkeyService>.fromOpaque(userData).takeUnretainedValue()
     MainActor.assumeIsolated {
-        service.fire(id: hotkeyID.id)
+        service.fire(id: hotkeyID.id, released: released)
     }
     return noErr
 }
