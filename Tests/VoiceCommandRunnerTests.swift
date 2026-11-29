@@ -246,7 +246,8 @@ final class VoiceCommandRunnerTests: XCTestCase {
         hands.results = [false]
         let decider = ScriptedDecider([step("press_4"), { _ in throw JevError.rateLimited }])
         let outcome = await run(runner(screen: FakeScreen([telegramScreen([masha])]), hands: hands, decider: decider), twoParts)
-        XCTAssertEqual(outcome, .stuck(steps: [VoiceStepRecord(action: .press(masha), summary: "Pressing “Masha” — didn't work", succeeded: false)], reason: "Pressing “Masha” — didn't work"))
+        let failed = "Pressing “Masha” — didn't work"
+        XCTAssertEqual(outcome, .stuck(steps: [VoiceStepRecord(action: .press(masha), summary: failed, succeeded: false)], reason: failed))
     }
 
     func testRefusalIsStuck() async {
