@@ -1,6 +1,5 @@
 /// Modules of the panel — V3 set. Only the core set (`defaultTabs`) ships
-/// enabled; all are toggleable and reorderable in settings. Only Chats is
-/// still a placeholder without a backing service.
+/// enabled; all are toggleable and reorderable in settings.
 enum ModuleTab: String, CaseIterable, Identifiable {
     case playbooks
     case calendar
@@ -20,12 +19,9 @@ enum ModuleTab: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 
     /// Core module set: enabled on a fresh install and tagged "default" in
-    /// the settings module list. Music, Timer, Shelf and System are opt-in.
+    /// the settings module list. Chats, Music, Timer, Shelf and System are
+    /// opt-in.
     static let defaultTabs: [ModuleTab] = [.playbooks, .calendar, .email, .clipboard, .notes, .assistant, .hotkeys]
-    /// No backing service yet — shown as "soon", excluded from defaults.
-    static let comingSoon: Set<ModuleTab> = [.chats]
-
-    var isComingSoon: Bool { Self.comingSoon.contains(self) }
 
     private var spec: (title: L10nKey, icon: String) {
         switch self {

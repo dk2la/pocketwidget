@@ -146,6 +146,7 @@ actor IMAPClient {
                 folders.important = entry.name
             }
         }
+        // swiftlint:disable:next line_length
         log.info("folders junk=\(folders.junk ?? "-", privacy: .public) sent=\(folders.sent ?? "-", privacy: .public) important=\(folders.important ?? "-", privacy: .public)")
         return folders
     }
@@ -287,6 +288,7 @@ actor IMAPClient {
                 // content, not just by the declared subtype.
                 let isHTML = part.isHTML || MIMEDecode.looksLikeHTML(decoded)
                 let text = isHTML ? MIMEDecode.htmlToPlainText(decoded) : decoded
+                // swiftlint:disable:next line_length
                 log.info("body uid=\(uid, privacy: .public) section=\(part.section, privacy: .public) enc=\(part.encoding, privacy: .public) chars=\(text.count, privacy: .public) html=\(isHTML, privacy: .public)")
                 return MessageBody(
                     text: text,

@@ -12,7 +12,7 @@ struct PanelHeaderView: View {
     var body: some View {
         HStack(spacing: 4) {
             ModuleBackButton(tab: tab, services: services)
-            Text(tab.title)
+            Text(headerTitle)
                 .font(Theme.titleFont)
                 .lineLimit(1)
                 .foregroundStyle(Theme.textPrimary)
@@ -37,6 +37,8 @@ struct PanelHeaderView: View {
         .padding(.top, 10)
         .padding(.bottom, 2)
     }
+
+    private var headerTitle: String { tab.title }
 
     private var showsCalendarDate: Bool {
         let calendar = services.calendarService
@@ -102,6 +104,8 @@ struct ModuleBackButton: View {
             calendarBackAction
         case .assistant:
             assistantBackAction
+        case .chats:
+            ChatsHeader.backAction(for: services.chatsService)
         default:
             nil
         }
@@ -167,6 +171,8 @@ struct ModuleAccessoriesView: View {
             HeaderIconButton("plus", help: L10n.t(.playAdd)) {
                 requestSettings()
             }
+        case .chats:
+            ChatsHeaderAccessories(service: services.chatsService)
         default:
             EmptyView()
         }

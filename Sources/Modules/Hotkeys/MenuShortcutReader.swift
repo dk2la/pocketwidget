@@ -53,6 +53,7 @@ struct MenuShortcutReader {
         }
         guard let menuBar = value, CFGetTypeID(menuBar) == AXUIElementGetTypeID() else { return [] }
         // The first bar item is the Apple menu — the system's, not the app's.
+        // swiftlint:disable:next force_cast
         for barItem in children(of: menuBar as! AXUIElement).dropFirst() {
             guard let title = string(barItem, kAXTitleAttribute), !title.isEmpty else { continue }
             for menu in children(of: barItem) {

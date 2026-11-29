@@ -294,7 +294,8 @@ final class AssistantToolbox {
             calendarService.startCreating(on: start)
             // Bring the calendar module forward so the form is actually seen.
             NotificationCenter.default.post(name: .pocketShowModule, object: nil, userInfo: ["tab": ModuleTab.calendar.rawValue])
-            return ToolOutcome(text: "Opened a new event \"\(title)\" at \(Self.dateTimeFormatter.string(from: start)) for the user to confirm. Do not claim it is saved.")
+            let when = Self.dateTimeFormatter.string(from: start)
+            return ToolOutcome(text: "Opened a new event \"\(title)\" at \(when) for the user to confirm. Do not claim it is saved.")
 
         case "now_playing":
             guard let track = services.mediaCenter.track else {

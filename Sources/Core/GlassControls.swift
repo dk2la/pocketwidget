@@ -187,25 +187,3 @@ struct GlassProgressBar: View {
         .frame(height: 4)
     }
 }
-
-/// Empty state for modules whose service is not wired up yet (currently
-/// only Chats). Ships disabled by default; the tile explains itself when
-/// enabled.
-struct ComingSoonModuleView: View {
-    let tab: ModuleTab
-
-    var body: some View {
-        VStack(spacing: 10) {
-            Image(systemName: tab.icon)
-                .font(.system(size: 26, weight: .medium))
-                .foregroundStyle(Theme.textTertiary)
-            Text(tab.title)
-                .font(Theme.titleFont)
-                .foregroundStyle(Theme.textSecondary)
-            Text(L10n.t(.comingSoonSub))
-                .font(Theme.subFont)
-                .foregroundStyle(Theme.textTertiary)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-}

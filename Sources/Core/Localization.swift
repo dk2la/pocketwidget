@@ -87,7 +87,6 @@ enum L10nKey {
     // Module titles
     case modPlaybooks, modCalendar, modEmail, modClipboard, modNotes, modChats
     case modMusic, modTimer, modShelf, modSystem, modAssistant, modKeys
-    case comingSoonSub
 
     // Widget chrome
     case menuSettings, menuQuit
@@ -184,7 +183,7 @@ enum L10nKey {
     case setLanguage, setLanguageSub
     case setWidgetMaterial, setWidgetMaterialSub
     case setLight, setDark, setAuto
-    case setModulesHint, setDefaultTag, setSoonTag
+    case setModulesHint, setDefaultTag
     case setOpenSettings
     case setOutsideClick, setOutsideClickSub
     case setHideWidget, setHideWidgetSub, setPinPanel, setPinPanelSub
@@ -228,6 +227,11 @@ enum L10nKey {
     case licManage, licManageSub, licManageOpen
     case setLicense, setLicenseSub
 
+    // Chats accounts (Settings → Accounts)
+    case chatsAccountsEmpty, chatsAddAccount, chatsSignOut
+    case chatsStateOnline, chatsStateConnecting, chatsStateIdle
+    case chatsStateRetrying
+
     var row: [String] {
         switch self {
         case .modPlaybooks: return ["Playbooks", "Плейбуки", "Playbooks", "Playbooks", "行动手册", "Playbooks", "Playbooks", "Playbook", "プレイブック", "플레이북"]
@@ -242,7 +246,6 @@ enum L10nKey {
         case .modKeys: return ["Hotkeys", "Шорткаты", "Raccourcis", "Atajos", "快捷键", "Atalhos", "Tastenkürzel", "Scorciatoie", "ショートカット", "단축키"]
         case .modSystem: return ["System", "Система", "Système", "Sistema", "系统", "Sistema", "System", "Sistema", "システム", "시스템"]
         case .modAssistant: return ["Assistant", "Ассистент", "Assistant", "Asistente", "助手", "Assistente", "Assistent", "Assistente", "アシスタント", "어시스턴트"]
-        case .comingSoonSub: return ["Connects in a later build.", "Подключится в следующих версиях.", "Disponible dans une prochaine version.", "Se conecta en una versión futura.", "将在后续版本中接入。", "Chega numa versão futura.", "Kommt in einer späteren Version.", "Arriva in una versione futura.", "今後のバージョンで対応します。", "이후 버전에서 연결됩니다."]
 
         case .menuSettings: return ["Settings…", "Настройки…", "Réglages…", "Ajustes…", "设置…", "Ajustes…", "Einstellungen…", "Impostazioni…", "設定…", "설정…"]
         case .menuQuit: return ["Quit Pocket", "Завершить Pocket", "Quitter Pocket", "Salir de Pocket", "退出 Pocket", "Sair do Pocket", "Pocket beenden", "Esci da Pocket", "Pocketを終了", "Pocket 종료"]
@@ -552,7 +555,6 @@ enum L10nKey {
         case .setAuto: return ["Auto", "Авто", "Auto", "Auto", "自动", "Auto", "Auto", "Auto", "自動", "자동"]
         case .setModulesHint: return ["Everything is replaceable — the first six just ship enabled. Drag to reorder; the last enabled module cannot be turned off.", "Всё заменяемо — первые шесть просто включены из коробки. Порядок — перетаскиванием; последний включённый модуль выключить нельзя.", "Tout est remplaçable — les six premiers sont juste activés par défaut. Glissez pour réordonner ; le dernier module actif ne peut pas être désactivé.", "Todo es reemplazable — los seis primeros vienen activados. Arrastra para reordenar; el último módulo activo no se puede apagar.", "一切皆可替换 — 前六个只是默认启用。拖动排序；最后一个启用的模块无法关闭。", "Tudo é substituível — os seis primeiros vêm ativados. Arraste para reordenar; o último módulo ativo não pode ser desligado.", "Alles ist ersetzbar — die ersten sechs sind nur ab Werk aktiv. Ziehen zum Sortieren; das letzte aktive Modul lässt sich nicht abschalten.", "Tutto è sostituibile — i primi sei sono solo attivi di default. Trascina per riordinare; l'ultimo modulo attivo non si può spegnere.", "すべて入れ替え可能 — 最初の6つは初期状態で有効なだけです。ドラッグで並び替え。最後の有効モジュールはオフにできません。", "모두 교체 가능 — 처음 여섯 개는 기본 활성화일 뿐입니다. 드래그로 순서 변경, 마지막 활성 모듈은 끌 수 없습니다."]
         case .setDefaultTag: return ["default", "по умолчанию", "par défaut", "predeterminado", "默认", "padrão", "Standard", "predefinito", "デフォルト", "기본"]
-        case .setSoonTag: return ["soon", "скоро", "bientôt", "pronto", "即将", "em breve", "bald", "presto", "近日", "곧"]
         case .setOpenSettings: return ["Open settings", "Открыть настройки", "Ouvrir les réglages", "Abrir ajustes", "打开设置", "Abrir ajustes", "Einstellungen öffnen", "Apri impostazioni", "設定を開く", "설정 열기"]
         case .setOutsideClick: return ["Close panel on outside click", "Закрывать панель по клику вне виджета", "Fermer le panneau en cliquant à l'extérieur", "Cerrar el panel al hacer clic fuera", "点击外部时关闭面板", "Fechar o painel ao clicar fora", "Panel bei Klick außerhalb schließen", "Chiudi il pannello cliccando fuori", "外側をクリックでパネルを閉じる", "밖을 클릭하면 패널 닫기"]
         case .setOutsideClickSub: return ["Or when the cursor leaves it. Off = the panel stays pinned. ⌃⌥P toggles this anywhere.", "Или когда курсор уходит с него. Выкл = панель закреплена. ⌃⌥P переключает откуда угодно.", "Ou quand le curseur le quitte. Désactivé = panneau épinglé. ⌃⌥P bascule partout.", "O cuando el cursor sale de él. Desactivado = panel fijado. ⌃⌥P lo alterna en cualquier lugar.", "或光标离开时。关闭 = 面板固定。⌃⌥P 随处切换。", "Ou quando o cursor sai dele. Desligado = painel fixado. ⌃⌥P alterna em qualquer lugar.", "Oder wenn der Zeiger es verlässt. Aus = Panel bleibt angeheftet. ⌃⌥P schaltet überall um.", "O quando il cursore lo lascia. Off = pannello fissato. ⌃⌥P lo commuta ovunque.", "またはカーソルが離れたとき。オフ = パネルを固定。⌃⌥P でどこでも切替。", "또는 커서가 벗어나면. 끄면 패널 고정. ⌃⌥P로 어디서든 전환."]
@@ -606,7 +608,7 @@ enum L10nKey {
         case .setGeneralSub: return ["Language, startup and everyday behavior.", "Язык, запуск и повседневное поведение.", "Langue, démarrage et comportement au quotidien.", "Idioma, inicio y comportamiento diario.", "语言、启动与日常行为。", "Idioma, arranque e comportamento do dia a dia.", "Sprache, Start und Verhalten im Alltag.", "Lingua, avvio e comportamento quotidiano.", "言語、起動、ふだんの動作。", "언어, 시작, 일상적인 동작."]
         case .setAppearanceSub: return ["Materials and how the panels look.", "Материалы и вид панелей.", "Matériaux et apparence des panneaux.", "Materiales y aspecto de los paneles.", "材质与面板外观。", "Materiais e aspeto dos painéis.", "Materialien und Aussehen der Panels.", "Materiali e aspetto dei pannelli.", "素材とパネルの見た目。", "재질과 패널 모양."]
         case .setModulesSub: return ["What the widget shows, and in what order.", "Что показывает виджет и в каком порядке.", "Ce que le widget affiche, et dans quel ordre.", "Qué muestra el widget y en qué orden.", "小组件显示哪些模块及其顺序。", "O que o widget mostra e por que ordem.", "Was das Widget zeigt und in welcher Reihenfolge.", "Cosa mostra il widget e in quale ordine.", "ウィジェットに何をどの順で表示するか。", "위젯에 무엇을 어떤 순서로 보여줄지."]
-        case .setAccountsSub: return ["Mail and the assistant's provider.", "Почта и провайдер ассистента.", "Le courrier et le fournisseur de l'assistant.", "El correo y el proveedor del asistente.", "邮件与助手的服务商。", "O e-mail e o fornecedor do assistente.", "Mail und der Anbieter des Assistenten.", "La posta e il provider dell'assistente.", "メールとアシスタントのプロバイダ。", "메일과 어시스턴트 제공자."]
+        case .setAccountsSub: return ["Mail, chats and the assistant's provider.", "Почта, чаты и провайдер ассистента.", "Le courrier, les discussions et le fournisseur de l'assistant.", "El correo, los chats y el proveedor del asistente.", "邮件、聊天与助手的服务商。", "O e-mail, as conversas e o fornecedor do assistente.", "Mail, Chats und der Anbieter des Assistenten.", "La posta, le chat e il provider dell'assistente.", "メール、チャット、アシスタントのプロバイダ。", "메일, 채팅, 어시스턴트 제공자."]
         case .setPlaybooksSub: return ["One-button routines for the start of work.", "Сценарии в одну кнопку для начала работы.", "Des routines en un bouton pour se mettre au travail.", "Rutinas de un botón para empezar a trabajar.", "一键开始工作的流程。", "Rotinas de um botão para começar a trabalhar.", "Abläufe auf Knopfdruck für den Arbeitsbeginn.", "Routine a un pulsante per iniziare a lavorare.", "ボタンひとつで仕事を始めるルーティン。", "버튼 하나로 일을 시작하는 루틴."]
         case .setHotkeysSub: return ["Shortcuts that work from any app.", "Сочетания, которые работают из любого приложения.", "Des raccourcis qui marchent depuis n'importe quelle app.", "Atajos que funcionan desde cualquier app.", "在任何应用中都能用的快捷键。", "Atalhos que funcionam a partir de qualquer app.", "Kurzbefehle, die in jeder App funktionieren.", "Scorciatoie che funzionano da qualsiasi app.", "どのAppからでも使えるショートカット。", "어떤 앱에서든 작동하는 단축키."]
         case .setSenderPictures: return ["Sender pictures", "Фото отправителей", "Photos des expéditeurs", "Fotos de remitentes", "发件人头像", "Fotos dos remetentes", "Absenderbilder", "Foto dei mittenti", "差出人の写真", "보낸 사람 사진"]
@@ -694,6 +696,13 @@ enum L10nKey {
         case .licDeactivateFailed: return ["Couldn't deactivate. Check the internet and try again.", "Не удалось деактивировать. Проверьте интернет и повторите.", "Désactivation impossible. Vérifiez Internet et réessayez.", "No se pudo desactivar. Revisa internet e inténtalo de nuevo.", "无法停用。请检查网络后重试。", "Não foi possível desativar. Verifique a internet e tente novamente.", "Deaktivieren fehlgeschlagen. Prüfe das Internet und versuche es erneut.", "Impossibile disattivare. Controlla internet e riprova.", "認証を解除できませんでした。インターネットを確認して、もう一度お試しください。", "비활성화하지 못했습니다. 인터넷을 확인한 뒤 다시 시도하세요."]
         case .setLicense: return ["License", "Лицензия", "Licence", "Licencia", "许可证", "Licença", "Lizenz", "Licenza", "ライセンス", "라이선스"]
         case .setLicenseSub: return ["Trial, License key and this Mac's Activation", "Пробный период, лицензионный ключ и активация этого Mac", "Essai, clé de licence et activation de ce Mac", "Prueba, clave de licencia y activación de este Mac", "试用、许可证密钥和这台 Mac 的激活", "Período de teste, chave de licença e ativação deste Mac", "Testzeitraum, Lizenzschlüssel und Aktivierung dieses Macs", "Prova, chiave di licenza e attivazione di questo Mac", "トライアル、ライセンスキー、このMacの認証", "체험 기간, 라이선스 키, 이 Mac의 활성화"]
+        case .chatsAccountsEmpty: return ["No messenger accounts yet", "Аккаунтов мессенджеров пока нет", "Aucun compte de messagerie pour l'instant", "Aún no hay cuentas de mensajería", "还没有聊天账户", "Ainda não há contas de mensagens", "Noch keine Messenger-Konten", "Nessun account di messaggistica per ora", "メッセンジャーのアカウントはまだありません", "아직 메신저 계정이 없습니다"]
+        case .chatsAddAccount: return ["Add account", "Добавить аккаунт", "Ajouter un compte", "Añadir cuenta", "添加账户", "Adicionar conta", "Konto hinzufügen", "Aggiungi account", "アカウントを追加", "계정 추가"]
+        case .chatsSignOut: return ["Sign out", "Выйти", "Se déconnecter", "Cerrar sesión", "退出登录", "Terminar sessão", "Abmelden", "Esci", "サインアウト", "로그아웃"]
+        case .chatsStateOnline: return ["Connected", "Подключено", "Connecté", "Conectado", "已连接", "Ligado", "Verbunden", "Connesso", "接続済み", "연결됨"]
+        case .chatsStateConnecting: return ["Connecting…", "Подключение…", "Connexion…", "Conectando…", "正在连接…", "A ligar…", "Verbinde …", "Connessione…", "接続中…", "연결 중…"]
+        case .chatsStateIdle: return ["Not loaded", "Не загружен", "Non chargé", "No cargado", "未加载", "Não carregado", "Nicht geladen", "Non caricato", "未読み込み", "불러오지 않음"]
+        case .chatsStateRetrying: return ["Can't connect, retrying", "Нет связи, пробуем снова", "Connexion impossible, nouvel essai", "Sin conexión, reintentando", "无法连接，正在重试", "Sem ligação, a tentar de novo", "Keine Verbindung, neuer Versuch", "Connessione assente, riprovo", "接続できません。再試行中", "연결할 수 없어 다시 시도합니다"]
         }
     }
 }
@@ -711,3 +720,4 @@ extension DateFormatter {
         dateFormat = format
     }
 }
+// swiftlint:enable line_length

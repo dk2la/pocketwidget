@@ -50,3 +50,15 @@ enum IconBadge: Equatable {
         }
     }
 }
+
+/// The red dot on a strip icon: the module holds something unread. Email
+/// and Chats have one; a count lives in the module's own header.
+enum UnreadDot {
+    static func shows(for module: ModuleTab, emailUnread: Int, chatsUnread: Int) -> Bool {
+        switch module {
+        case .email: emailUnread > 0
+        case .chats: chatsUnread > 0
+        default: false
+        }
+    }
+}

@@ -581,6 +581,7 @@ final class EmailService {
                 self.store(list: result.messages, for: mailbox)
                 self.refreshedAt[mailbox] = Date()
                 self.connection = .online
+                // swiftlint:disable:next line_length
                 self.log.info("refreshed \(mailbox.rawValue, privacy: .public) exists=\(result.inboxExists, privacy: .public) unread=\(result.unread, privacy: .public) n=\(result.messages.count, privacy: .public)")
                 self.prefetchBodies()
                 self.startIdling()

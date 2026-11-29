@@ -34,6 +34,10 @@ final class WidgetWindowController: NSObject {
     private var didPresentLockScreen = false
     private let log = Logger(subsystem: "com.dk2la.pocket", category: "widget")
     private lazy var eventPill = LiveEventPillController(settings: settings)
+    /// The minimum width the last expanded layout was made for (see
+    /// `minimumPanelWidth(for:)`); a different need under an open panel
+    /// means it has to be laid out again.
+    private var appliedMinimumWidth: CGFloat?
     /// Fired once when the welcome tour ends — closed, or left for a module
     /// (a settings detour does not count until that panel closes too).
     var onTourClosed: (() -> Void)?
@@ -71,6 +75,7 @@ final class WidgetWindowController: NSObject {
 
         attach()
         observeAccess()
+        observeChats()
         setUpLiveEvents()
     }
 
@@ -119,6 +124,34 @@ final class WidgetWindowController: NSObject {
         if !locked {
             didPresentLockScreen = false
         }
+    }
+
+    // MARK: - Chats
+
+    /// Tells the Chats service when its panel is on screen, and lays the
+    /// panel out again when its width need changes under it. Re-arms
+    /// itself: Observation reports one change per registration.
+    private func observeChats() {
+        withObservationTracking {
+            _ = viewModel.panelContent
+            _ = services.chatsService.minimumPanelWidth
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                self?.chatsDidChange()
+                self?.observeChats()
+            }
+        }
+    }
+
+    private func chatsDidChange() {
+        // Exactly while the widget shows the Chats module: not behind the
+        // lock screen, not while the panel is closed.
+        services.setChatsPanelVisible(viewModel.panelContent == .module(.chats))
+        // A web client on screen (or leaving it) while the panel is open. A
+        // panel on its way in or out is laid out by its own open/close.
+        guard viewModel.selectedTab != nil, collapseTask == nil, !isDragging,
+              minimumPanelWidth(for: viewModel.selectedTab) != appliedMinimumWidth else { return }
+        applyExpandedFrame()
     }
 
     /// Another module asked for this one to come forward (the assistant
@@ -525,17 +558,41 @@ final class WidgetWindowController: NSObject {
     /// opening panel passes its tab, as it is selected a tick later.
     private func applyExpandedFrame(for tab: ModuleTab? = nil) {
         guard let screen = currentScreen else { return }
-        let size = settings.panelSize(for: tab ?? viewModel.selectedTab)
+        let tab = tab ?? viewModel.selectedTab
+        let size = settings.panelSize(for: tab)
+        let minimum = minimumPanelWidth(for: tab)
+        appliedMinimumWidth = minimum
         applyLayout(WidgetGeometry.expandedLayout(
             edge: settings.widgetEdge,
             offset: settings.widgetOffset,
             iconCount: iconCount,
             panelSize: CGSize(
-                width: size.width,
+                // The saved width itself is left alone; a module that needs
+                // more room only borrows it while it is on screen.
+                width: WidgetGeometry.panelWidth(saved: size.width, minimum: minimum, screenFrame: screen.frame),
                 height: min(size.height, screen.visibleFrame.height - 2 * WidgetMetrics.edgeInset)
             ),
             in: screen.visibleFrame
         ))
+    }
+
+    /// The width `tab`'s panel needs at least: a messenger's web client breaks
+    /// below ~700pt. Locked, the lock screen takes the module's slot and its
+    /// usual size.
+    private func minimumPanelWidth(for tab: ModuleTab?) -> CGFloat? {
+        guard tab == .chats, !viewModel.isLocked else { return nil }
+        return services.chatsService.minimumPanelWidth.map { CGFloat($0) }
+    }
+
+    /// The width the open panel is drawn at, which a drag of the grip
+    /// starts from.
+    private func shownPanelWidth() -> CGFloat {
+        let tab = viewModel.selectedTab
+        return WidgetGeometry.panelWidth(
+            saved: settings.panelSize(for: tab).width,
+            minimum: minimumPanelWidth(for: tab),
+            screenFrame: currentScreen?.frame
+        )
     }
 
     // MARK: - Panel resize
@@ -544,14 +601,21 @@ final class WidgetWindowController: NSObject {
         let mouseX = NSEvent.mouseLocation.x
         guard let startX = resizeStartMouseX, let startWidth = resizeStartWidth else {
             resizeStartMouseX = mouseX
-            resizeStartWidth = settings.panelSize(for: viewModel.selectedTab).width
+            resizeStartWidth = shownPanelWidth()
             return
         }
         // The grips resize whichever size the open panel uses. The grip
         // sits on the panel's outer edge; on a right-docked widget
         // the panel grows leftwards, so the axis flips.
         let sign: CGFloat = settings.widgetEdge == .right ? -1 : 1
-        settings.setPanelWidth(startWidth + sign * (mouseX - startX), for: viewModel.selectedTab)
+        // Under a module's minimum (a messenger page) a drag narrower than it is
+        // ignored, so it cannot overwrite the saved width for nothing.
+        guard let width = WidgetGeometry.draggedPanelWidth(
+            start: startWidth,
+            delta: sign * (mouseX - startX),
+            minimum: minimumPanelWidth(for: viewModel.selectedTab)
+        ) else { return }
+        settings.setPanelWidth(width, for: viewModel.selectedTab)
     }
 
     private func resizeEnded() {
@@ -618,6 +682,29 @@ extension WidgetWindowController {
         services.playbookRunner.onFinished = { [weak self] playbook, _ in
             self?.presentEvent(.playbookRan(name: playbook.name))
         }
+        services.onChatNotification = { [weak self] notification in
+            self?.presentEvent(.chatMessage(notification))
+        }
+        eventPill.onChatActivated = { [weak self] notification in
+            self?.openChat(from: notification)
+        }
+    }
+
+    /// A click on a chat message's pill: the Chats panel opens on that
+    /// account's page, switching messenger and account if it has to. The pill is
+    /// already gone.
+    private func openChat(from notification: ChatNotification) {
+        // The pill may outlive a lock or a switched-off module by a moment.
+        guard !viewModel.isLocked, settings.isEnabled(.chats) else { return }
+        let chats = services.chatsService
+        // The account may have been removed since the message came.
+        let accountID = notification.target.accountID
+        guard chats.accounts.contains(where: { $0.id == accountID }) else { return }
+        // Choosing the account first, synchronously, lets the panel open at
+        // the width its messenger needs instead of being stretched a tick
+        // later.
+        chats.open(notification.target)
+        showPanel(.chats)
     }
 
     /// Slides the event pill out of the strip, unless the gate says skip.
@@ -636,7 +723,8 @@ extension WidgetWindowController {
             event,
             panelOpen: viewModel.selectedTab != nil,
             locked: viewModel.isLocked,
-            minimized: viewModel.isMinimized
+            minimized: viewModel.isMinimized,
+            chatsEnabled: settings.isEnabled(.chats)
         ), !isDragging, let screen = currentScreen else { return }
         log.info("event \(String(describing: event), privacy: .public)")
         eventPill.present(

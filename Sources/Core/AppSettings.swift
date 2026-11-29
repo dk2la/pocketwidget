@@ -26,6 +26,17 @@ func requestSettings(page: SettingsView.Page? = nil) {
     )
 }
 
+/// Asks the widget to bring a module's panel forward: opens it, or switches
+/// the open panel to it. Ignored while the module is switched off.
+@MainActor
+func requestModule(_ tab: ModuleTab) {
+    NotificationCenter.default.post(
+        name: .pocketShowModule,
+        object: nil,
+        userInfo: ["tab": tab.rawValue]
+    )
+}
+
 /// Asks the AppDelegate for the welcome tour, from its first page.
 @MainActor
 func requestOnboarding() {

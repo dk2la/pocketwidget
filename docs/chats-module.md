@@ -1,98 +1,121 @@
 # Chats module
 
-Decisions agreed on 2026-11-27 for turning the Chats tab (today a "coming soon"
-placeholder, `ModuleTab.chats`) into a release feature: read and answer the
-messengers the user already uses, without leaving the widget.
+Quick access to the messengers the user already uses, without leaving the
+widget: open the panel, glance at a chat, answer. Every messenger is its own
+web client, embedded as-is (decided 2026-11-29, see `docs/chats-web-plan.md`).
+Notifications already reach the phone, so the widget does not need to deliver
+them while it is closed.
+
+The first version (2026-11-28) had native Telegram (TDLib), Slack (Web API)
+and Mattermost (REST) clients; they were removed before shipping and live
+only in git history (`feat/chats`).
 
 ## Messengers
 
-| Messenger  | Integration                         | Sign-in                                         |
-|------------|-------------------------------------|-------------------------------------------------|
-| Telegram   | Native, TDLib (user account)         | QR code; fallback phone + code + 2FA password   |
-| Slack      | Native, Web API + real-time events  | OAuth via the worker (see below)                |
-| Mattermost | Native, REST + websocket            | Server URL + login/password, or personal token  |
-| WhatsApp   | Embedded web.whatsapp.com (WKWebView) | QR code inside the web page                   |
+| Messenger  | Page                           | Sign-in                                          |
+|------------|--------------------------------|--------------------------------------------------|
+| WhatsApp   | `https://web.whatsapp.com/`    | QR code inside the page                          |
+| Telegram   | `https://web.telegram.org/a/`  | QR code or phone number inside the page          |
+| Slack      | `https://app.slack.com/client` | Email code, Google or the workspace's SSO        |
+| Mattermost | the server the user enters     | Server address in Pocket, then the server's page |
 
-Instagram is dropped. WhatsApp has no official API for personal accounts, so it
-is the web client as-is; we don't scrape its DOM.
+Telegram uses Web A rather than K: its app badge counts unread messages (K's
+counts chats) and its build is less than half K's size; both lay out the same
+at 700pt.
+
+Nothing is registered with any messenger: no Slack app, no Telegram
+`api_id`, no server of ours. Pocket never reads a page's DOM.
 
 ## Layout
 
-- An empty module shows a picker of messengers. Picking one leads to its
-  sign-in.
-- Once signed in, the module shows only that messenger's chats.
-- The header has two dropdowns, like the provider picker in the Assistant:
-  1. Messenger.
-  2. Account or workspace of that messenger, with "Add…". What it lists
-     depends on the messenger (Slack workspaces, Telegram accounts, Mattermost
-     servers).
-- WhatsApp widens the panel to about 700pt, since the web client needs room.
+- An empty module shows a picker of messengers. Picking one creates its
+  account and opens its page at once; Mattermost first asks for the server
+  address (the only native screen left).
+- The header has two dropdowns: messenger, then account of that messenger
+  with "Add…" and "Remove …".
+- A web client needs a wide panel: the module asks for at least 700pt while a
+  page is on screen.
+- Under the page: the account's "Notifications in background" switch. While
+  Slack's page is on a sign-in step, a line says that email-code sign-in works
+  if Google refuses the embedded page.
 
-## Chats and history
+## What Pocket reads from a page
 
-- Chat list sorted by latest activity; the people who write most float up.
-- Slack shows all channels and DMs the user is in.
-- Each chat loads the 30 latest messages.
-- Search for a contact or channel to start a new conversation.
-- Opening a chat marks it read in the messenger.
+- **Unread count** (`WebClientTitle`), drives the strip badge:
+  - WhatsApp and Mattermost: the title's leading `(N)` — "(3) WhatsApp",
+    "(2) * Town Square - Acme Mattermost" (mentions; the `*` alone is a plain
+    unread and counts 0).
+  - Slack: "… - 3 new items - Slack" (mentions and DMs only).
+  - Telegram: its title only blinks "3 notifications" while blurred, so the
+    count comes from `navigator.setAppBadge`, which the user script replaces.
+- **Notifications**: a user script replaces `window.Notification` and
+  `ServiceWorkerRegistration.showNotification` and posts title and body to
+  Pocket (`WebClientBridge`). They become the live event pill; clicking it
+  opens that account's page. The page does not say which chat it means.
 
-## Actions
+## Navigation
 
-- Text messages.
-- Emoji from our own compact picker (recent first, categories, search). The
-  list is bundled from Unicode emoji data; macOS renders the glyphs.
-- Reactions through each messenger's API. Telegram limits them per chat, so we
-  fetch the allowed set; Slack and Mattermost accept any emoji, including
-  custom workspace emoji.
-- Reply to a message.
-- Forward: natively within the same messenger; to another messenger as text
-  marked "Forwarded from …".
-- Files: send via a paperclip button, drag and drop onto the panel, or ⌘V for
-  images. The messenger handles the file; we only upload it. In history,
-  images show as previews, other files as a name with an Open button.
+`WebClientProfile` lists the hosts a messenger's page may load at the top
+level; `WebClientNavigation` sends every other link (and every new window) to
+the default browser and cancels anything that is not http(s), mailto or tel.
 
-## Voice messages
+- WhatsApp: `web.whatsapp.com`. Telegram: `web.telegram.org`.
+- Slack: `slack.com` and its subdomains, plus common SSO providers (Google,
+  Microsoft, Apple, Okta, OneLogin, Auth0, Duo, Ping, JumpCloud, GitLab).
+- Mattermost: the server's host (http allowed only when the user entered an
+  http server) plus the same SSO providers.
 
-- Click to start and stop recording; play it back before sending.
-- Telegram gets a real voice note (OGG/Opus with a waveform), which needs
-  libopus.
-- Slack and Mattermost get an audio file.
-- Incoming voice messages play inside the widget (Telegram's OGG/Opus needs the
-  same decoder).
-- Builds on the microphone handling in `SpeechCaptureService`, but writes audio
-  to a file instead of transcribing it.
+Every page gets a Safari token in its user agent (`WebClientUserAgent`);
+without it the clients serve "unsupported browser" pages. Slack answers 403
+below Safari 26, so its page is told at least 26 (`minimumSafari`); Slack
+raises that bar twice a year (May and November). Google blocks its OAuth in
+embedded web views (`disallowed_useragent`), hence the email-code hint.
 
-## Notifications
+## Memory
 
-- A new message shows in the live event pill: sender and the start of the text.
-  Clicking it opens that chat, switching messenger and account if needed.
-- The Chats icon shows an unread badge.
-- Chats muted in the messenger stay silent here.
-- No quick reply from the pill in v1.
+A signed-in page costs a lot: WhatsApp measured about 250 MB on the QR screen
+and 1.0–1.2 GB signed in. So (`WebClientLifecycle`):
 
-## Background and memory
+- Only the page on screen is alive. Switching to another account or
+  messenger unloads the hidden page at once.
+- Closing the panel unloads it after 2 minutes, so a quick reopen does not
+  reload it. Incoming messages do not extend that.
+- "Notifications in background", off by default, keeps a page loaded.
+- Pages load when they come on screen; at launch only the background ones do.
 
-- Native messengers (Telegram, Slack, Mattermost) stay connected all the time;
-  they are light (tens of MB).
-- WhatsApp is a full web page (hundreds of MB). Only the open one stays alive;
-  it unloads after 10 minutes without activity. Each WhatsApp account has a
-  "Notifications in background" switch, off by default, which keeps it loaded.
+On disk, each account's store holds the messenger's own data (cookies,
+IndexedDB, localStorage: the sign-in, keys, recent messages) and WebKit's
+cache of what the page fetched. Unloading a page drops that cache
+(`WebClientDataStore.clearCache`); the session and the messenger's data stay.
+Settings → Accounts shows each account's size on disk and a "Clear cache"
+button. Measured 2026-11-29 before this: WhatsApp 52 MB (43 MB cache),
+Telegram 36 MB (29 MB page data), Slack 29 MB (all cache).
 
-## Credentials and privacy
+## Privacy
 
-- All user tokens and sessions are stored locally, in the Keychain through
-  `SecretVault`. TDLib's database and WhatsApp's web data stay on the Mac.
-- Slack OAuth needs our Slack app's client secret. It lives only in the worker,
-  never in the app. The worker exchanges the OAuth code for the user's token
-  and returns it to Pocket straight away; it never stores or logs the token.
-- Telegram needs our own `api_id`/`api_hash` from my.telegram.org.
-- Accounts are signed out and removed in Settings → Accounts, next to Email.
+Each account has its own persistent WebKit data store (`WebClientAccounts`),
+so several accounts of one messenger stay signed in side by side. Removing an
+account erases its store from the Mac; the messenger may still list Pocket
+among its sessions (WhatsApp's "Linked devices") until the user ends it there.
+Camera and microphone are denied; downloads go to the Downloads folder under
+a sanitised name.
 
-## Out of scope for v1
+## Code
 
-Editing and deleting own messages, searching messages, typing indicators,
-calls, creating groups, Telegram stickers, Instagram.
+- `Sources/Modules/Chats/Core`: `Messenger`, `ChatAccount`, the
+  `ChatConnection` contract and `ChatsService` (accounts, selection, screen,
+  page lifecycle, notifications, unread total).
+- `Sources/Modules/Chats/Web`: `WebClientConnection` and `WebClientPage` (the
+  WKWebView with its crash-loop guard), the page's view, Mattermost's server
+  screen. Pure logic in `Web/Logic/`, which the unit tests compile.
+- `UI/`: the messenger picker and the header dropdowns. `Demo/`: demo mode
+  shows the picker; it never loads a real page.
 
-## Open
+## To check live
 
-- Release order of the messengers: to be decided later.
+Researched on 2026-11-29 from the clients' source and live probes, not yet
+confirmed in the running app (see the plan's "Checks"): Slack's Google
+sign-in in the panel, each page's title format and Notification API, memory
+of each signed-in page, Mattermost SSO. A self-hosted identity provider
+(company GitLab, Keycloak, ADFS) is not on the allow-list, so its redirect
+opens in the browser instead of the panel.
