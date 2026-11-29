@@ -42,7 +42,9 @@ struct NotesUndoToast: View {
     private func message(for step: NotesUndo) -> String {
         switch step.kind {
         case .trashed:
-            if step.count == 1 { L10n.t(.notesMovedToTrash) } else { L10n.f(.notesMovedCountToTrash, step.count) }
+            // Picks a string; SwiftLint takes it for a Void call.
+            // swiftlint:disable:next void_function_in_ternary
+            step.count == 1 ? L10n.t(.notesMovedToTrash) : L10n.f(.notesMovedCountToTrash, step.count)
         case .grouped:
             L10n.f(.notesMovedCountToGroup, step.count)
         }
