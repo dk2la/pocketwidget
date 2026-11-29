@@ -29,6 +29,9 @@ final class VoiceKeyGrab {
     var onReturn: (() -> Void)?
 
     private var refs: [Key: EventHotKeyRef] = [:]
+    /// Esc should be grabbed (from `grabEscape` until `releaseAll`), even
+    /// while `passingEscape` has let go of it for a moment.
+    private var escapeWanted = false
     private var eventHandler: EventHandlerRef?
     private let log = Logger(subsystem: "com.dk2la.pocket", category: "voice")
 
@@ -36,7 +39,23 @@ final class VoiceKeyGrab {
     /// HotkeyService's.
     nonisolated fileprivate static let signature: OSType = 0x50564B47
 
+    /// Lets go of Esc while `body` runs so an Esc Pocket posts itself (a
+    /// voice step) reaches the app instead of this grab — which would cancel
+    /// the command. Grabs it again a moment later, once the posted event has
+    /// gone by, unless the command ended meanwhile.
+    func passingEscape<T>(_ body: () async -> T) async -> T {
+        release(.escape)
+        let result = await body()
+        try? await Task.sleep(for: Self.postedKeyPassage)
+        if escapeWanted { grab(.escape) }
+        return result
+    }
+
+    /// Time for a key event posted at the HID tap to reach the frontmost app.
+    private static let postedKeyPassage: Duration = .milliseconds(150)
+
     func grabEscape() {
+        escapeWanted = true
         grab(.escape)
     }
 
@@ -51,6 +70,7 @@ final class VoiceKeyGrab {
     }
 
     func releaseAll() {
+        escapeWanted = false
         for key in Array(refs.keys) {
             release(key)
         }

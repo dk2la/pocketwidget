@@ -295,7 +295,7 @@ final class VoiceControlService {
         pendingRunnerStart = false
         return VoiceCommandRunner(
             screen: reader,
-            hands: performer,
+            hands: PassingEscape(hands: performer, keyGrab: keyGrab),
             decider: JevClient(apiKey: apiKey),
             confirmer: self
         )
@@ -374,5 +374,18 @@ extension VoiceControlService: StepConfirming {
         }
         log.info("voice confirmation \(answer ? "yes" : "no", privacy: .public)")
         return answer
+    }
+}
+
+/// Lets an Esc step through Pocket's own Esc grab, so pressing Escape as a
+/// step closes the app's popover instead of cancelling the command.
+@MainActor
+private struct PassingEscape: ActionPerforming {
+    let hands: ActionPerforming
+    let keyGrab: VoiceKeyGrab
+
+    func perform(_ action: VoiceAction) async -> Bool {
+        guard action == .key(.escape) else { return await hands.perform(action) }
+        return await keyGrab.passingEscape { await hands.perform(action) }
     }
 }
