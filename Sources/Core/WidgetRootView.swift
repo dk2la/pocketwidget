@@ -109,7 +109,12 @@ struct WidgetRootView: View {
                 RailIconButton(
                     tab: tab,
                     isActive: viewModel.panelContent?.highlightedTab == tab,
-                    showsBadge: tab == .email && services.emailService.unreadCount > 0,
+                    showsBadge: UnreadDot.shows(
+                        for: tab,
+                        emailUnread: services.emailService.unreadCount,
+                        // Summing every chat is for the one icon that shows it.
+                        chatsUnread: tab == .chats ? services.chatsService.totalUnread : 0
+                    ),
                     liveBadge: liveBadge(for: tab)
                 ) {
                     viewModel.onTabTapped?(tab)
@@ -207,6 +212,8 @@ struct WidgetRootView: View {
                             .padding(.top, Theme.panelInset)
                             .padding(.bottom, 10)
                     }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("panel.module.\(module.rawValue)")
                 }
             }
             .clipShape(panelShape)

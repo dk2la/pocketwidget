@@ -7,13 +7,37 @@ struct LiveEventView: View {
     let event: LiveEvent
 
     var body: some View {
-        HStack(spacing: 10) {
-            leading
-                .fixedSize()
-            Spacer(minLength: 0)
-            trailing
+        Group {
+            if case .chatMessage(let notification) = event {
+                message(notification)
+            } else {
+                HStack(spacing: 10) {
+                    leading
+                        .fixedSize()
+                    Spacer(minLength: 0)
+                    trailing
+                }
+            }
         }
         .padding(.horizontal, 14)
+    }
+
+    /// A chat message: the messenger's glyph, then "Sender  start of the
+    /// text" on one line that truncates — the pill is a glance, the chat
+    /// itself is one click away.
+    private func message(_ notification: ChatNotification) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: notification.messenger.icon)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Theme.accent)
+                .frame(width: 14)
+            (Text(notification.senderName).fontWeight(.semibold).foregroundStyle(Theme.textPrimary)
+                + Text("  " + notification.preview).foregroundStyle(Theme.textSecondary))
+                .font(Theme.subFont)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 
     @ViewBuilder
@@ -45,6 +69,8 @@ struct LiveEventView: View {
                 BlinkingDot(size: 5)
                 InstrumentLabel("run", color: Theme.accent)
             }
+        case .chatMessage:
+            EmptyView() // drawn by `message(_:)`
         }
     }
 
@@ -81,6 +107,8 @@ struct LiveEventView: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .foregroundStyle(Theme.textSecondary)
+        case .chatMessage:
+            EmptyView() // drawn by `message(_:)`
         }
     }
 }

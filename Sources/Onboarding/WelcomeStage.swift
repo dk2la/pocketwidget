@@ -81,7 +81,7 @@ struct WelcomeStage: View {
         if let tab { return tab.title }
         // Settings is a strip icon, not a module to advertise.
         let shipping = ModuleTab.allCases
-            .filter { !$0.isComingSoon && $0 != StripLineup.alwaysEnabled }
+            .filter { $0 != StripLineup.alwaysEnabled }
             .count
         return "+\(shipping - Self.cells.count + 1)"
     }

@@ -319,7 +319,21 @@ struct SettingsView: View {
                     )
                 }
             }
+            section(L10n.t(.modChats)) {
+                ChatAccountsRows(service: services.chatsService, onAdd: addChatAccount)
+            }
         }
+    }
+
+    /// Signing in happens in the Chats module: open it on its messenger
+    /// picker. A module that is switched off comes on — the button would
+    /// otherwise do nothing.
+    private func addChatAccount() {
+        if !settings.isEnabled(.chats) {
+            settings.toggle(.chats)
+        }
+        services.chatsService.beginAddAccount()
+        requestModule(.chats)
     }
 
     // MARK: Playbooks
@@ -606,11 +620,7 @@ struct ModulesOrderList: View {
                         .font(Theme.bodyFont)
                         .fontWeight(.medium)
                         .foregroundStyle(Palette.ink)
-                    if tab.isComingSoon {
-                        Text(L10n.t(.setSoonTag))
-                            .font(Theme.subFont)
-                            .foregroundStyle(Palette.ink40)
-                    } else if ModuleTab.defaultTabs.contains(tab) {
+                    if ModuleTab.defaultTabs.contains(tab) {
                         Text(L10n.t(.setDefaultTag))
                             .font(Theme.subFont)
                             .foregroundStyle(Palette.ink40)

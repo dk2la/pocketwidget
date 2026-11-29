@@ -43,6 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
 
         startLicensing()
+        services.startChats()
 
         // A demo event is asked for from Settings, an open panel the pill
         // is skipped over — the widget closes it first, then shows the pill.
