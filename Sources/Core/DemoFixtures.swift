@@ -69,7 +69,8 @@ enum DemoFixtures {
                  body: """
                  Alex,
 
-                 Board is Friday morning. Can I have the growth slide by Thursday noon? Pipeline from marketing, CAC trend, and one line on the Fall Launch plan.
+                 Board is Friday morning. Can I have the growth slide by Thursday noon? \
+                 Pipeline from marketing, CAC trend, and one line on the Fall Launch plan.
 
                  Keep it to one slide. They loved the last one because it was short.
 
@@ -102,7 +103,8 @@ enum DemoFixtures {
                  body: """
                  Hi Alex!
 
-                 Loved your talk at SaaStock. Our audiences overlap a lot — would you be up for a joint webinar in October? "Marketing ops for teams under 50" or similar. We'd co-promote to our 40k list and share leads 50/50.
+                 Loved your talk at SaaStock. Our audiences overlap a lot — would you be up for a joint webinar in October? \
+                 "Marketing ops for teams under 50" or similar. We'd co-promote to our 40k list and share leads 50/50.
 
                  Free for a quick call Tuesday or Wednesday afternoon?
 
@@ -266,7 +268,10 @@ enum DemoFixtures {
         let priya = CalendarEvent.Attendee(name: "Priya Nair", email: "priya@studiobloom.agency", status: .accepted, isOrganizer: true, isCurrentUser: false)
         let jess = CalendarEvent.Attendee(name: "Jess Alvarez", email: "jess@halolabs.co", status: .accepted, isOrganizer: false, isCurrentUser: false)
         let daniel = CalendarEvent.Attendee(name: "Daniel Cho", email: "daniel@halolabs.co", status: .accepted, isOrganizer: true, isCurrentUser: false)
-        let sofia = CalendarEvent.Attendee(name: "Sofia Marchetti", email: "sofia@marchettipr.com", status: .tentative, isOrganizer: false, isCurrentUser: false)
+        let sofia = CalendarEvent.Attendee(
+            name: "Sofia Marchetti", email: "sofia@marchettipr.com",
+            status: .tentative, isOrganizer: false, isCurrentUser: false
+        )
         let marcus = CalendarEvent.Attendee(name: "Marcus Lee", email: "marcus@northpeak.io", status: .pending, isOrganizer: false, isCurrentUser: false)
         let sam = CalendarEvent.Attendee(name: "Sam Okafor", email: "sam@halolabs.co", status: .accepted, isOrganizer: false, isCurrentUser: false)
 
@@ -394,7 +399,8 @@ enum DemoFixtures {
             ),
             AssistantMessage(
                 role: .assistant,
-                text: "Four things: standup at 9:30, the Fall Launch campaign review at 13:00, your 1:1 with Jess at 15:30 and yoga at 19:00. Want a focus block before the review?"
+                text: "Four things: standup at 9:30, the Fall Launch campaign review at 13:00, "
+                    + "your 1:1 with Jess at 15:30 and yoga at 19:00. Want a focus block before the review?"
             ),
         ]
     }

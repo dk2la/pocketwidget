@@ -96,7 +96,8 @@ final class SpotifySource: AppleScriptPlayer {
         	tell application id "com.spotify.client"
         		if player state is stopped then return "stopped"
         		set t to current track
-        		return name of t & "|~|" & artist of t & "|~|" & duration of t & "|~|" & player position & "|~|" & (player state as text) & "|~|" & artwork url of t & "|~|" & id of t
+        		return name of t & "|~|" & artist of t & "|~|" & duration of t & "|~|" & player position & "|~|" & \
+        		 (player state as text) & "|~|" & artwork url of t & "|~|" & id of t
         	end tell
         end if
         """

@@ -166,7 +166,7 @@ final class HotkeyService {
 
     private func capture(keyCode: UInt16, flags: NSEvent.ModifierFlags) {
         guard let action = recording else { return }
-        if Int(keyCode) == kVK_Escape, flags.intersection([.control, .option, .command, .shift]).isEmpty {
+        if Int(keyCode) == kVK_Escape, flags.isDisjoint(with: [.control, .option, .command, .shift]) {
             finishRecording()
             return
         }

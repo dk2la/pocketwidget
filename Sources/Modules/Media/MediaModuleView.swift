@@ -348,7 +348,7 @@ private struct PlayerCard: View {
                     if let image = media.artwork {
                         Image(nsImage: image)
                             .resizable()
-                            .aspectRatio(contentMode: .fill)
+                            .scaledToFill()
                     } else {
                         ZStack {
                             Theme.raisedFill

@@ -42,7 +42,7 @@ struct NotesUndoToast: View {
     private func message(for step: NotesUndo) -> String {
         switch step.kind {
         case .trashed:
-            step.count == 1 ? L10n.t(.notesMovedToTrash) : L10n.f(.notesMovedCountToTrash, step.count)
+            if step.count == 1 { L10n.t(.notesMovedToTrash) } else { L10n.f(.notesMovedCountToTrash, step.count) }
         case .grouped:
             L10n.f(.notesMovedCountToGroup, step.count)
         }

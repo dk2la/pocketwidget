@@ -53,7 +53,7 @@ struct MediaTrack: Equatable {
     var artworkKey: String
     /// Player-specific handle to start this item again later (Spotify URI,
     /// Music persistent ID); `nil` when the player offers none.
-    var playID: String? = nil
+    var playID: String?
 
     /// Playback position at `date`, clamped to the track — views feed it a
     /// `TimelineView` date so progress advances without model updates.

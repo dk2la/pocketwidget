@@ -720,3 +720,4 @@ extension DateFormatter {
         dateFormat = format
     }
 }
+// swiftlint:enable line_length

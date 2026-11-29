@@ -178,6 +178,7 @@ final class WindowLayoutService {
         let frame = Self.fallbackFrame(for: tile, on: screen)
         Self.setFrame(window, frame)
         let actual = Self.frame(of: window)
+        // swiftlint:disable:next line_length
         log.info("no system tile for \(bundleID, privacy: .public) — placed target=\(Self.describe(frame), privacy: .public) actual=\(Self.describe(actual), privacy: .public)")
         return true
     }
@@ -213,6 +214,7 @@ final class WindowLayoutService {
     private static func menuItem(_ identifier: String, in app: AXUIElement) -> AXUIElement? {
         guard let bar = copy(app, kAXMenuBarAttribute), CFGetTypeID(bar) == AXUIElementGetTypeID() else { return nil }
         // The Window menu sits next to Help, so search from the right.
+        // swiftlint:disable:next force_cast
         for barItem in children(of: bar as! AXUIElement).reversed() {
             for menu in children(of: barItem) where isWindowMenu(menu) {
                 return find(identifier, in: menu, depth: 1)
@@ -261,6 +263,7 @@ final class WindowLayoutService {
         var candidates: [AXUIElement] = []
         for attribute in [kAXFocusedWindowAttribute, kAXMainWindowAttribute] {
             if let window = copy(app, attribute), CFGetTypeID(window) == AXUIElementGetTypeID() {
+                // swiftlint:disable:next force_cast
                 candidates.append(window as! AXUIElement)
             }
         }
@@ -289,9 +292,11 @@ final class WindowLayoutService {
         var origin = CGPoint.zero
         var size = CGSize.zero
         if let value = copy(window, kAXPositionAttribute), CFGetTypeID(value) == AXValueGetTypeID() {
+            // swiftlint:disable:next force_cast
             AXValueGetValue(value as! AXValue, .cgPoint, &origin)
         }
         if let value = copy(window, kAXSizeAttribute), CFGetTypeID(value) == AXValueGetTypeID() {
+            // swiftlint:disable:next force_cast
             AXValueGetValue(value as! AXValue, .cgSize, &size)
         }
         return CGRect(origin: origin, size: size)
