@@ -296,8 +296,9 @@ final class VoiceControlService {
             capsule.show(.working(L10n.t(.voiceThinking)))
         case .performing(let step):
             capsule.show(.working(step))
-        case .confirming(let prompt, _):
-            capsule.show(.confirming(prompt))
+        case .confirming:
+            // `confirm(_:risk:)` right after shows the question.
+            break
         }
     }
 
