@@ -86,7 +86,12 @@ final class VoiceCommandRunner {
             onEvent(.performing(VoiceText.performing(action, in: language)))
             let succeeded = await hands.perform(action)
             let summary = succeeded ? VoiceText.performed(action, in: language) : VoiceText.failed(action, in: language)
-            steps.append(VoiceStepRecord(action: action, summary: summary, succeeded: succeeded))
+            let field: ScreenElement? = if case .type = action {
+                snapshot.elements.first { $0.isFocused && $0.isTextInput }
+            } else {
+                nil
+            }
+            steps.append(VoiceStepRecord(action: action, summary: summary, succeeded: succeeded, field: field))
             guard succeeded else { return .stuck(steps: steps, reason: summary) }
             if Task.isCancelled { return .cancelled(steps: steps) }
         }

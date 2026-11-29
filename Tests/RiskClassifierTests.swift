@@ -51,6 +51,18 @@ final class RiskClassifierTests: XCTestCase {
         XCTAssertNil(risk(.key(.returnKey), after: [.fill(search, text: "Masha")]))
     }
 
+    func testReturnAfterTypingIntoASearchFieldIsSafe() {
+        let typed = { (field: ScreenElement) in
+            [VoiceStepRecord(action: .type(text: "Masha"), summary: "", succeeded: true, field: field)]
+        }
+        XCTAssertNil(RiskClassifier.risk(of: .key(.returnKey), history: typed(element("Search", role: "TextField", textInput: true))))
+        XCTAssertNil(RiskClassifier.risk(of: .key(.returnKey), history: typed(element("Поиск", role: "SearchField", textInput: true))))
+        XCTAssertEqual(
+            RiskClassifier.risk(of: .key(.returnKey), history: typed(element("Message", role: "TextArea", textInput: true))),
+            .send
+        )
+    }
+
     func testQuitAndLaunchAreSafe() {
         XCTAssertNil(risk(.quit(appName: "TextEdit")))
         XCTAssertNil(risk(.activate(appName: "Telegram")))

@@ -10,13 +10,18 @@ enum RiskClassifier {
         case .key(.returnKey):
             guard let last = history.last, last.succeeded else { return nil }
             switch last.action {
-            case .type: return .send
-            case .fill(let field, _) where field.isTextInput && !matches(field.label, searchWords): return .send
+            case .type: return last.field.map(isSearch) == true ? nil : .send
+            case .fill(let field, _) where field.isTextInput && !isSearch(field): return .send
             default: return nil
             }
         default:
             return nil
         }
+    }
+
+    /// Return in a search field runs the search; it sends nothing.
+    private static func isSearch(_ field: ScreenElement) -> Bool {
+        field.role == "SearchField" || matches(field.label, searchWords)
     }
 
     /// Roles that navigate rather than act (a "Trash" mailbox row, a link).

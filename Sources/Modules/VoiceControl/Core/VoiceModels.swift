@@ -87,6 +87,16 @@ struct VoiceStepRecord: Equatable, Sendable {
     /// One-line human description ("Opened Telegram").
     var summary: String
     var succeeded: Bool
+    /// The focused text field when a `.type` step ran (what the text went
+    /// into), nil otherwise.
+    var field: ScreenElement?
+
+    init(action: VoiceAction, summary: String, succeeded: Bool, field: ScreenElement? = nil) {
+        self.action = action
+        self.summary = summary
+        self.succeeded = succeeded
+        self.field = field
+    }
 }
 
 /// How a command ended.

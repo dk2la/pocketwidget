@@ -146,6 +146,24 @@ final class VoiceCommandRunnerTests: XCTestCase {
         XCTAssertFalse(states[0].contains("Pocket,"), "the wake word is dropped")
     }
 
+    func testReturnAfterTypingIntoTheFocusedSearchFieldDoesNotAsk() async {
+        let search = ScreenElement(id: 2, role: "SearchField", label: "Search", value: nil, frame: .zero, isTextInput: true, isFocused: true)
+        let hands = FakeHands()
+        let confirmer = FakeConfirmer(answer: false)
+        let outcome = await run(
+            runner(
+                screen: FakeScreen([telegramScreen([search])]),
+                hands: hands,
+                decider: ScriptedDecider([step("type", typing: "Masha"), step("key_return"), step("done")]),
+                confirmer: confirmer
+            ),
+            "find Masha"
+        )
+        XCTAssertEqual(hands.performed, [.type(text: "Masha"), .key(.returnKey)])
+        XCTAssertEqual(confirmer.prompts, [])
+        guard case .done = outcome else { return XCTFail("\(outcome)") }
+    }
+
     func testDecliningAConfirmationCancels() async {
         let hands = FakeHands()
         let confirmer = FakeConfirmer(answer: false)
