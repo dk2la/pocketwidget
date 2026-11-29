@@ -137,6 +137,6 @@ final class ScreenElementRulesTests: XCTestCase {
     }
 
     func testKeyCodes() {
-        XCTAssertEqual(VoiceKey.allCases.map(ScreenElementRules.keyCode(for:)), [36, 48, 53, 125, 126])
+        XCTAssertEqual(VoiceKey.allCases.map(ScreenElementRules.keyCode(for:)), [36, 48, 53, 125, 126, 37, 3, 17])
     }
 }

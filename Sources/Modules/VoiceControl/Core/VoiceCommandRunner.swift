@@ -12,6 +12,8 @@ final class VoiceCommandRunner {
     private let maxSteps: Int
     private let minConfidence: Double
     private let settle: @Sendable () async -> Void
+    /// Sees every decision: the step number, what was asked, the answers.
+    var trace: ((Int, VoiceStepPlan, [String: DecisionAnswer]) -> Void)?
 
     init(
         screen: ScreenReading,
@@ -40,6 +42,8 @@ final class VoiceCommandRunner {
         let fragments = PhraseFragments.candidates(from: command)
         let installed = await screen.installedApps()
         var steps: [VoiceStepRecord] = []
+        let parts = VoicePhrase.parts(of: command)
+        var workingOn: String? = parts.count > 1 ? parts.first : nil
 
         for index in 0..<maxSteps {
             if index > 0 { await settle() }
@@ -48,7 +52,10 @@ final class VoiceCommandRunner {
             let snapshot = await screen.snapshot()
             if Task.isCancelled { return .cancelled(steps: steps) }
             let apps = AppMatcher.matches(phrase: command, installed: installed, running: snapshot.runningApps)
-            let plan = VoiceOptions.plan(command: command, snapshot: snapshot, apps: apps, fragments: fragments, history: steps)
+            let plan = VoiceOptions.plan(
+                command: command, snapshot: snapshot, apps: apps, fragments: fragments, history: steps,
+                parts: parts, workingOn: workingOn
+            )
 
             onEvent(.thinking)
             let answers: [String: DecisionAnswer]
@@ -59,6 +66,8 @@ final class VoiceCommandRunner {
                 return .failed(steps: steps, message: (error as? JevError)?.message(in: language) ?? error.localizedDescription)
             }
             if Task.isCancelled { return .cancelled(steps: steps) }
+            workingOn = VoiceOptions.workingOn(answers, parts: parts) ?? workingOn
+            trace?(index, plan, answers)
 
             let action: VoiceAction
             switch plan.resolve(answers) {

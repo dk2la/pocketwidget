@@ -52,7 +52,7 @@ final class VoiceActionPerformer: ActionPerforming {
             return await typeText(text)
         case .key(let key):
             guard trusted() else { return false }
-            postKey(ScreenElementRules.keyCode(for: key), flags: [])
+            postKey(ScreenElementRules.keyCode(for: key), flags: ScreenElementRules.usesCommand(key) ? .maskCommand : [])
             return true
         }
     }

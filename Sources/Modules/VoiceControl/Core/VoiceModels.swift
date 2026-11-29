@@ -57,6 +57,12 @@ enum VoiceKey: String, Equatable, Sendable, CaseIterable {
     case escape
     case down
     case up
+    /// ⌘L: the address bar in browsers.
+    case addressBar = "cmd_l"
+    /// ⌘F: find / search in the app.
+    case find = "cmd_f"
+    /// ⌘T: a new tab.
+    case newTab = "cmd_t"
 }
 
 /// One step Pocket performs. Text is always a fragment of the user's

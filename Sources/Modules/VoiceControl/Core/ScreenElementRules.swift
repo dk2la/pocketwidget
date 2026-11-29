@@ -164,6 +164,17 @@ enum ScreenElementRules {
         case .escape: CGKeyCode(kVK_Escape)
         case .down: CGKeyCode(kVK_DownArrow)
         case .up: CGKeyCode(kVK_UpArrow)
+        case .addressBar: CGKeyCode(kVK_ANSI_L)
+        case .find: CGKeyCode(kVK_ANSI_F)
+        case .newTab: CGKeyCode(kVK_ANSI_T)
+        }
+    }
+
+    /// The modifiers a key step is pressed with: ⌘ for the shortcuts.
+    static func usesCommand(_ key: VoiceKey) -> Bool {
+        switch key {
+        case .addressBar, .find, .newTab: true
+        case .returnKey, .tab, .escape, .down, .up: false
         }
     }
 

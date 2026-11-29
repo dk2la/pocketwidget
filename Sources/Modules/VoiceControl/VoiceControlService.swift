@@ -60,8 +60,8 @@ final class VoiceControlService {
     @ObservationIgnored private let log = Logger(subsystem: "com.dk2la.pocket", category: "voice")
 
     private static let keyAccount = "openrouter"
-    /// A reason it cannot start: the longest hold the spec allows ("fades 1–2 s").
-    private static let noticeHold: Duration = .seconds(2)
+    /// A reason it cannot start, held long enough to read.
+    private static let noticeHold: Duration = .seconds(4)
 
     init(settings: AppSettings, speech: SpeechCaptureService, hotkeys: HotkeyService) {
         self.settings = settings
@@ -264,6 +264,11 @@ final class VoiceControlService {
                 self?.show(event)
             }
             guard self.session == token else { return }
+            #if DEBUG
+            self.log.notice("voice outcome: \(outcome.summaryLine, privacy: .public)")
+            #else
+            self.log.notice("voice outcome: \(outcome.summaryLine, privacy: .private)")
+            #endif
             self.end(.finished(outcome.summaryLine, Self.mood(of: outcome)))
         }
     }
@@ -302,12 +307,37 @@ final class VoiceControlService {
         let performer = performer ?? VoiceActionPerformer(reader: reader)
         self.performer = performer
         pendingRunnerStart = false
-        return VoiceCommandRunner(
+        let runner = VoiceCommandRunner(
             screen: reader,
             hands: PassingEscape(hands: performer, keyGrab: keyGrab),
             decider: JevClient(apiKey: apiKey),
             confirmer: self
         )
+        runner.trace = { [log] index, plan, answers in
+            Self.trace(log: log, index: index, plan: plan, answers: answers)
+        }
+        return runner
+    }
+
+    /// One line per decision, to see why a command went where it went. The
+    /// picks quote the screen and the command, so release builds keep
+    /// them private in the log.
+    private static func trace(log: Logger, index: Int, plan: VoiceStepPlan, answers: [String: DecisionAnswer]) {
+        func describe(_ question: String) -> String {
+            guard let answer = answers[question] else { return "\(question)=none" }
+            let text = plan.questions[question]?.options.first { $0.key == answer.choice }?.description ?? "?"
+            return "\(question)=\(text) (\(String(format: "%.2f", answer.confidence)))"
+        }
+        let options = plan.questions[VoiceOptions.stepQuestion]?.options.count ?? 0
+        let picks = [VoiceOptions.stepQuestion, VoiceOptions.textQuestion, VoiceOptions.partQuestion]
+            .filter { plan.questions[$0] != nil }
+            .map(describe)
+            .joined(separator: " | ")
+        #if DEBUG
+        log.notice("voice step \(index, privacy: .public) options=\(options, privacy: .public) \(picks, privacy: .public)")
+        #else
+        log.notice("voice step \(index, privacy: .public) options=\(options, privacy: .public) \(picks, privacy: .private)")
+        #endif
     }
 
     private func show(_ event: VoiceRunEvent) {
@@ -332,6 +362,7 @@ final class VoiceControlService {
         pendingRunnerStart = false
         switch state {
         case .notice: capsule.finish(state, hold: Self.noticeHold)
+        case .finished(_, .problem): capsule.finish(state, hold: VoiceCapsuleController.problemHold)
         default: capsule.finish(state)
         }
     }

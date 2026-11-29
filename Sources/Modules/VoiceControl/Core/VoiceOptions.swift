@@ -49,6 +49,9 @@ struct VoiceStepPlan: Sendable {
 enum VoiceOptions {
     static let stepQuestion = "step"
     static let textQuestion = "text"
+    /// Which part of the command the next step works on; its answer goes
+    /// into the next request's state as `working_on`.
+    static let partQuestion = "part"
     /// Jev's cap on options per choice question.
     static let maxOptions = 255
 
@@ -57,7 +60,9 @@ enum VoiceOptions {
         snapshot: ScreenSnapshot,
         apps: [AppMatch],
         fragments: [String],
-        history: [VoiceStepRecord]
+        history: [VoiceStepRecord],
+        parts: [String] = [],
+        workingOn: String? = nil
     ) -> VoiceStepPlan {
         let fragments = Array(fragments.prefix(maxOptions))
         let canType = !fragments.isEmpty
@@ -89,6 +94,9 @@ enum VoiceOptions {
             (.escape, "Press Escape (close or cancel)"),
             (.down, "Press Down arrow (next item in a list)"),
             (.up, "Press Up arrow (previous item in a list)"),
+            (.addressBar, "Press ⌘L (focus the address bar in a web browser, to type a website or a web search)"),
+            (.find, "Press ⌘F (find or search in the app or on the page)"),
+            (.newTab, "Press ⌘T (open a new tab in a web browser)"),
         ]
         let keyCount = keys.count
         let place = snapshot.frontmostApp.map { " in \($0)" } ?? ""
@@ -118,8 +126,15 @@ enum VoiceOptions {
                 options: fragments.enumerated().map { (key: "t_\($0.offset)", description: quoted($0.element)) }
             )
         }
+        if parts.count > 1 {
+            questions[partQuestion] = DecisionQuestion(
+                instructions: "Which part of the user's command does the next step work on? "
+                    + "Choose the earliest part that is not complete yet.",
+                options: parts.enumerated().map { (key: "p_\($0.offset)", description: quoted($0.element)) }
+            )
+        }
         return VoiceStepPlan(
-            state: state(command: command, snapshot: snapshot, focused: focused, history: history),
+            state: state(command: command, snapshot: snapshot, focused: focused, history: history, workingOn: workingOn),
             questions: questions,
             fragments: fragments,
             targets: targets
@@ -128,18 +143,45 @@ enum VoiceOptions {
 
     // MARK: - Text
 
-    private static func state(command: String, snapshot: ScreenSnapshot, focused: ScreenElement?, history: [VoiceStepRecord]) -> String {
+    private static func state(
+        command: String,
+        snapshot: ScreenSnapshot,
+        focused: ScreenElement?,
+        history: [VoiceStepRecord],
+        workingOn: String?
+    ) -> String {
         var object: [String: Any] = [
             "command": command,
-            "steps_done": history.map(\.summary),
+            "steps_done": history.map(stepLine),
             "task": "Pick the next single step that moves toward the command, or done when the command is fully complete. "
                 + "Do not repeat steps that are already done.",
         ]
         object["frontmost_app"] = snapshot.frontmostApp
         object["window_title"] = snapshot.windowTitle
         object["focused_field"] = focused.map { $0.label }
+        object["working_on"] = workingOn
         let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data("{}".utf8)
         return String(bytes: data, encoding: .utf8) ?? "{}"
+    }
+
+    /// A step as the model reads it: in English whatever the interface
+    /// language, with the field typed into.
+    static func stepLine(_ step: VoiceStepRecord) -> String {
+        var line = VoiceText.performed(step.action, in: .en)
+        switch step.action {
+        case .fill(let field, _): line += " into \(roleName(field.role)) \(quoted(field.label))"
+        case .type: if let field = step.field { line += " into \(roleName(field.role)) \(quoted(field.label))" }
+        default: break
+        }
+        return step.succeeded ? line : line + " (did not work)"
+    }
+
+    /// Which part of the command the answers say the next step is for.
+    static func workingOn(_ answers: [String: DecisionAnswer], parts: [String]) -> String? {
+        guard let pick = answers[partQuestion], pick.choice.hasPrefix("p_"),
+              let index = Int(pick.choice.dropFirst(2)), parts.indices.contains(index)
+        else { return nil }
+        return parts[index]
     }
 
     private static func pressDescription(_ element: ScreenElement, place: String) -> String {

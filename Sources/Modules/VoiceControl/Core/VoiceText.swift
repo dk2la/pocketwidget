@@ -89,6 +89,9 @@ enum VoiceText {
         case .escape: "Esc"
         case .down: "↓"
         case .up: "↑"
+        case .addressBar: "⌘L"
+        case .find: "⌘F"
+        case .newTab: "⌘T"
         }
     }
 

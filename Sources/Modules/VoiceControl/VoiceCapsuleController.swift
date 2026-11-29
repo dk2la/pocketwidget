@@ -39,7 +39,9 @@ final class VoiceCapsuleController {
     /// Transparent margin around the capsule for its shadow and scale-in.
     static let inset: CGFloat = 18
     /// How long a finished command's line stays up.
-    static let finishedHold: Duration = .milliseconds(1500)
+    static let finishedHold: Duration = .seconds(4)
+    /// Long enough to read where a command got stuck.
+    static let problemHold: Duration = .seconds(8)
     private static let fadeDuration: Duration = .milliseconds(300)
 
     private let panel = FloatingPanel()

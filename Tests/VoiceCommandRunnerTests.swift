@@ -150,6 +150,30 @@ final class VoiceCommandRunnerTests: XCTestCase {
         XCTAssertFalse(states[0].contains("Pocket,"), "the wake word is dropped")
     }
 
+    func testThePartBeingWorkedOnCarriesIntoTheNextRequest() async {
+        let pickSecondPart: ScriptedDecider.Reply = { questions in
+            XCTAssertEqual(questions["part"]?.options.map(\.description), ["“open Telegram”", "“find Masha”"])
+            return ["step": DecisionAnswer(choice: "launch_0", confidence: 0.9), "part": DecisionAnswer(choice: "p_1", confidence: 0.8)]
+        }
+        let decider = ScriptedDecider([pickSecondPart, step("done")])
+        _ = await run(runner(screen: FakeScreen([.empty], apps: [telegram]), decider: decider), "open Telegram and find Masha")
+
+        let states = await decider.states
+        XCTAssertTrue(states[0].contains("\"working_on\":\"open Telegram\""), states[0])
+        XCTAssertTrue(states[1].contains("\"working_on\":\"find Masha\""), states[1])
+        XCTAssertTrue(states[1].contains("Opened Telegram"))
+    }
+
+    func testStepsReachTheModelInEnglishWithTheFieldTypedInto() async {
+        L10n.shared.language = .ru
+        let search = ScreenElement(id: 2, role: "SearchField", label: "Search", value: nil, frame: .zero, isTextInput: true, isFocused: true)
+        let decider = ScriptedDecider([step("type", typing: "Masha"), step("done")])
+        _ = await run(runner(screen: FakeScreen([telegramScreen([search])]), decider: decider), "find Masha")
+
+        let states = await decider.states
+        XCTAssertTrue(states[1].contains("Typed “Masha” into field “Search”"), states[1])
+    }
+
     func testReturnAfterTypingIntoTheFocusedSearchFieldDoesNotAsk() async {
         let search = ScreenElement(id: 2, role: "SearchField", label: "Search", value: nil, frame: .zero, isTextInput: true, isFocused: true)
         let hands = FakeHands()
