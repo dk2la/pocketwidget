@@ -32,6 +32,7 @@ struct SettingsView: View {
         case accounts
         case playbooks
         case hotkeys
+        case voice
 
         var id: String { rawValue }
 
@@ -44,6 +45,7 @@ struct SettingsView: View {
             case .accounts: (.setAccounts, .setAccountsSub, "at")
             case .playbooks: (.modPlaybooks, .setPlaybooksSub, "bolt.fill")
             case .hotkeys: (.setHotkeys, .setHotkeysSub, "command")
+            case .voice: (.setVoice, .setVoiceSub, "waveform")
             }
         }
 
@@ -117,6 +119,7 @@ struct SettingsView: View {
         case .accounts: accountsPage
         case .playbooks: playbooksPage
         case .hotkeys: hotkeysPage
+        case .voice: VoiceSettingsPage(settings: settings, voice: services.voiceControl, hotkeys: services.hotkeys)
         }
     }
 

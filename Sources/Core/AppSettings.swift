@@ -116,6 +116,31 @@ final class AppSettings {
         didSet { persist(onboardingCompleted, Self.onboardingCompletedKey, log: "onboardingCompleted") }
     }
 
+    /// Voice control (hold ⌃P, speak, release). Off until switched on in
+    /// Settings → Voice control, which then asks for access.
+    var voiceControlEnabled: Bool {
+        didSet { persist(voiceControlEnabled, Self.voiceControlKey, log: "voiceControlEnabled") }
+    }
+
+    /// The language voice commands are spoken in; nil = Pocket's own.
+    var voiceLanguage: AppLanguage? {
+        didSet {
+            if let voiceLanguage {
+                persist(voiceLanguage.rawValue, Self.voiceLanguageKey, log: "voiceLanguage")
+            } else {
+                defaults.removeObject(forKey: Self.voiceLanguageKey)
+                log.info("voiceLanguage -> same as Pocket")
+                notifyChange()
+            }
+        }
+    }
+
+    /// Where voice commands are recognized: the chosen language, or the
+    /// interface's.
+    var voiceSpeechLocale: Locale {
+        (voiceLanguage ?? language).speechLocale
+    }
+
     /// The metric on the System module's large chart: CPU until another is
     /// chosen. Written straight to defaults: no window reacts to it.
     var systemMetric: Gauge {
@@ -210,6 +235,8 @@ final class AppSettings {
     @ObservationIgnored private static let widgetMinimizedKey = "settings.widgetMinimized"
     @ObservationIgnored private static let onboardingAtLaunchKey = "settings.showOnboardingAtLaunch"
     @ObservationIgnored private static let onboardingCompletedKey = "settings.onboardingCompleted"
+    @ObservationIgnored private static let voiceControlKey = "settings.voiceControlEnabled"
+    @ObservationIgnored private static let voiceLanguageKey = "settings.voiceLanguage"
     @ObservationIgnored private static let widgetPanelWidthKey = "settings.widgetPanelWidth"
     @ObservationIgnored private static let widgetPanelHeightKey = "settings.widgetPanelHeight"
     @ObservationIgnored private static let settingsPanelWidthKey = "settings.settingsPanelWidth"
@@ -263,6 +290,8 @@ final class AppSettings {
         showOnboardingAtLaunch = (defaults.object(forKey: Self.onboardingAtLaunchKey) as? Bool) ?? true
         onboardingCompleted = defaults.bool(forKey: Self.onboardingCompletedKey)
         systemMetric = MetricSelection.load(from: defaults)
+        voiceControlEnabled = defaults.bool(forKey: Self.voiceControlKey)
+        voiceLanguage = defaults.string(forKey: Self.voiceLanguageKey).flatMap(AppLanguage.init(rawValue:))
         // A fresh install starts with the core modules only; the rest are
         // switched on in Settings → Modules.
         let defaultEnabled = Set(ModuleTab.defaultTabs)

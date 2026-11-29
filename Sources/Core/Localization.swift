@@ -227,6 +227,14 @@ enum L10nKey {
     case licManage, licManageSub, licManageOpen
     case setLicense, setLicenseSub
 
+    // Voice control
+    case voiceKeyNotSaved
+    case setVoice, setVoiceSub, voiceEnableSub, voiceHotkey, voiceHotkeySub, voiceLanguage
+    case voiceLanguageSub, voiceLanguageSame, voiceKey, voiceKeySub, voiceKeyPlaceholder, voiceKeySaved
+    case voiceKeyRemove, voiceKeyGet, voiceAccess, voiceMic, voiceMicSub, voiceSpeech
+    case voiceSpeechSub, voiceAXSub, voiceAllowed, voiceAllow, voiceThinking, voiceNotHeard
+    case voiceStopped, voiceBusy, voiceNeedsKey, voiceNeedsSpeech, voiceNeedsAX, voiceMicFailed
+
     // Chats accounts (Settings → Accounts)
     case chatsAccountsEmpty, chatsAddAccount, chatsSignOut
     case chatsStateOnline, chatsStateConnecting, chatsStateIdle
@@ -703,6 +711,37 @@ enum L10nKey {
         case .chatsStateConnecting: return ["Connecting…", "Подключение…", "Connexion…", "Conectando…", "正在连接…", "A ligar…", "Verbinde …", "Connessione…", "接続中…", "연결 중…"]
         case .chatsStateIdle: return ["Not loaded", "Не загружен", "Non chargé", "No cargado", "未加载", "Não carregado", "Nicht geladen", "Non caricato", "未読み込み", "불러오지 않음"]
         case .chatsStateRetrying: return ["Can't connect, retrying", "Нет связи, пробуем снова", "Connexion impossible, nouvel essai", "Sin conexión, reintentando", "无法连接，正在重试", "Sem ligação, a tentar de novo", "Keine Verbindung, neuer Versuch", "Connessione assente, riprovo", "接続できません。再試行中", "연결할 수 없어 다시 시도합니다"]
+        case .voiceKeyNotSaved: return ["Could not save the key to the Keychain", "Не удалось сохранить ключ в связке ключей", "Impossible d'enregistrer la clé dans le trousseau", "No se pudo guardar la clave en el llavero", "无法将密钥保存到钥匙串", "Não foi possível guardar a chave no porta-chaves", "Schlüssel konnte nicht im Schlüsselbund gesichert werden", "Impossibile salvare la chiave nel portachiavi", "キーをキーチェーンに保存できませんでした", "키를 키체인에 저장하지 못했습니다"]
+        case .setVoice: return ["Voice control", "Голосовое управление", "Contrôle vocal", "Control por voz", "语音控制", "Controlo por voz", "Sprachsteuerung", "Controllo vocale", "音声コントロール", "음성 제어"]
+        case .setVoiceSub: return ["Hold a hotkey, say what to do, and Pocket does it.", "Зажмите сочетание, скажите, что сделать, — и Pocket сделает.", "Maintenez un raccourci, dites quoi faire, et Pocket s'en charge.", "Mantén un atajo, di qué hacer y Pocket lo hace.", "按住快捷键，说出要做的事，Pocket 就会完成。", "Mantenha um atalho, diga o que fazer e o Pocket faz.", "Halte einen Kurzbefehl, sag, was zu tun ist, und Pocket erledigt es.", "Tieni premuta una scorciatoia, di' cosa fare e Pocket lo fa.", "ショートカットを押したまま話すと、Pocketが実行します。", "단축키를 누른 채 할 일을 말하면 Pocket이 실행합니다."]
+        case .voiceEnableSub: return ["Works in the app in front of you. Esc stops it.", "Работает в приложении на переднем плане. Esc — остановить.", "Agit dans l'app au premier plan. Échap l'arrête.", "Actúa en la app en primer plano. Esc lo detiene.", "在最前面的应用中操作，按 Esc 停止。", "Atua na app em primeiro plano. Esc para.", "Arbeitet in der App im Vordergrund. Esc stoppt.", "Agisce nell'app in primo piano. Esc la ferma.", "最前面のAppで操作します。Escで停止。", "앞에 있는 앱에서 작동합니다. Esc로 중지."]
+        case .voiceHotkey: return ["Hold to talk", "Удерживать для речи", "Maintenir pour parler", "Mantener para hablar", "按住说话", "Manter para falar", "Halten zum Sprechen", "Tieni premuto per parlare", "押したまま話す", "눌러서 말하기"]
+        case .voiceHotkeySub: return ["Hold, speak, release to run", "Зажмите, говорите, отпустите — и команда выполнится", "Maintenez, parlez, relâchez pour lancer", "Mantén, habla y suelta para ejecutar", "按住、说话、松开即执行", "Mantenha, fale e solte para executar", "Halten, sprechen, loslassen zum Ausführen", "Tieni premuto, parla, rilascia per eseguire", "押したまま話し、離すと実行", "누른 채 말하고 떼면 실행"]
+        case .voiceLanguage: return ["Speech language", "Язык речи", "Langue parlée", "Idioma de voz", "语音语言", "Idioma de voz", "Sprache der Befehle", "Lingua parlata", "音声の言語", "음성 언어"]
+        case .voiceLanguageSub: return ["The language you speak commands in", "На каком языке вы говорите команды", "La langue dans laquelle vous dites les commandes", "El idioma en que dices las órdenes", "你说命令时使用的语言", "O idioma em que diz os comandos", "Die Sprache, in der du Befehle sprichst", "La lingua in cui pronunci i comandi", "コマンドを話す言語", "명령을 말할 언어"]
+        case .voiceLanguageSame: return ["Same as Pocket", "Как в Pocket", "Comme Pocket", "Igual que Pocket", "与 Pocket 相同", "Igual ao Pocket", "Wie Pocket", "Come Pocket", "Pocketと同じ", "Pocket과 동일"]
+        case .voiceKey: return ["OpenRouter key", "Ключ OpenRouter", "Clé OpenRouter", "Clave de OpenRouter", "OpenRouter 密钥", "Chave OpenRouter", "OpenRouter-Schlüssel", "Chiave OpenRouter", "OpenRouterキー", "OpenRouter 키"]
+        case .voiceKeySub: return ["Voice control's own key, kept in the Keychain", "Отдельный ключ для голосового управления, хранится в связке ключей", "Clé propre au contrôle vocal, gardée dans le trousseau", "Clave propia del control por voz, guardada en el llavero", "语音控制专用密钥，保存在钥匙串中", "Chave própria do controlo por voz, guardada no porta-chaves", "Eigener Schlüssel der Sprachsteuerung, im Schlüsselbund gesichert", "Chiave dedicata al controllo vocale, salvata nel portachiavi", "音声コントロール専用のキー。キーチェーンに保存されます", "음성 제어 전용 키, 키체인에 보관됩니다"]
+        case .voiceKeyPlaceholder: return ["Paste your OpenRouter key", "Вставьте ключ OpenRouter", "Collez votre clé OpenRouter", "Pega tu clave de OpenRouter", "粘贴你的 OpenRouter 密钥", "Cole a sua chave OpenRouter", "OpenRouter-Schlüssel einfügen", "Incolla la tua chiave OpenRouter", "OpenRouterキーを貼り付け", "OpenRouter 키 붙여넣기"]
+        case .voiceKeySaved: return ["Saved", "Сохранён", "Enregistrée", "Guardada", "已保存", "Guardada", "Gesichert", "Salvata", "保存済み", "저장됨"]
+        case .voiceKeyRemove: return ["Remove", "Удалить", "Supprimer", "Eliminar", "移除", "Remover", "Entfernen", "Rimuovi", "削除", "삭제"]
+        case .voiceKeyGet: return ["Get a key", "Получить ключ", "Obtenir une clé", "Obtener una clave", "获取密钥", "Obter uma chave", "Schlüssel holen", "Ottieni una chiave", "キーを取得", "키 받기"]
+        case .voiceAccess: return ["Access", "Доступ", "Accès", "Acceso", "访问权限", "Acesso", "Zugriff", "Accesso", "アクセス", "접근 권한"]
+        case .voiceMic: return ["Microphone", "Микрофон", "Micro", "Micrófono", "麦克风", "Microfone", "Mikrofon", "Microfono", "マイク", "마이크"]
+        case .voiceMicSub: return ["Hears you while you hold the hotkey", "Слышит вас, пока зажато сочетание", "Vous entend tant que le raccourci est maintenu", "Te oye mientras mantienes el atajo", "按住快捷键时收听你的声音", "Ouve-o enquanto mantém o atalho", "Hört dich, solange du den Kurzbefehl hältst", "Ti ascolta mentre tieni premuta la scorciatoia", "ショートカットを押している間だけ聞き取ります", "단축키를 누르는 동안 듣습니다"]
+        case .voiceSpeech: return ["Speech recognition", "Распознавание речи", "Reconnaissance vocale", "Reconocimiento de voz", "语音识别", "Reconhecimento de voz", "Spracherkennung", "Riconoscimento vocale", "音声認識", "음성 인식"]
+        case .voiceSpeechSub: return ["Turns what you say into text", "Превращает сказанное в текст", "Transforme vos paroles en texte", "Convierte lo que dices en texto", "把你说的话转成文字", "Transforma o que diz em texto", "Macht aus Gesprochenem Text", "Trasforma ciò che dici in testo", "話した内容をテキストにします", "말한 내용을 텍스트로 바꿉니다"]
+        case .voiceAXSub: return ["Reads and presses buttons in other apps", "Читает и нажимает кнопки в других приложениях", "Lit et appuie sur les boutons des autres apps", "Lee y pulsa botones en otras apps", "读取并点按其他应用中的按钮", "Lê e carrega em botões de outras apps", "Liest und drückt Tasten in anderen Apps", "Legge e preme i pulsanti nelle altre app", "他のAppのボタンを読み取って押します", "다른 앱의 버튼을 읽고 누릅니다"]
+        case .voiceAllowed: return ["Allowed", "Разрешено", "Autorisé", "Permitido", "已允许", "Permitido", "Erlaubt", "Consentito", "許可済み", "허용됨"]
+        case .voiceAllow: return ["Allow", "Разрешить", "Autoriser", "Permitir", "允许", "Permitir", "Erlauben", "Consenti", "許可", "허용"]
+        case .voiceThinking: return ["Thinking…", "Думаю…", "Réflexion…", "Pensando…", "思考中…", "A pensar…", "Denke nach …", "Ci penso…", "考え中…", "생각 중…"]
+        case .voiceNotHeard: return ["Didn't catch that", "Не расслышал", "Je n'ai pas compris", "No te he entendido", "没听清", "Não percebi", "Nicht verstanden", "Non ho capito", "聞き取れませんでした", "잘 듣지 못했어요"]
+        case .voiceStopped: return ["Stopped", "Остановлено", "Arrêté", "Detenido", "已停止", "Parado", "Gestoppt", "Interrotto", "停止しました", "중지됨"]
+        case .voiceBusy: return ["Dictation is in use", "Сейчас идёт диктовка", "La dictée est en cours", "El dictado está en uso", "正在听写中", "O ditado está em uso", "Diktat läuft gerade", "La dettatura è in corso", "音声入力の使用中です", "받아쓰기 사용 중"]
+        case .voiceNeedsKey: return ["Add an OpenRouter key in Settings", "Добавьте ключ OpenRouter в настройках", "Ajoutez une clé OpenRouter dans les réglages", "Añade una clave de OpenRouter en Ajustes", "请在设置中添加 OpenRouter 密钥", "Adicione uma chave OpenRouter nos ajustes", "Füge in den Einstellungen einen OpenRouter-Schlüssel hinzu", "Aggiungi una chiave OpenRouter nelle impostazioni", "設定でOpenRouterキーを追加してください", "설정에서 OpenRouter 키를 추가하세요"]
+        case .voiceNeedsSpeech: return ["Allow the microphone and speech recognition", "Разрешите микрофон и распознавание речи", "Autorisez le micro et la reconnaissance vocale", "Permite el micrófono y el reconocimiento de voz", "请允许麦克风和语音识别", "Permita o microfone e o reconhecimento de voz", "Erlaube Mikrofon und Spracherkennung", "Consenti microfono e riconoscimento vocale", "マイクと音声認識を許可してください", "마이크와 음성 인식을 허용하세요"]
+        case .voiceNeedsAX: return ["Allow Accessibility in Settings", "Разрешите универсальный доступ в настройках", "Autorisez l'accessibilité dans les réglages", "Permite la accesibilidad en Ajustes", "请在设置中允许辅助功能", "Permita a acessibilidade nos ajustes", "Erlaube die Bedienungshilfen in den Einstellungen", "Consenti l'accessibilità nelle impostazioni", "設定でアクセシビリティを許可してください", "설정에서 손쉬운 사용을 허용하세요"]
+        case .voiceMicFailed: return ["The microphone didn't start", "Микрофон не включился", "Le micro n'a pas démarré", "El micrófono no se ha iniciado", "麦克风未能启动", "O microfone não arrancou", "Das Mikrofon ist nicht gestartet", "Il microfono non si è avviato", "マイクを開始できませんでした", "마이크를 시작하지 못했습니다"]
         }
     }
 }

@@ -25,6 +25,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         widgetController = WidgetWindowController(settings: settings, services: services)
         settings.addChangeHandler { [weak self] in
             self?.widgetController?.settingsDidChange()
+            // Voice control's hotkey exists only while it is switched on.
+            self?.services.voiceControl.syncHotkey()
         }
 
         // Module UI (e.g. the "+ new" playbook card) asks for a settings
@@ -148,6 +150,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hotkeys.register(.toggleSettings) { [weak self] in
             self?.widgetController?.toggleSettings()
         }
+        // Push-to-talk, registered while voice control is on.
+        services.voiceControl.syncHotkey()
     }
 
     private func setUpStatusItem() {
