@@ -49,8 +49,7 @@ final class VoiceActionPerformer: ActionPerforming {
         case .type(let text):
             guard trusted() else { return false }
             log.info("Typing \(text.utf16.count) UTF-16 units into focus")
-            await typeText(text)
-            return true
+            return await typeText(text)
         case .key(let key):
             guard trusted() else { return false }
             postKey(ScreenElementRules.keyCode(for: key), flags: [])
@@ -93,6 +92,7 @@ final class VoiceActionPerformer: ActionPerforming {
         guard let url = app.bundleURL else { return false }
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
+        guard !Task.isCancelled else { return false }
         _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
         return await waitUntilFrontmost(pid: app.processIdentifier, timeout: .seconds(2))
     }
@@ -113,7 +113,8 @@ final class VoiceActionPerformer: ActionPerforming {
         let deadline = ContinuousClock.now + timeout
         while ContinuousClock.now < deadline {
             if NSWorkspace.shared.frontmostApplication?.processIdentifier == pid { return true }
-            try? await Task.sleep(for: .milliseconds(100))
+            // Stopped (Esc): the sleep would throw at once and the loop spin.
+            guard await pause(.milliseconds(100)) else { return false }
         }
         return NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
     }
@@ -153,19 +154,17 @@ final class VoiceActionPerformer: ActionPerforming {
         }
         AXCall.set(element, kAXFocusedAttribute, kCFBooleanTrue)
         if !Self.isInWebContent(element), AXCall.set(element, kAXValueAttribute, text as CFString) {
-            try? await Task.sleep(for: .milliseconds(50))
+            guard await pause(.milliseconds(50)) else { return false }
             if AXCall.string(element, kAXValueAttribute) == text {
                 log.info("Fill: set \(text.utf16.count) UTF-16 units through Accessibility")
                 return true
             }
         }
         log.info("Fill: typing \(text.utf16.count) UTF-16 units instead")
-        guard await click(element, fallbackFrame: target.frame) else { return false }
-        try? await Task.sleep(for: .milliseconds(80))
+        guard await click(element, fallbackFrame: target.frame), await pause(.milliseconds(80)) else { return false }
         postKey(ScreenElementRules.selectAllKeyCode, flags: .maskCommand) // ⌘A
-        try? await Task.sleep(for: .milliseconds(30))
-        await typeText(text)
-        return true
+        guard await pause(.milliseconds(30)) else { return false }
+        return await typeText(text)
     }
 
     private static func isInWebContent(_ element: AXUIElement) -> Bool {
@@ -190,7 +189,7 @@ final class VoiceActionPerformer: ActionPerforming {
         for point in ScreenElementRules.glidePath(from: start, to: target, steps: Self.glideSteps) {
             CGEvent(mouseEventSource: eventSource, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)?
                 .post(tap: .cghidEventTap)
-            try? await Task.sleep(for: Self.frameDelay)
+            guard await pause(Self.frameDelay) else { return false }
         }
         CGWarpMouseCursorPosition(target)
         for type in [CGEventType.leftMouseDown, .leftMouseUp] {
@@ -199,16 +198,18 @@ final class VoiceActionPerformer: ActionPerforming {
             event.setIntegerValueField(.mouseEventClickState, value: 1)
             event.flags = []
             event.post(tap: .cghidEventTap)
-            if type == .leftMouseDown { try? await Task.sleep(for: .milliseconds(40)) }
+            // Never leaves the button down: the up follows even when stopped.
+            if type == .leftMouseDown { _ = await pause(.milliseconds(40)) }
         }
         return true
     }
 
     /// Types into whatever has focus, a chunk of characters per key event.
     /// Flags are cleared so a still-held hotkey modifier can't turn letters
-    /// into shortcuts.
-    private func typeText(_ text: String) async {
+    /// into shortcuts. False when stopped partway.
+    private func typeText(_ text: String) async -> Bool {
         for chunk in ScreenElementRules.typingChunks(text) {
+            guard !Task.isCancelled else { return false }
             for keyDown in [true, false] {
                 guard let event = CGEvent(keyboardEventSource: eventSource, virtualKey: 0, keyDown: keyDown) else { continue }
                 event.flags = []
@@ -217,7 +218,19 @@ final class VoiceActionPerformer: ActionPerforming {
                 }
                 event.post(tap: .cghidEventTap)
             }
-            try? await Task.sleep(for: .milliseconds(10))
+            guard await pause(.milliseconds(10)) else { return false }
+        }
+        return true
+    }
+
+    /// Sleeps; false when the step was stopped (Esc), right away if it
+    /// already was.
+    private func pause(_ duration: Duration) async -> Bool {
+        do {
+            try await Task.sleep(for: duration)
+            return true
+        } catch {
+            return false
         }
     }
 
