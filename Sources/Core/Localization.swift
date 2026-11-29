@@ -63,9 +63,7 @@ final class L10n {
     var language: AppLanguage = .en
 
     static func t(_ key: L10nKey) -> String {
-        let row = key.row
-        let index = shared.language.index
-        return index < row.count ? row[index] : row[0]
+        key.text(in: shared.language)
     }
 
     static func f(_ key: L10nKey, _ args: CVarArg...) -> String {
@@ -234,11 +232,24 @@ enum L10nKey {
     case voiceKeyRemove, voiceKeyGet, voiceAccess, voiceMic, voiceMicSub, voiceSpeech
     case voiceSpeechSub, voiceAXSub, voiceAllowed, voiceAllow, voiceThinking, voiceNotHeard
     case voiceStopped, voiceBusy, voiceNeedsKey, voiceNeedsSpeech, voiceNeedsAX, voiceMicFailed
+    // Voice control: step progress and summaries (%@ = app, label or text), the command's last line
+    case voiceOpening, voiceSwitching, voiceQuitting, voicePressing, voiceTyping
+    case voiceOpened, voiceSwitched, voiceQuitted, voicePressed, voiceTyped
+    case voiceDidntWork, voiceUnsure, voiceStepLimit, voiceDone
+    case voiceConfirmSend, voiceConfirmDelete, voiceConfirmDiscard
 
     // Chats accounts (Settings → Accounts)
     case chatsAccountsEmpty, chatsAddAccount, chatsSignOut
     case chatsStateOnline, chatsStateConnecting, chatsStateIdle
     case chatsStateRetrying
+
+    /// The string in `language`; English when the row lacks it. Pure, for
+    /// code that is handed the language instead of reading `L10n.shared`.
+    func text(in language: AppLanguage) -> String {
+        let row = row
+        let index = language.index
+        return index < row.count ? row[index] : row[0]
+    }
 
     var row: [String] {
         switch self {
@@ -742,6 +753,23 @@ enum L10nKey {
         case .voiceNeedsSpeech: return ["Allow the microphone and speech recognition", "Разрешите микрофон и распознавание речи", "Autorisez le micro et la reconnaissance vocale", "Permite el micrófono y el reconocimiento de voz", "请允许麦克风和语音识别", "Permita o microfone e o reconhecimento de voz", "Erlaube Mikrofon und Spracherkennung", "Consenti microfono e riconoscimento vocale", "マイクと音声認識を許可してください", "마이크와 음성 인식을 허용하세요"]
         case .voiceNeedsAX: return ["Allow Accessibility in Settings", "Разрешите универсальный доступ в настройках", "Autorisez l'accessibilité dans les réglages", "Permite la accesibilidad en Ajustes", "请在设置中允许辅助功能", "Permita a acessibilidade nos ajustes", "Erlaube die Bedienungshilfen in den Einstellungen", "Consenti l'accessibilità nelle impostazioni", "設定でアクセシビリティを許可してください", "설정에서 손쉬운 사용을 허용하세요"]
         case .voiceMicFailed: return ["The microphone didn't start", "Микрофон не включился", "Le micro n'a pas démarré", "El micrófono no se ha iniciado", "麦克风未能启动", "O microfone não arrancou", "Das Mikrofon ist nicht gestartet", "Il microfono non si è avviato", "マイクを開始できませんでした", "마이크를 시작하지 못했습니다"]
+        case .voiceOpening: return ["Opening %@", "Открываю %@", "Ouverture de %@", "Abriendo %@", "正在打开 %@", "Abrindo %@", "Öffne %@", "Apro %@", "%@を開いています", "%@ 여는 중"]
+        case .voiceSwitching: return ["Switching to %@", "Переключаюсь на %@", "Passage à %@", "Cambiando a %@", "正在切换到 %@", "Mudando para %@", "Wechsle zu %@", "Passo a %@", "%@に切り替え中", "%@(으)로 전환 중"]
+        case .voiceQuitting: return ["Quitting %@", "Закрываю %@", "Fermeture de %@", "Cerrando %@", "正在退出 %@", "Fechando %@", "Beende %@", "Chiudo %@", "%@を終了中", "%@ 종료 중"]
+        case .voicePressing: return ["Pressing %@", "Нажимаю %@", "Appui sur %@", "Pulsando %@", "正在点按 %@", "Pressionando %@", "Drücke %@", "Premo %@", "%@を押しています", "%@ 누르는 중"]
+        case .voiceTyping: return ["Typing %@", "Печатаю %@", "Saisie de %@", "Escribiendo %@", "正在输入 %@", "Digitando %@", "Tippe %@", "Scrivo %@", "%@を入力中", "%@ 입력 중"]
+        case .voiceOpened: return ["Opened %@", "Открыл %@", "%@ ouvert", "Abierto %@", "已打开 %@", "Abri %@", "%@ geöffnet", "Aperto %@", "%@を開きました", "%@ 열었음"]
+        case .voiceSwitched: return ["Switched to %@", "Переключился на %@", "Passé à %@", "Cambiado a %@", "已切换到 %@", "Mudei para %@", "Zu %@ gewechselt", "Passato a %@", "%@に切り替えました", "%@(으)로 전환함"]
+        case .voiceQuitted: return ["Quit %@", "Закрыл %@", "%@ quitté", "Cerrado %@", "已退出 %@", "Fechei %@", "%@ beendet", "Chiuso %@", "%@を終了しました", "%@ 종료함"]
+        case .voicePressed: return ["Pressed %@", "Нажал %@", "Appuyé sur %@", "Pulsado %@", "已点按 %@", "Pressionei %@", "%@ gedrückt", "Premuto %@", "%@を押しました", "%@ 누름"]
+        case .voiceTyped: return ["Typed %@", "Напечатал %@", "%@ saisi", "Escrito %@", "已输入 %@", "Digitei %@", "%@ getippt", "Scritto %@", "%@を入力しました", "%@ 입력함"]
+        case .voiceDidntWork: return ["%@ — didn't work", "%@ — не получилось", "%@ — échec", "%@ — no funcionó", "%@ — 失败", "%@ — não deu certo", "%@ — hat nicht geklappt", "%@ — non riuscito", "%@ — 失敗", "%@ — 실패"]
+        case .voiceUnsure: return ["not sure what to do next", "не понял, что делать дальше", "je ne sais pas quoi faire ensuite", "no sé qué hacer ahora", "不确定下一步", "não sei o que fazer a seguir", "unklar, was als Nächstes", "non so cosa fare ora", "次の操作が分かりません", "다음 단계를 모르겠어요"]
+        case .voiceStepLimit: return ["step limit reached", "слишком много шагов", "trop d'étapes", "demasiados pasos", "步骤过多", "passos demais", "zu viele Schritte", "troppi passaggi", "ステップが多すぎます", "단계가 너무 많아요"]
+        case .voiceDone: return ["Done", "Готово", "Terminé", "Hecho", "完成", "Feito", "Fertig", "Fatto", "完了", "완료"]
+        case .voiceConfirmSend: return ["Send?", "Отправить?", "Envoyer ?", "¿Enviar?", "发送？", "Enviar?", "Senden?", "Inviare?", "送信しますか？", "보낼까요?"]
+        case .voiceConfirmDelete: return ["Delete?", "Удалить?", "Supprimer ?", "¿Eliminar?", "删除？", "Apagar?", "Löschen?", "Eliminare?", "削除しますか？", "삭제할까요?"]
+        case .voiceConfirmDiscard: return ["Close without saving?", "Закрыть без сохранения?", "Fermer sans enregistrer ?", "¿Cerrar sin guardar?", "不保存就关闭？", "Fechar sem salvar?", "Ohne Sichern schließen?", "Chiudere senza salvare?", "保存せずに閉じますか？", "저장하지 않고 닫을까요?"]
         }
     }
 }

@@ -242,7 +242,7 @@ final class VoiceCommandRunnerTests: XCTestCase {
     func testEmptyPhraseIsStuckRightAway() async {
         let decider = ScriptedDecider([])
         let outcome = await run(runner(screen: FakeScreen([.empty]), decider: decider), "Pocket.")
-        XCTAssertEqual(outcome, .stuck(steps: [], reason: "didn't catch the command"))
+        XCTAssertEqual(outcome, .stuck(steps: [], reason: "Didn't catch that"))
         let asked = await decider.states
         XCTAssertEqual(asked, [])
     }
