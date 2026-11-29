@@ -139,7 +139,7 @@ enum VoiceOptions {
         object["window_title"] = snapshot.windowTitle
         object["focused_field"] = focused.map { $0.label }
         let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data("{}".utf8)
-        return String(decoding: data, as: UTF8.self)
+        return String(bytes: data, encoding: .utf8) ?? "{}"
     }
 
     private static func pressDescription(_ element: ScreenElement, place: String) -> String {

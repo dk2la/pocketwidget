@@ -113,7 +113,7 @@ struct JevClient: DecisionMaking {
             if let message = (json?["error"] as? [String: Any])?["message"] as? String {
                 return .server(status: status, message: message)
             }
-            let snippet = String(decoding: data.prefix(200), as: UTF8.self)
+            let snippet = (String(bytes: data.prefix(200), encoding: .utf8) ?? "")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             return .server(status: status, message: snippet.isEmpty ? "no details" : snippet)
         }

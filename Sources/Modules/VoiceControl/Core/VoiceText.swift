@@ -95,7 +95,6 @@ enum VoiceText {
         var open, switchTo, quit, press, type: String
     }
 
-    // swiftlint:disable line_length
     private struct Words {
         var performing: Verbs
         var performed: Verbs
@@ -167,7 +166,6 @@ enum VoiceText {
             }
         }
     }
-    // swiftlint:enable line_length
 }
 
 extension VoiceRunOutcome {
