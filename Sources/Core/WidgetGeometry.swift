@@ -239,6 +239,26 @@ enum WidgetGeometry {
         return min(max(width, WidgetMetrics.panelMinWidth), maxWidth)
     }
 
+    /// The width a module panel opens at: the saved one, raised to what the
+    /// module on screen needs at least (a messenger's web client breaks below
+    /// ~700pt), then held to the same limits as any saved width. Pure on
+    /// purpose — the saved width itself is never touched, so leaving the
+    /// module brings the user's width back.
+    static func panelWidth(saved: CGFloat, minimum: CGFloat?, screenFrame: CGRect?) -> CGFloat {
+        clampedPanelWidth(max(saved, minimum ?? 0), screenFrame: screenFrame)
+    }
+
+    /// What a drag of the width grip writes to the saved width. `start` is
+    /// the width on screen when the drag began. Under a minimum, a drag
+    /// that would go narrower than it changes nothing: the panel cannot
+    /// follow, and the user's saved width must not be overwritten for
+    /// nothing. Nil = leave the saved width alone.
+    static func draggedPanelWidth(start: CGFloat, delta: CGFloat, minimum: CGFloat?) -> CGFloat? {
+        let width = start + delta
+        guard let minimum else { return width }
+        return width >= minimum ? width : nil
+    }
+
     /// Panel height, same rule against the display's visible frame.
     static func clampedPanelHeight(_ height: CGFloat, visibleFrame: CGRect?) -> CGFloat {
         var maxHeight = WidgetMetrics.panelMaxHeight

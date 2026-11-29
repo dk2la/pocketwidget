@@ -29,6 +29,12 @@ final class DemoMode {
         ("vol", .volume(level: 0.55)),
         ("timer", .timerFinished),
         ("run", .playbookRan(name: "Morning review")),
+        ("msg", .chatMessage(ChatNotification(
+            target: ChatTarget(accountID: DemoChats.sampleAccountID),
+            messenger: .telegram,
+            senderName: "Priya Nair",
+            preview: "Can you look at option 2 before 13:00?"
+        ))),
     ]
 
     func attach(services: ModuleServices) {
@@ -64,6 +70,7 @@ final class DemoMode {
         services.notesStore.enterDemo(folder: DemoFixtures.notesFolder(in: folder))
         services.playbookStore.enterDemo(playbooks: DemoFixtures.playbooks)
         services.assistantService.enterDemo(transcript: DemoFixtures.assistantTranscript())
+        services.enterChatsDemo()
         let timer = services.timerService
         timer.reset()
         timer.setDuration(25 * 60)
@@ -84,6 +91,7 @@ final class DemoMode {
         services.notesStore.exitDemo()
         services.playbookStore.exitDemo()
         services.assistantService.exitDemo()
+        services.exitChatsDemo()
         if let scratchFolder {
             try? FileManager.default.removeItem(at: scratchFolder)
         }

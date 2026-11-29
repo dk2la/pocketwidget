@@ -101,4 +101,66 @@ final class WidgetGeometryTests: XCTestCase {
         let tiny = WidgetGeometry.clampedPanelSize(.zero, screenFrame: laptop, visibleFrame: laptop)
         XCTAssertEqual(tiny, CGSize(width: WidgetMetrics.panelMinWidth, height: WidgetMetrics.panelMinHeight))
     }
+
+    // MARK: - Minimum panel width (WhatsApp)
+
+    func testPanelWidthWithoutAMinimumIsTheSavedOne() {
+        XCTAssertEqual(WidgetGeometry.panelWidth(saved: 340, minimum: nil, screenFrame: laptop), 340)
+    }
+
+    func testPanelWidthRisesToTheMinimum() {
+        XCTAssertEqual(WidgetGeometry.panelWidth(saved: 340, minimum: 700, screenFrame: laptop), 700)
+    }
+
+    func testPanelWidthKeepsAWiderSavedWidth() {
+        XCTAssertEqual(WidgetGeometry.panelWidth(saved: 820, minimum: 700, screenFrame: laptop), 820)
+    }
+
+    func testPanelWidthMinimumStaysWithinTheFixedAndScreenLimits() {
+        XCTAssertEqual(
+            WidgetGeometry.panelWidth(saved: 340, minimum: 1_200, screenFrame: laptop),
+            WidgetMetrics.panelMaxWidth
+        )
+        // A display too narrow for the minimum: the screen limit wins.
+        let narrow = CGRect(x: 0, y: 0, width: 640, height: 480)
+        XCTAssertEqual(WidgetGeometry.panelWidth(saved: 340, minimum: 700, screenFrame: narrow), 560)
+    }
+
+    func testPanelWidthWithoutAKnownDisplayOnlyUsesTheFixedLimits() {
+        XCTAssertEqual(WidgetGeometry.panelWidth(saved: 340, minimum: 700, screenFrame: nil), 700)
+    }
+
+    func testMinimumWidthDoesNotOpenALayoutOffTheScreen() {
+        for edge in [WidgetEdge.left, .right] {
+            let layout = WidgetGeometry.expandedLayout(
+                edge: edge, offset: 0.5, iconCount: 9,
+                panelSize: CGSize(
+                    width: WidgetGeometry.panelWidth(saved: 340, minimum: 700, screenFrame: laptop),
+                    height: 360
+                ),
+                in: laptop
+            )
+            XCTAssertEqual(layout.panelLocal.width, 700, "\(edge)")
+            XCTAssertTrue(laptop.contains(layout.window), "\(edge)")
+        }
+    }
+
+    // MARK: - Dragging the width grip under a minimum
+
+    func testDraggedWidthWithoutAMinimumIsTheRawWidth() {
+        XCTAssertEqual(WidgetGeometry.draggedPanelWidth(start: 340, delta: 60, minimum: nil), 400)
+        XCTAssertEqual(WidgetGeometry.draggedPanelWidth(start: 340, delta: -60, minimum: nil), 280)
+    }
+
+    func testDraggedWidthWiderThanTheMinimumIsTaken() {
+        XCTAssertEqual(WidgetGeometry.draggedPanelWidth(start: 700, delta: 120, minimum: 700), 820)
+        XCTAssertEqual(WidgetGeometry.draggedPanelWidth(start: 700, delta: 0, minimum: 700), 700)
+    }
+
+    /// Below the minimum the drag changes nothing, so a narrow saved width
+    /// is not overwritten by a drag the panel cannot follow.
+    func testDraggedWidthBelowTheMinimumIsIgnored() {
+        XCTAssertNil(WidgetGeometry.draggedPanelWidth(start: 700, delta: -1, minimum: 700))
+        XCTAssertNil(WidgetGeometry.draggedPanelWidth(start: 700, delta: -300, minimum: 700))
+    }
 }

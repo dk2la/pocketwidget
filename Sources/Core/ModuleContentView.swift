@@ -41,7 +41,7 @@ struct ModuleContentView: View {
         case .hotkeys:
             AppShortcutsModuleView(service: services.appShortcuts)
         case .chats:
-            ComingSoonModuleView(tab: tab)
+            ChatsModuleView(service: services.chatsService)
         case .settings:
             // The widget panel hosts SettingsView itself: it needs the
             // page selection and has no module header.

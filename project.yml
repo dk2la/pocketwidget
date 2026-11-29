@@ -139,6 +139,10 @@ targets:
       - path: Sources/Modules/Notes/NotesFolderWatcher.swift
       - path: Sources/Modules/Notes/NoteSelection.swift
       - path: Sources/Modules/Notes/NoteSections.swift
+      # Chats: the messenger-neutral core and the web clients' pure logic
+      # (navigation, titles, the notification bridge).
+      - path: Sources/Modules/Chats/Core
+      - path: Sources/Modules/Chats/Web/Logic
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.dk2la.pocket.tests

@@ -1,7 +1,8 @@
-# Pocket trial server
+# Pocket server
 
-A tiny Cloudflare Worker that remembers when the Trial started on each Mac, so
-reinstalling Pocket or deleting its local data does not restart the Trial.
+A tiny Cloudflare Worker with one job: it remembers when the Trial started on
+each Mac, so reinstalling Pocket or deleting its local data does not restart
+the Trial (`/trial`, below).
 
 ## API
 
@@ -26,14 +27,14 @@ Everything else is rejected with a small JSON body `{"error":"..."}`:
 
 | Case                               | Status |
 | ---------------------------------- | ------ |
-| Any path other than `/trial`       | 404    |
+| Any path other than the routes here | 404    |
 | Any method other than `POST`       | 405    |
 | Invalid JSON, missing or bad macId | 400    |
 | Body larger than 1 KB              | 413    |
 
 ## What is stored
 
-Only one KV entry per Mac: key = the hashed Mac ID, value = the Trial start
+For the Trial, only one KV entry per Mac: key = the hashed Mac ID, value = the Trial start
 date in unix seconds. Nothing else: no IP addresses, no headers, no request
 logs (`[observability]` is disabled in `wrangler.toml` and the code never
 calls `console.log`). The hash cannot be turned back into a hardware id.
