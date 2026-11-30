@@ -4,6 +4,24 @@ import Foundation
 // with calendar permissions instead of mail ones, and keys of its own.
 // Checked against each provider's documentation on 2026-11-30.
 
+/// Where calendar accounts' refresh keys live: a Keychain service of their
+/// own, one entry per account, named by the account's stable id (never by
+/// its address). A mail sign-in for the same address keeps its key under
+/// Mail's service, so removing one never touches the other.
+enum CalendarSignInKeychain {
+    static let service = "com.dk2la.pocket.calendar.signin"
+
+    /// Access keys for calendar accounts, by account id.
+    @MainActor
+    static func accessKeys(
+        refreshKeys: SecretVault = SecretVault(service: service),
+        now: @escaping () -> Date = { Date() },
+        renew: @escaping SignInAccessKeys.Renew
+    ) -> SignInAccessKeys {
+        SignInAccessKeys(refreshKeys: refreshKeys, now: now, renew: renew)
+    }
+}
+
 extension SignInProviderKind {
     /// What Calendar asks for: reading and writing events, listing the
     /// calendars, and the address. Nothing of the mailbox.

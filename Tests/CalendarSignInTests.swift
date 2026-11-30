@@ -84,4 +84,57 @@ final class CalendarSignInTests: XCTestCase {
         XCTAssertEqual(SignInProviderKind.available(for: .calendar), [])
         XCTAssertEqual(SignInProviderKind.available(for: .mail), [])
     }
+
+    // MARK: - Keys
+
+    /// One in-memory Keychain: generic passwords by service and account.
+    private final class Keychain: @unchecked Sendable {
+        var items: [String: String] = [:]
+
+        func store(service: String) -> some SecretStore { ServiceStore(keychain: self, service: service) }
+
+        private struct ServiceStore: SecretStore {
+            let keychain: Keychain
+            let service: String
+            func setPassword(_ value: String, account: String) throws { keychain.items["\(service)|\(account)"] = value }
+            func password(account: String) throws -> String? { keychain.items["\(service)|\(account)"] }
+            func deletePassword(account: String) throws { keychain.items["\(service)|\(account)"] = nil }
+        }
+    }
+
+    private func result(_ refreshKey: String) -> MailSignInResult {
+        MailSignInResult(
+            email: "ann@gmail.com", refreshToken: refreshKey,
+            accessToken: MailAccessToken(value: "fake-token", expiresAt: .distantFuture)
+        )
+    }
+
+    @MainActor
+    func testCalendarAndMailKeysForTheSameAddressNeverShareAnEntry() throws {
+        let keychain = Keychain()
+        let mail = MailAccessKeys(
+            keychain: MailKeychain(
+                passwords: SecretVault(store: keychain.store(service: EmailAccountConfig.keychainService)),
+                signInKeys: SecretVault(store: keychain.store(service: EmailAccountConfig.signInKeychainService))
+            ),
+            renew: { _, _ in throw MailSignInError.unreachable }
+        )
+        let calendar = CalendarSignInKeychain.accessKeys(
+            refreshKeys: SecretVault(store: keychain.store(service: CalendarSignInKeychain.service)),
+            renew: { _, _ in throw MailSignInError.unreachable }
+        )
+        // Even were a calendar account named by its address, the entries differ.
+        try mail.store(result("mail-key"), for: "ann@gmail.com")
+        try calendar.store(result("calendar-key"), for: "ann@gmail.com")
+        XCTAssertEqual(keychain.items, [
+            "com.dk2la.pocket.email.signin|ann@gmail.com": "mail-key",
+            "com.dk2la.pocket.calendar.signin|ann@gmail.com": "calendar-key",
+        ])
+
+        calendar.forget("ann@gmail.com")
+        XCTAssertEqual(keychain.items, ["com.dk2la.pocket.email.signin|ann@gmail.com": "mail-key"])
+        try calendar.store(result("calendar-key"), for: "ann@gmail.com")
+        mail.forget("ann@gmail.com")
+        XCTAssertEqual(keychain.items, ["com.dk2la.pocket.calendar.signin|ann@gmail.com": "calendar-key"])
+    }
 }
