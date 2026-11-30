@@ -290,4 +290,192 @@ final class MicrosoftCalendarClientTests: XCTestCase {
         XCTAssertEqual(requests[1].url?.absoluteString, next)
         XCTAssertEqual(requests[1].value(forHTTPHeaderField: "Prefer"), requests[0].value(forHTTPHeaderField: "Prefer"))
     }
+
+    // MARK: - Writes
+
+    private static func draft(
+        start: String = "2026-12-02 10:00",
+        end: String = "2026-12-02 11:00",
+        isAllDay: Bool = false,
+        zone: String = "Europe/Berlin"
+    ) -> RemoteEventDraft {
+        let timeZone = TimeZone(identifier: zone)!
+        return RemoteEventDraft(
+            title: "Design review", start: date(start, in: timeZone), end: date(end, in: timeZone), isAllDay: isAllDay,
+            location: "Room 4", notes: "Agenda", url: nil, timeZone: zone
+        )
+    }
+
+    func testCreateTimedEventPostsLocalTimesInTheDraftZone() async throws {
+        let graph = Graph([Answer(status: 201, body: Self.event(id: "new"))])
+
+        let created = try await client(graph).create(Self.draft(), calendarID: "cal/1")
+
+        let requests = await graph.requests
+        let request = try XCTUnwrap(requests.first)
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertEqual(request.url?.absoluteString, "https://graph.microsoft.com/v1.0/me/calendars/cal%2F1/events")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "application/json")
+        let body = Self.json(request)
+        XCTAssertEqual(body["subject"] as? String, "Design review")
+        XCTAssertEqual(body["isAllDay"] as? Bool, false)
+        XCTAssertEqual(body["start"] as? [String: String], ["dateTime": "2026-12-02T10:00:00", "timeZone": "Europe/Berlin"])
+        XCTAssertEqual(body["end"] as? [String: String], ["dateTime": "2026-12-02T11:00:00", "timeZone": "Europe/Berlin"])
+        XCTAssertEqual(body["location"] as? [String: String], ["displayName": "Room 4"])
+        XCTAssertEqual(body["body"] as? [String: String], ["contentType": "text", "content": "Agenda"])
+        XCTAssertEqual(created.id, "new")
+        XCTAssertEqual(created.calendarID, "cal/1")
+        XCTAssertEqual(created.start, Self.date("2026-12-02 10:00"))
+    }
+
+    func testCreateAllDayEventEndsTheDayAfterItsLastDay() async throws {
+        let graph = Graph([Answer(status: 201, body: Self.event(
+            id: "new", start: "2026-12-03T00:00:00.0000000", end: "2026-12-05T00:00:00.0000000", isAllDay: true
+        ))])
+        let draft = Self.draft(start: "2026-12-03 00:00", end: "2026-12-04 00:00", isAllDay: true)
+
+        let created = try await client(graph).create(draft, calendarID: "cal-1")
+
+        let requests = await graph.requests
+        let body = Self.json(try XCTUnwrap(requests.first))
+        XCTAssertEqual(body["isAllDay"] as? Bool, true)
+        XCTAssertEqual(body["start"] as? [String: String], ["dateTime": "2026-12-03T00:00:00", "timeZone": "Europe/Berlin"])
+        XCTAssertEqual(body["end"] as? [String: String], ["dateTime": "2026-12-05T00:00:00", "timeZone": "Europe/Berlin"])
+        XCTAssertEqual(created.start, Self.date("2026-12-03 00:00"))
+        XCTAssertEqual(created.end, Self.date("2026-12-05 00:00"))
+    }
+
+    /// Graph's create takes Windows zones and a fixed list of IANA ones; a
+    /// zone off that list goes as UTC rather than being refused.
+    func testCreateInAZoneGraphDoesNotListWritesUTC() async throws {
+        let graph = Graph([Answer(status: 201, body: Self.event(id: "new"))])
+
+        _ = try await client(graph).create(Self.draft(zone: "Europe/Amsterdam"), calendarID: "cal-1")
+
+        let requests = await graph.requests
+        let body = Self.json(try XCTUnwrap(requests.first))
+        XCTAssertEqual(body["start"] as? [String: String], ["dateTime": "2026-12-02T09:00:00", "timeZone": "UTC"])
+    }
+
+    /// Should Graph answer a write in a Windows zone name Foundation cannot
+    /// read, the draft's own times stand.
+    func testWriteAnsweredInAWindowsZoneKeepsTheDraftTimes() async throws {
+        let graph = Graph([Answer(status: 201, body: Self.event(id: "new", zone: "W. Europe Standard Time"))])
+
+        let created = try await client(graph).create(Self.draft(), calendarID: "cal-1")
+
+        XCTAssertEqual(created.start, Self.date("2026-12-02 10:00"))
+        XCTAssertEqual(created.end, Self.date("2026-12-02 11:00"))
+    }
+
+    func testUpdatePatchesThatOccurrenceOnly() async throws {
+        let graph = Graph([.ok(Self.event(id: "occ/2"))])
+
+        let updated = try await client(graph).update(eventID: "occ/2", calendarID: "cal-1", with: Self.draft())
+
+        let requests = await graph.requests
+        let request = try XCTUnwrap(requests.first)
+        XCTAssertEqual(request.httpMethod, "PATCH")
+        XCTAssertEqual(request.url?.absoluteString, "https://graph.microsoft.com/v1.0/me/events/occ%2F2")
+        XCTAssertEqual(Self.json(request)["subject"] as? String, "Design review")
+        XCTAssertEqual(updated.id, "occ/2")
+    }
+
+    func testUpdateClearsEmptiedFields() async throws {
+        let graph = Graph([.ok(Self.event())])
+        var draft = Self.draft()
+        draft.location = nil
+        draft.notes = nil
+
+        _ = try await client(graph).update(eventID: "ev-1", calendarID: "cal-1", with: draft)
+
+        let requests = await graph.requests
+        let body = Self.json(try XCTUnwrap(requests.first))
+        XCTAssertEqual(body["location"] as? [String: String], ["displayName": ""])
+        XCTAssertEqual(body["body"] as? [String: String], ["contentType": "text", "content": ""])
+    }
+
+    func testDeleteRemovesThatOccurrence() async throws {
+        let graph = Graph([Answer(status: 204, body: "")])
+
+        try await client(graph).delete(eventID: "occ=3", calendarID: "cal-1")
+
+        let requests = await graph.requests
+        XCTAssertEqual(requests.first?.httpMethod, "DELETE")
+        XCTAssertEqual(requests.first?.url?.absoluteString, "https://graph.microsoft.com/v1.0/me/events/occ%3D3")
+    }
+
+    func testDeletingAGoneEventIsNotFound() async {
+        let graph = Graph([Answer(status: 404, body: #"{"error": {"code": "ErrorItemNotFound", "message": "Not found."}}"#)])
+
+        await assertThrows(.notFound) { try await self.client(graph).delete(eventID: "gone", calendarID: "cal-1") }
+    }
+
+    // MARK: - Errors
+
+    func testRejectedKeyIsRenewedOnceAndTheRequestRetried() async throws {
+        let keys = Keys()
+        let graph = Graph([
+            Answer(status: 401, body: #"{"error": {"code": "InvalidAuthenticationToken", "message": "Expired"}}"#),
+            .ok(#"{"value": []}"#),
+        ])
+
+        _ = try await client(graph, keys: keys).calendars()
+
+        let requests = await graph.requests
+        XCTAssertEqual(requests.map { $0.value(forHTTPHeaderField: "Authorization") }, ["Bearer key-1", "Bearer key-2"])
+        let renewals = await keys.renewals
+        XCTAssertEqual(renewals, 1)
+    }
+
+    func testRenewalThatCannotReachMicrosoftIsUnreachableNotRevoked() async {
+        let graph = Graph([Answer(status: 401, body: "")])
+        let keys = Keys(renewal: MailSignInError.unreachable)
+
+        await assertThrows(.unreachable) { try await self.client(graph, keys: keys).calendars() }
+    }
+
+    func testRenewalRefusedForGoodIsAccessRevoked() async {
+        let graph = Graph([Answer(status: 401, body: "")])
+        let keys = Keys(renewal: MailSignInError.accessRevoked)
+
+        await assertThrows(.accessRevoked) { try await self.client(graph, keys: keys).calendars() }
+    }
+
+    func testProviderReasonComesBackAsRejected() async {
+        let graph = Graph([Answer(status: 400, body: """
+        {"error": {"code": "ErrorInvalidRequest", "message": "Your request can't be completed. The time zone is invalid."}}
+        """)])
+
+        await assertThrows(.rejected("Your request can't be completed. The time zone is invalid.")) {
+            try await self.client(graph).create(Self.draft(), calendarID: "cal-1")
+        }
+    }
+
+    func testAccessDeniedToACalendarIsRejected() async {
+        let graph = Graph([Answer(status: 403, body: #"{"error": {"code": "ErrorAccessDenied", "message": "Access is denied."}}"#)])
+
+        await assertThrows(.rejected("Access is denied.")) {
+            try await self.client(graph).update(eventID: "ev-1", calendarID: "cal-1", with: Self.draft())
+        }
+    }
+
+    func testThrottledOrFailingGraphIsUnreachable() async {
+        for status in [429, 500, 503] {
+            let graph = Graph([Answer(status: status, body: #"{"error": {"code": "x", "message": "Try later"}}"#)])
+            await assertThrows(.unreachable) { try await self.client(graph).events(calendarID: "cal-1", in: Self.week) }
+        }
+    }
+
+    func testAnswerThatIsNotGraphsIsUnreachable() async {
+        let graph = Graph([.ok("<html>captive portal</html>")])
+
+        await assertThrows(.unreachable) { try await self.client(graph).calendars() }
+    }
+
+    func testOfflineIsUnreachable() async {
+        let graph = Graph([])
+
+        await assertThrows(.unreachable) { try await self.client(graph).calendars() }
+    }
 }

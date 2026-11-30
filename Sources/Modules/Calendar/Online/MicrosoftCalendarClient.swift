@@ -221,17 +221,120 @@ struct MicrosoftCalendarClient: OnlineCalendarClient {
         return matches.lazy.compactMap { webURL($0.url?.absoluteString) }.first
     }
 
+    // MARK: - Writes
+
+    /// `POST /me/calendars/{id}/events` (graph/api/calendar-post-events).
     func create(_ draft: RemoteEventDraft, calendarID: String) async throws -> RemoteEvent {
-        throw OnlineCalendarError.unreachable
+        let url = Self.url(path: ["me", "calendars", calendarID, "events"])
+        return try await write(draft, to: request(url, method: "POST", body: body(of: draft)), calendarID: calendarID)
     }
 
+    /// `PATCH /me/events/{id}` (graph/api/event-update). A calendar view
+    /// hands out occurrence ids, so this edits that occurrence only.
     func update(eventID: String, calendarID: String, with draft: RemoteEventDraft) async throws -> RemoteEvent {
-        throw OnlineCalendarError.unreachable
+        let url = Self.url(path: ["me", "events", eventID])
+        return try await write(draft, to: request(url, method: "PATCH", body: body(of: draft)), calendarID: calendarID)
     }
 
+    /// `DELETE /me/events/{id}` (graph/api/event-delete): an occurrence id
+    /// cancels that occurrence only.
     func delete(eventID: String, calendarID: String) async throws {
-        throw OnlineCalendarError.unreachable
+        _ = try await send(request(Self.url(path: ["me", "events", eventID]), method: "DELETE"))
     }
+
+    private func write(_ draft: RemoteEventDraft, to request: URLRequest, calendarID: String) async throws -> RemoteEvent {
+        let event: GraphEvent = try decoded(await send(request))
+        let end = draft.isAllDay ? Self.dayAfter(draft.end, in: localZone(draft)) : draft.end
+        guard let written = remoteEvent(event, calendarID: calendarID, fallback: (draft.start, end)) else {
+            throw OnlineCalendarError.unreachable
+        }
+        return written
+    }
+
+    /// Times go as wall-clock values in the draft's zone when Graph takes
+    /// that zone, else in UTC. An all-day event runs from midnight of its
+    /// first day to midnight after its last (`isAllDay` wants midnights in
+    /// one zone). Emptied fields are sent empty so an edit clears them.
+    private func body(of draft: RemoteEventDraft) -> Data? {
+        let (zone, zoneName) = Self.writeZone(draft)
+        let start: String
+        let end: String
+        if draft.isAllDay {
+            // The days are the draft's own; their midnights are labelled
+            // with the written zone.
+            let local = localZone(draft)
+            start = Self.wallClock(draft.start, in: local, midnight: true)
+            end = Self.wallClock(Self.dayAfter(draft.end, in: local), in: local, midnight: true)
+        } else {
+            start = Self.wallClock(draft.start, in: zone, midnight: false)
+            end = Self.wallClock(draft.end, in: zone, midnight: false)
+        }
+        let object: [String: Any] = [
+            "subject": draft.title,
+            "isAllDay": draft.isAllDay,
+            "start": ["dateTime": start, "timeZone": zoneName],
+            "end": ["dateTime": end, "timeZone": zoneName],
+            "location": ["displayName": draft.location ?? ""],
+            "body": ["contentType": "text", "content": draft.notes ?? ""],
+        ]
+        return try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+    }
+
+    /// The zone to write in and Graph's name for it (Foundation calls UTC
+    /// "GMT").
+    private static func writeZone(_ draft: RemoteEventDraft) -> (zone: TimeZone, name: String) {
+        if writableZones.contains(draft.timeZone), let zone = TimeZone(identifier: draft.timeZone) {
+            return (zone, draft.timeZone)
+        }
+        return (TimeZone(identifier: "UTC")!, "UTC")
+    }
+
+    /// The zone the draft's all-day midnights are in.
+    private func localZone(_ draft: RemoteEventDraft) -> TimeZone {
+        TimeZone(identifier: draft.timeZone) ?? timeZone
+    }
+
+    private static func dayAfter(_ date: Date, in zone: TimeZone) -> Date {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        return calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: date)) ?? date
+    }
+
+    /// `2026-12-02T10:00:00` in `zone`, or that day's midnight.
+    private static func wallClock(_ date: Date, in zone: TimeZone, midnight: Bool) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        let day = midnight ? calendar.startOfDay(for: date) : date
+        let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: day)
+        return String(
+            format: "%04d-%02d-%02dT%02d:%02d:%02d",
+            parts.year ?? 0, parts.month ?? 0, parts.day ?? 0, parts.hour ?? 0, parts.minute ?? 0, parts.second ?? 0
+        )
+    }
+
+    /// The IANA names Graph lists beside Windows zone names
+    /// (graph/api/resources/datetimetimezone, "Additional time zones").
+    private static let writableZones: Set<String> = [
+        "UTC", "Etc/GMT+12", "Etc/GMT+11", "Pacific/Honolulu", "America/Anchorage", "America/Santa_Isabel",
+        "America/Los_Angeles", "America/Phoenix", "America/Chihuahua", "America/Denver", "America/Guatemala",
+        "America/Chicago", "America/Mexico_City", "America/Regina", "America/Bogota", "America/New_York",
+        "America/Indiana/Indianapolis", "America/Caracas", "America/Asuncion", "America/Halifax", "America/Cuiaba",
+        "America/La_Paz", "America/Santiago", "America/St_Johns", "America/Sao_Paulo",
+        "America/Argentina/Buenos_Aires", "America/Cayenne", "America/Godthab", "America/Montevideo",
+        "America/Bahia", "Etc/GMT+2", "Atlantic/Azores", "Atlantic/Cape_Verde", "Africa/Casablanca", "Etc/GMT",
+        "Europe/London", "Atlantic/Reykjavik", "Europe/Berlin", "Europe/Budapest", "Europe/Paris", "Europe/Warsaw",
+        "Africa/Lagos", "Africa/Windhoek", "Europe/Bucharest", "Asia/Beirut", "Africa/Cairo", "Asia/Damascus",
+        "Africa/Johannesburg", "Europe/Kyiv", "Europe/Istanbul", "Asia/Jerusalem", "Asia/Amman", "Asia/Baghdad",
+        "Europe/Kaliningrad", "Asia/Riyadh", "Africa/Nairobi", "Asia/Tehran", "Asia/Dubai", "Asia/Baku",
+        "Europe/Moscow", "Indian/Mauritius", "Asia/Tbilisi", "Asia/Yerevan", "Asia/Kabul", "Asia/Karachi",
+        "Asia/Tashkent", "Asia/Kolkata", "Asia/Colombo", "Asia/Kathmandu", "Asia/Almaty", "Asia/Dhaka",
+        "Asia/Yekaterinburg", "Asia/Rangoon", "Asia/Yangon", "Asia/Bangkok", "Asia/Novosibirsk", "Asia/Shanghai",
+        "Asia/Krasnoyarsk", "Asia/Singapore", "Australia/Perth", "Asia/Taipei", "Asia/Ulaanbaatar", "Asia/Irkutsk",
+        "Asia/Tokyo", "Asia/Seoul", "Australia/Adelaide", "Australia/Darwin", "Australia/Brisbane",
+        "Australia/Sydney", "Pacific/Port_Moresby", "Australia/Hobart", "Asia/Yakutsk", "Pacific/Guadalcanal",
+        "Asia/Vladivostok", "Pacific/Auckland", "Etc/GMT-12", "Pacific/Fiji", "Asia/Magadan", "Pacific/Tongatapu",
+        "Pacific/Apia", "Pacific/Kiritimati",
+    ]
 
     // MARK: - HTTP
 
@@ -334,8 +437,8 @@ private struct GraphEvent: Decodable {
     struct Body: Decodable { let content: String? }
     struct OnlineMeeting: Decodable { let joinUrl: String? }
     struct Recipient: Decodable { let emailAddress: GraphEmailAddress? }
+    struct Status: Decodable { let response: String? }
     struct Attendee: Decodable {
-        struct Status: Decodable { let response: String? }
         let emailAddress: GraphEmailAddress?
         let status: Status?
     }
