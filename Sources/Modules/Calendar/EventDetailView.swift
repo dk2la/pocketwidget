@@ -261,10 +261,13 @@ struct EventDetailView: View {
         }
         confirmTask?.cancel()
         confirmingDelete = false
-        do {
-            try service.delete(event)
-        } catch {
-            service.lastError = error.localizedDescription
+        let event = event
+        Task {
+            do {
+                try await service.delete(event)
+            } catch {
+                service.lastError = error.localizedDescription
+            }
         }
     }
 
