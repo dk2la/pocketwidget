@@ -119,9 +119,16 @@ final class CalendarService {
     /// Adds a source (a connected online account) and loads it. A source
     /// with the same id replaces the old one.
     func addSource(_ source: any CalendarSource) {
-        sources.first { $0.id == source.id }?.onChange = nil
-        sources.removeAll { $0.id == source.id }
-        attach(source)
+        addSources([source])
+    }
+
+    /// Adds several sources with one load: the accounts restored at launch.
+    func addSources(_ added: [any CalendarSource]) {
+        for source in added {
+            sources.first { $0.id == source.id }?.onChange = nil
+            sources.removeAll { $0.id == source.id }
+            attach(source)
+        }
         updateAccess()
         reload()
     }

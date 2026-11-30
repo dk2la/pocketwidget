@@ -13,33 +13,32 @@ import SwiftUI
 /// the next request goes through. The calendars and events loaded last
 /// stay in memory either way, so the agenda keeps working offline and while
 /// the account waits for a new sign-in. Nothing is written to disk.
+///
+/// Observable so a screen reading `status` (through the service or
+/// `CalendarAccounts`) follows it.
 @MainActor
+@Observable
 final class OnlineCalendarSource: CalendarSource {
     let account: CalendarAccount
     var id: String { account.id }
-    private(set) var status: CalendarSourceStatus = .ready {
-        didSet {
-            guard status != oldValue else { return }
-            log.info("\(self.account.provider.name, privacy: .public) account status: \(String(describing: self.status), privacy: .public)")
-            onChange?()
-        }
-    }
+    /// Changed only through `setStatus`, which tells the service.
+    private(set) var status: CalendarSourceStatus = .ready
     private(set) var calendars: [CalendarInfo] = []
-    var onChange: (() -> Void)?
+    @ObservationIgnored var onChange: (() -> Void)?
 
     /// The provider's own description of the calendars, by provider id.
-    private var remoteCalendars: [String: RemoteCalendar] = [:]
+    @ObservationIgnored private var remoteCalendars: [String: RemoteCalendar] = [:]
     /// The last answers per provider calendar id, oldest range first.
-    private var loaded: [String: [(range: DateInterval, events: [CalendarEvent])]] = [:]
+    @ObservationIgnored private var loaded: [String: [(range: DateInterval, events: [CalendarEvent])]] = [:]
     private static let rememberedRanges = 6
     /// When the calendar list was last fetched; nil forces the next fetch.
-    private var listLoadedAt: Date?
+    @ObservationIgnored private var listLoadedAt: Date?
     static let calendarListMaxAge: TimeInterval = 5 * 60
-    private let client: any OnlineCalendarClient
+    @ObservationIgnored private let client: any OnlineCalendarClient
     /// Days of all-day events and of drafts begin at its midnights.
-    private let calendar: Calendar
-    private let now: () -> Date
-    private let log = Logger(subsystem: "com.dk2la.pocket", category: "calendar")
+    @ObservationIgnored private let calendar: Calendar
+    @ObservationIgnored private let now: () -> Date
+    @ObservationIgnored private let log = Logger(subsystem: "com.dk2la.pocket", category: "calendar")
 
     /// - Parameters:
     ///   - calendar: the zone all-day events are local days in.
@@ -90,7 +89,7 @@ final class OnlineCalendarSource: CalendarSource {
         if status == .ready {
             onChange?()
         } else {
-            status = .ready
+            setStatus(.ready)
         }
     }
 
@@ -310,8 +309,15 @@ final class OnlineCalendarSource: CalendarSource {
 
     // MARK: - Status
 
+    private func setStatus(_ new: CalendarSourceStatus) {
+        guard new != status else { return }
+        status = new
+        log.info("\(self.account.provider.name, privacy: .public) account status: \(String(describing: new), privacy: .public)")
+        onChange?()
+    }
+
     private func succeeded() {
-        if status == .unreachable { status = .ready }
+        if status == .unreachable { setStatus(.ready) }
     }
 
     /// Only a refusal for good asks for a new sign-in; anything else proves
@@ -319,9 +325,9 @@ final class OnlineCalendarSource: CalendarSource {
     private func failed(_ error: Error, doing what: String) {
         switch error {
         case OnlineCalendarError.accessRevoked:
-            status = .needsSignInAgain
+            setStatus(.needsSignInAgain)
         case OnlineCalendarError.unreachable:
-            if status == .ready { status = .unreachable }
+            if status == .ready { setStatus(.unreachable) }
         default:
             log.error("\(self.account.provider.name, privacy: .public) \(what, privacy: .public) failed")
         }
