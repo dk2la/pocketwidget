@@ -9,9 +9,9 @@ import SwiftUI
 @MainActor
 final class WidgetWindowController: NSObject {
     private let panel = FloatingPanel()
-    private let viewModel = WidgetViewModel()
+    let viewModel = WidgetViewModel()
     private let settings: AppSettings
-    private let services: ModuleServices
+    let services: ModuleServices
     private var collapseTask: Task<Void, Never>?
     private var openTask: Task<Void, Never>?
     private var dragStartMouse: CGPoint?
@@ -76,6 +76,7 @@ final class WidgetWindowController: NSObject {
         attach()
         observeAccess()
         observeChats()
+        observeCalendar()
         setUpLiveEvents()
     }
 
