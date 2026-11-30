@@ -93,16 +93,41 @@ enum CalendarSourceError: LocalizedError, Equatable {
     /// permission).
     case unavailable(CalendarSourceStatus)
     /// The provider refused the change; the text is its own reason, shown
-    /// as is in the form.
+    /// as is in the form, or empty when it gave none.
     case rejected(String)
+    /// The event changed at the provider since Pocket read it.
+    case changedElsewhere
 
+    // In English; the form shows `message`, in the app's language.
     var errorDescription: String? {
         switch self {
-        case .eventNotFound: "The event no longer exists."
-        case .noWritableCalendar: "No calendar accepts new events."
-        case .unavailable(.needsSignInAgain): "Sign in to this account again."
-        case .unavailable: "The calendar could not be reached."
-        case .rejected(let reason): reason
+        case .eventNotFound: "The event no longer exists"
+        case .noWritableCalendar: "No calendar accepts new events"
+        case .unavailable(let status): "The calendar is not available (\(status))"
+        case .rejected(let reason) where !reason.isEmpty: reason
+        case .rejected: "The provider refused the change"
+        case .changedElsewhere: "The event changed elsewhere"
         }
+    }
+
+    /// What the form and the detail card show, in the app's language. A
+    /// provider's own reason stays in its words.
+    @MainActor var message: String {
+        switch self {
+        case .eventNotFound: L10n.t(.calAccErrorEventGone)
+        case .noWritableCalendar: L10n.t(.calAccErrorNoWritableCalendar)
+        case .unavailable(.needsSignInAgain): L10n.t(.calAccErrorSignInAgainFirst)
+        case .unavailable: L10n.t(.calAccErrorCalendarUnreachable)
+        case .rejected(let reason) where !reason.isEmpty: reason
+        case .rejected: L10n.t(.calAccErrorRefused)
+        case .changedElsewhere: L10n.t(.calAccErrorChangedElsewhere)
+        }
+    }
+}
+
+extension Error {
+    /// The text the calendar screens show for a failed save or delete.
+    @MainActor var calendarMessage: String {
+        (self as? CalendarSourceError)?.message ?? localizedDescription
     }
 }

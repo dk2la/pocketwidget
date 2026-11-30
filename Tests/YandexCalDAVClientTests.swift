@@ -401,7 +401,7 @@ final class YandexCalDAVClientTests: XCTestCase {
             (429, .unreachable),
             (404, .notFound),
             (410, .notFound),
-            (412, .rejected("The event was changed elsewhere. Refresh and try again.")),
+            (412, .changedElsewhere),
             (403, .rejected("Read-only calendar")),
         ]
         for (status, expected) in cases {

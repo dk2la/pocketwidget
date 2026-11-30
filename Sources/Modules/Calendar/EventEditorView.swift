@@ -301,7 +301,7 @@ struct EventEditorView: View {
             do {
                 try await service.save(draft: draft)
             } catch {
-                service.lastError = error.localizedDescription
+                service.lastError = error.calendarMessage
             }
         }
     }

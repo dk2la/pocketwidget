@@ -294,6 +294,9 @@ final class OnlineCalendarSource: CalendarSource {
         case OnlineCalendarError.notFound:
             succeeded()
             return .eventNotFound
+        case OnlineCalendarError.changedElsewhere:
+            succeeded()
+            return .changedElsewhere
         case OnlineCalendarError.accessRevoked:
             failed(error, doing: "write")
             return .unavailable(.needsSignInAgain)

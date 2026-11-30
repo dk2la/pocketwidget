@@ -30,6 +30,9 @@ final class CalendarService {
 
     /// Calendars the user picked. Empty means "all of them".
     private(set) var enabledCalendarIDs: Set<String> = []
+    /// Sources whose calendars join the visibility choice on their first
+    /// load (see `addSource(_:showingItsCalendars:)`).
+    @ObservationIgnored private var sourcesToShow: Set<String> = []
     /// Agenda-first: the list is what answers "when is my next meeting";
     /// the grid stays one toggle away.
     private(set) var displayMode: CalendarDisplayMode = .listOnly
@@ -119,7 +122,12 @@ final class CalendarService {
 
     /// Adds a source (a connected online account) and loads it. A source
     /// with the same id replaces the old one.
-    func addSource(_ source: any CalendarSource) {
+    ///
+    /// - Parameter showingItsCalendars: a freshly connected account: its
+    ///   calendars join a stored visibility choice once they load, so its
+    ///   events show straight away. A restored account keeps the choice.
+    func addSource(_ source: any CalendarSource, showingItsCalendars: Bool = false) {
+        if showingItsCalendars { sourcesToShow.insert(source.id) }
         addSources([source])
     }
 
@@ -140,6 +148,7 @@ final class CalendarService {
         guard let index = sources.firstIndex(where: { $0.id == id }) else { return }
         let source = sources.remove(at: index)
         source.onChange = nil
+        sourcesToShow.remove(id)
         let owned = Set(source.calendars.map(\.id))
         let isOwned = { (calendarID: String) in
             owned.contains(calendarID) || CalendarSourceID.providerID(of: calendarID, in: id) != nil
@@ -256,6 +265,17 @@ final class CalendarService {
             saveVisibility()
         }
         reload()
+    }
+
+    /// An empty choice already shows everything; a stored one gets the new
+    /// account's calendars added, once they are known.
+    private func showCalendarsOfNewSources() {
+        for source in sources where sourcesToShow.contains(source.id) && !source.calendars.isEmpty {
+            sourcesToShow.remove(source.id)
+            guard !enabledCalendarIDs.isEmpty else { continue }
+            enabledCalendarIDs.formUnion(source.calendars.map(\.id))
+            saveVisibility()
+        }
     }
 
     private func saveVisibility() {
@@ -485,6 +505,7 @@ extension CalendarService {
             await source.reloadCalendars()
         }
         guard current == generation, !isDemo else { return }
+        showCalendarsOfNewSources()
         let all = sources.filter { $0.status != .needsPermission }.flatMap(\.calendars)
         calendars = all.sorted { ($0.sourceTitle, $0.title) < ($1.sourceTitle, $1.title) }
         let ready = Set(sources.filter { $0.status == .ready }.map(\.id))

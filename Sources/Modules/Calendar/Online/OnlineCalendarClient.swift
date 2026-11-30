@@ -67,8 +67,11 @@ enum OnlineCalendarError: Error, Equatable {
     /// The event or calendar is gone at the provider.
     case notFound
     /// The provider refused the request; the text is its own reason, for
-    /// the form.
+    /// the form, or empty when it gave none.
     case rejected(String)
+    /// The event changed at the provider since it was read (an ETag
+    /// mismatch); reading it again and repeating the change helps.
+    case changedElsewhere
 }
 
 /// Hands a client an access key for its account. The online source builds

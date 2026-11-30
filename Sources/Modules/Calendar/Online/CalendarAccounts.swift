@@ -205,7 +205,7 @@ final class CalendarAccounts {
         if let source = sources[account.id] {
             source.signedInAgain()
         } else if let source = makeSource(for: account) {
-            service.addSource(source)
+            service.addSource(source, showingItsCalendars: true)
         }
     }
 

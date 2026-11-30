@@ -250,9 +250,22 @@ final class CalendarServiceTests: XCTestCase {
             try await service.save(draft: draft)
             XCTFail("the save should throw")
         } catch {
-            XCTAssertEqual(error.localizedDescription, "Quota exceeded")
+            XCTAssertEqual(error.calendarMessage, "Quota exceeded")
         }
         XCTAssertTrue(service.isCreating)
+    }
+
+    /// A refusal without a reason, or one of Pocket's own, reads in the
+    /// app's language rather than as a log line.
+    func testFailuresWithoutTheProvidersWordsReadAsPlainSentences() {
+        let generic: [CalendarSourceError] = [
+            .rejected(""), .eventNotFound, .noWritableCalendar, .changedElsewhere,
+            .unavailable(.needsSignInAgain), .unavailable(.unreachable),
+        ]
+        let messages = generic.map(\.message)
+        XCTAssertFalse(messages.contains(where: \.isEmpty))
+        XCTAssertEqual(Set(messages).count, messages.count)
+        XCTAssertEqual(CalendarSourceError.rejected("Quota exceeded").message, "Quota exceeded")
     }
 
     func testReadOnlyCalendarsAreMissingFromTheForm() async {
@@ -288,6 +301,23 @@ final class CalendarServiceTests: XCTestCase {
         await service.settle()
 
         XCTAssertEqual(titles(on: 10, in: service), ["Standup"])
+    }
+
+    /// Someone who once hid a calendar has a stored choice; a freshly
+    /// connected account must still show its events straight away.
+    func testANewlyConnectedAccountShowsItsCalendarsOverAStoredChoice() async {
+        system.scriptedCalendars.append(.fake("gym", title: "Gym", source: system.id))
+        defaults.set(["home"], forKey: "calendar.enabledIDs")
+        online.storedEvents = [event("Standup", day: 10, hour: 9, calendar: Self.work, source: online.id)]
+        let service = await makeService([system])
+
+        service.addSource(online, showingItsCalendars: true)
+        await service.settle()
+
+        XCTAssertTrue(service.isEnabled(Self.work))
+        XCTAssertFalse(service.isEnabled("gym"))
+        XCTAssertEqual(titles(on: 10, in: service), ["Standup"])
+        XCTAssertEqual(Set(defaults.array(forKey: "calendar.enabledIDs") as? [String] ?? []), ["home", Self.work])
     }
 
     func testRemovingASourceDropsItsCalendarsEventsAndVisibility() async {

@@ -276,7 +276,7 @@ struct EventDetailView: View {
             do {
                 try await service.delete(event)
             } catch {
-                service.lastError = error.localizedDescription
+                service.lastError = error.calendarMessage
             }
         }
     }

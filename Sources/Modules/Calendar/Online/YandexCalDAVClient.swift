@@ -373,11 +373,11 @@ struct YandexCalDAVClient: OnlineCalendarClient {
         case 404, 410:
             throw OnlineCalendarError.notFound
         case 412:
-            throw OnlineCalendarError.rejected("The event was changed elsewhere. Refresh and try again.")
+            throw OnlineCalendarError.changedElsewhere
         case 429, 500...:
             throw OnlineCalendarError.unreachable
         default:
-            throw OnlineCalendarError.rejected(Self.reason(in: data) ?? "Yandex Calendar refused the request (\(response.statusCode)).")
+            throw OnlineCalendarError.rejected(Self.reason(in: data) ?? "")
         }
     }
 
