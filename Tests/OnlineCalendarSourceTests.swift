@@ -231,4 +231,130 @@ final class OnlineCalendarSourceTests: XCTestCase {
         await service.refresh()
         XCTAssertEqual(client.requests(.calendars).count, 1)
     }
+
+    // MARK: Writing
+
+    func testANewEventIsCreatedInThePickedOnlineCalendar() async throws {
+        let service = await makeService(makeSource())
+        let draft = EventDraft(title: " Review ", calendarIdentifier: qualified("primary"), start: march(12, 10), end: march(12, 11))
+
+        try await service.save(draft: draft)
+
+        let created = try XCTUnwrap(client.requests(.create).first)
+        XCTAssertEqual(created.calendarID, "primary")
+        XCTAssertEqual(created.draft?.title, "Review")
+        XCTAssertEqual(created.draft?.start, march(12, 10))
+        XCTAssertEqual(created.draft?.end, march(12, 11))
+        XCTAssertEqual(created.draft?.isAllDay, false)
+        XCTAssertEqual(service.selectedEvent?.sourceID, account.id)
+        XCTAssertEqual(titles(on: 12, in: service), ["Review"])
+    }
+
+    func testAnAllDayDraftGoesOutAsItsFirstAndLastDay() async throws {
+        let service = await makeService(makeSource())
+        // What the form holds for 12–13 March: the last day, any time.
+        var draft = EventDraft(title: "Trip", calendarIdentifier: qualified("primary"), start: march(12, 10), end: march(13, 10))
+        draft.isAllDay = true
+
+        try await service.save(draft: draft)
+
+        let sent = try XCTUnwrap(client.requests(.create).first?.draft)
+        XCTAssertTrue(sent.isAllDay)
+        XCTAssertEqual(sent.start, march(12))
+        XCTAssertEqual(sent.end, march(13))
+        XCTAssertEqual(sent.timeZone, calendar.timeZone.identifier)
+    }
+
+    func testAnEditGoesToTheEventsOwnCalendarAndOccurrence() async throws {
+        client.remoteEvents = [.fake(id: "e1", calendar: "primary", title: "Standup", start: march(10, 9), end: march(10, 10))]
+        let service = await makeService(makeSource())
+        let standup = try XCTUnwrap(service.events(forDay: march(10)).first)
+        var draft = EventDraft(event: standup, calendar: calendar)
+        draft.title = "Standup (moved)"
+        draft.start = march(10, 10)
+        draft.end = march(10, 11)
+
+        try await service.save(draft: draft)
+
+        let update = try XCTUnwrap(client.requests(.update).first)
+        XCTAssertEqual(update.eventID, "e1")
+        XCTAssertEqual(update.calendarID, "primary")
+        XCTAssertEqual(update.draft?.title, "Standup (moved)")
+        XCTAssertEqual(update.draft?.start, march(10, 10))
+        XCTAssertEqual(titles(on: 10, in: service), ["Standup (moved)"])
+    }
+
+    func testDeletingSendsTheOccurrenceToTheProvider() async throws {
+        client.remoteEvents = [.fake(id: "e1", calendar: "primary", title: "Standup", start: march(10, 9), end: march(10, 10))]
+        let service = await makeService(makeSource())
+        let standup = try XCTUnwrap(service.events(forDay: march(10)).first)
+
+        try await service.delete(standup)
+
+        XCTAssertEqual(client.requests(.delete), [.init(kind: .delete, calendarID: "primary", eventID: "e1")])
+        XCTAssertEqual(titles(on: 10, in: service), [])
+    }
+
+    func testTheProvidersRefusalReachesTheForm() async {
+        let service = await makeService(makeSource())
+        client.failure = .rejected("The calendar is full.")
+        let draft = EventDraft(title: "Review", calendarIdentifier: qualified("primary"), start: march(12, 10), end: march(12, 11))
+
+        do {
+            try await service.save(draft: draft)
+            XCTFail("the save went through")
+        } catch {
+            XCTAssertEqual(error as? CalendarSourceError, .rejected("The calendar is full."))
+            XCTAssertEqual(error.localizedDescription, "The calendar is full.")
+        }
+        XCTAssertTrue(service.isCreating || service.selectedEvent == nil)
+    }
+
+    func testAnEventGoneAtTheProviderIsReportedAsGone() async throws {
+        client.remoteEvents = [.fake(id: "e1", calendar: "primary", title: "Standup", start: march(10, 9), end: march(10, 10))]
+        let service = await makeService(makeSource())
+        let standup = try XCTUnwrap(service.events(forDay: march(10)).first)
+        client.failure = .notFound
+
+        do {
+            try await service.delete(standup)
+            XCTFail("the delete went through")
+        } catch {
+            XCTAssertEqual(error as? CalendarSourceError, .eventNotFound)
+        }
+    }
+
+    func testAnAccountThatNeedsSignInAgainRefusesWritesWithoutAsking() async throws {
+        client.remoteEvents = [.fake(id: "e1", calendar: "primary", title: "Standup", start: march(10, 9), end: march(10, 10))]
+        let source = makeSource()
+        let service = await makeService(source)
+        let standup = try XCTUnwrap(service.events(forDay: march(10)).first)
+        client.failure = .accessRevoked
+        clock += 3600
+        await service.refresh()
+        client.resetRequests()
+
+        do {
+            try await source.delete(standup)
+            XCTFail("the delete went through")
+        } catch {
+            XCTAssertEqual(error as? CalendarSourceError, .unavailable(.needsSignInAgain))
+        }
+        XCTAssertTrue(client.requests.isEmpty)
+    }
+
+    func testAWriteThatFindsAccessGoneAsksForSignInAgain() async throws {
+        let source = makeSource()
+        let service = await makeService(source)
+        client.failure = .accessRevoked
+        let draft = EventDraft(title: "Review", calendarIdentifier: qualified("primary"), start: march(12, 10), end: march(12, 11))
+
+        do {
+            try await service.save(draft: draft)
+            XCTFail("the save went through")
+        } catch {
+            XCTAssertEqual(error as? CalendarSourceError, .unavailable(.needsSignInAgain))
+        }
+        XCTAssertEqual(source.status, .needsSignInAgain)
+    }
 }

@@ -214,12 +214,94 @@ final class OnlineCalendarSource: CalendarSource {
         )
     }
 
+    // MARK: - Writing
+
+    /// Creates the event in the picked calendar, or edits this occurrence
+    /// in the calendar it already lives in: moving an event between
+    /// calendars is not offered, so a calendar picked for an edit is
+    /// ignored.
     func save(_ draft: EventDraft) async throws -> CalendarEvent {
-        throw CalendarSourceError.unavailable(status)
+        guard status != .needsSignInAgain else { throw CalendarSourceError.unavailable(.needsSignInAgain) }
+        let remoteDraft = remoteDraft(of: draft)
+        let saved: RemoteEvent
+        do {
+            if let eventID = draft.id {
+                guard let reference = reference(of: eventID) else { throw CalendarSourceError.eventNotFound }
+                saved = try await client.update(eventID: reference.eventID, calendarID: reference.calendarID, with: remoteDraft)
+            } else {
+                guard let calendarID = CalendarSourceID.providerID(of: draft.calendarIdentifier, in: id),
+                      remoteCalendars[calendarID]?.isWritable == true
+                else { throw CalendarSourceError.noWritableCalendar }
+                saved = try await client.create(remoteDraft, calendarID: calendarID)
+            }
+        } catch {
+            throw writeError(error)
+        }
+        succeeded()
+        log.info("\(self.account.provider.name, privacy: .public) saved event new=\(draft.id == nil, privacy: .public)")
+        return event(saved)
     }
 
+    /// Removes this occurrence only.
     func delete(_ event: CalendarEvent) async throws {
-        throw CalendarSourceError.unavailable(status)
+        guard status != .needsSignInAgain else { throw CalendarSourceError.unavailable(.needsSignInAgain) }
+        guard let reference = reference(of: event.eventIdentifier) else { throw CalendarSourceError.eventNotFound }
+        do {
+            try await client.delete(eventID: reference.eventID, calendarID: reference.calendarID)
+        } catch {
+            throw writeError(error)
+        }
+        succeeded()
+        // Offline right after, the deleted event must not come back.
+        for (calendarID, ranges) in loaded {
+            loaded[calendarID] = ranges.map { ($0.range, $0.events.filter { $0.id != event.id }) }
+        }
+        log.info("\(self.account.provider.name, privacy: .public) deleted event")
+    }
+
+    private func reference(of eventIdentifier: String) -> EventReference? {
+        CalendarSourceID.providerID(of: eventIdentifier, in: id).flatMap(EventReference.init(encoded:))
+    }
+
+    /// The form in the client's terms. An all-day draft holds its first
+    /// and last day (any time of day); the client wants both as local
+    /// midnights, the last day inclusive — not the service's stored range,
+    /// which ends a second before the next midnight.
+    private func remoteDraft(of draft: EventDraft) -> RemoteEventDraft {
+        let start = draft.isAllDay ? calendar.startOfDay(for: draft.start) : draft.start
+        let end = draft.isAllDay ? calendar.startOfDay(for: max(draft.start, draft.end)) : draft.end
+        return RemoteEventDraft(
+            title: draft.trimmedTitle,
+            start: start,
+            end: end,
+            isAllDay: draft.isAllDay,
+            location: CalendarService.nonEmpty(draft.location),
+            notes: CalendarService.nonEmpty(draft.notes),
+            url: CalendarService.nonEmpty(draft.url).flatMap(URL.init(string:)),
+            timeZone: calendar.timeZone.identifier
+        )
+    }
+
+    /// A write failure in the form's terms. The provider's own refusal
+    /// keeps its words; a refusal or a missing event proves the provider
+    /// is reachable.
+    private func writeError(_ error: Error) -> CalendarSourceError {
+        switch error {
+        case let error as CalendarSourceError:
+            return error
+        case OnlineCalendarError.rejected(let reason):
+            succeeded()
+            return .rejected(reason)
+        case OnlineCalendarError.notFound:
+            succeeded()
+            return .eventNotFound
+        case OnlineCalendarError.accessRevoked:
+            failed(error, doing: "write")
+            return .unavailable(.needsSignInAgain)
+        default:
+            failed(OnlineCalendarError.unreachable, doing: "write")
+            return .unavailable(.unreachable)
+        }
     }
 
     func pageURL(for event: CalendarEvent) -> URL? {
