@@ -32,26 +32,28 @@ final class BrowserCalendarSignIn: CalendarAccountSignIn {
     }
 }
 
-/// Makes the calendar API client of a provider for an access key; nil
+/// Makes the calendar API client of a provider for an account's address
+/// and access key; nil
 /// when Pocket has no calendar client for that provider yet, which also
 /// hides its "Sign in with …" button.
 struct OnlineCalendarClients {
-    let make: @MainActor (SignInProviderKind, CalendarAccessKey) -> (any OnlineCalendarClient)?
+    let make: @MainActor (SignInProviderKind, _ address: String, CalendarAccessKey) -> (any OnlineCalendarClient)?
 
     @MainActor
     func supports(_ kind: SignInProviderKind) -> Bool {
-        make(kind, .unusable) != nil
+        make(kind, "", .unusable) != nil
     }
 
     /// The real clients over the shared HTTP port. The one place a provider
     /// gets its calendar client.
     static func live(transport: @escaping MailSignInTransport = MailSignInHTTP.urlSession) -> OnlineCalendarClients {
-        OnlineCalendarClients { kind, key in
+        OnlineCalendarClients { kind, address, key in
             switch kind {
             case .google: GoogleCalendarClient(transport: transport, key: key)
             case .microsoft: MicrosoftCalendarClient(transport: transport, key: key)
-            // Yandex: see #240. No CalDAV client yet, so no button either.
-            case .yandex: nil
+            // CalDAV needs the address: it decides which events are the
+            // account's own. See docs/yandex-caldav-oauth.md.
+            case .yandex: YandexCalDAVClient(transport: transport, key: key, accountEmail: address)
             }
         }
     }

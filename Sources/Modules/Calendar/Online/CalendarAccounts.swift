@@ -173,7 +173,7 @@ final class CalendarAccounts {
             return .wrongAccount(expected: target.address)
         }
         // Only an account whose calendars load is saved.
-        guard let check = clients.make(attempt.kind, .fresh(result.accessToken.value)) else { return .refused }
+        guard let check = clients.make(attempt.kind, result.email, .fresh(result.accessToken.value)) else { return .refused }
         do {
             _ = try await check.calendars()
         } catch {
@@ -211,7 +211,7 @@ final class CalendarAccounts {
 
     private func makeSource(for account: CalendarAccount) -> OnlineCalendarSource? {
         let key = CalendarAccessKey.saved(accountID: account.id, provider: provider(account.provider), keys: keys)
-        guard let client = clients.make(account.provider, key) else { return nil }
+        guard let client = clients.make(account.provider, account.address, key) else { return nil }
         let source = OnlineCalendarSource(account: account, client: client, calendar: calendar)
         sources[account.id] = source
         return source

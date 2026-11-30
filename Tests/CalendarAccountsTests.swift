@@ -83,7 +83,7 @@ final class CalendarAccountsTests: XCTestCase {
             service: service,
             signIn: signIn,
             keys: keys,
-            clients: OnlineCalendarClients { [unowned self] kind, key in
+            clients: OnlineCalendarClients { [unowned self] kind, _, key in
                 guard let client = clients[kind] else { return nil }
                 clientKeys.append((kind, key))
                 return client
