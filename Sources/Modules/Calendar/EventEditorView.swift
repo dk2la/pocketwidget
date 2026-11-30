@@ -6,6 +6,7 @@ import SwiftUI
 /// sends the user to Calendar.app for that.
 struct EventEditorView: View {
     var service: CalendarService
+    var accounts: CalendarAccounts
     /// nil while creating; the event being rewritten otherwise.
     var editing: CalendarEvent?
 
@@ -15,14 +16,30 @@ struct EventEditorView: View {
     @State private var saving = false
     @FocusState private var titleFocused: Bool
 
-    init(service: CalendarService, editing: CalendarEvent?) {
+    init(service: CalendarService, accounts: CalendarAccounts, editing: CalendarEvent?) {
         self.service = service
+        self.accounts = accounts
         self.editing = editing
         let initial = editing.map { EventDraft(event: $0, calendar: service.calendar) } ?? service.newDraft()
         _draft = State(initialValue: initial)
     }
 
     private var isNew: Bool { editing == nil }
+
+    /// An online event stays in its calendar: the source ignores another
+    /// calendar on edit, so the form does not offer one.
+    private var calendarLocked: Bool {
+        guard let editing else { return false }
+        return accounts.account(id: editing.sourceID) != nil
+    }
+
+    /// The event lives in an online account, where invitees are managed on
+    /// the provider's site, not in Calendar.
+    private var isOnline: Bool {
+        if let editing { return accounts.account(id: editing.sourceID) != nil }
+        let sourceID = service.writableCalendars.first { $0.id == draft.calendarIdentifier }?.sourceID
+        return sourceID.map { accounts.account(id: $0) != nil } ?? false
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -32,7 +49,9 @@ struct EventEditorView: View {
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 8) {
                     fields
-                    inviteesHint
+                    if !isOnline {
+                        inviteesHint
+                    }
                 }
                 .padding(.trailing, 4)
             }
@@ -159,37 +178,75 @@ struct EventEditorView: View {
         .padding(.vertical, 7)
     }
 
+    @ViewBuilder
     private var calendarPicker: some View {
         let current = service.writableCalendars.first { $0.id == draft.calendarIdentifier }
-        return Menu {
-            ForEach(service.writableCalendars) { calendar in
-                Button {
-                    draft.calendarIdentifier = calendar.id
-                } label: {
-                    if calendar.id == draft.calendarIdentifier {
-                        Label(calendar.title, systemImage: "checkmark")
-                    } else {
-                        Text(calendar.title)
+        if calendarLocked {
+            calendarLabel(
+                title: current?.title ?? editing?.calendarTitle,
+                color: current?.color ?? editing?.color,
+                isMenu: false
+            )
+        } else {
+            Menu {
+                let groups = CalendarGroups.make(
+                    service.writableCalendars,
+                    accounts: accounts.accounts,
+                    keepingEmptyAccounts: false
+                )
+                // One flat list while only system calendars can take the
+                // event, as before online accounts; a section per account
+                // otherwise.
+                if groups.count == 1, groups[0].account == nil {
+                    calendarItems(groups[0].calendars)
+                } else {
+                    ForEach(groups) { group in
+                        Section(group.title) {
+                            calendarItems(group.calendars)
+                        }
                     }
                 }
+            } label: {
+                calendarLabel(title: current?.title, color: current?.color, isMenu: true)
             }
-        } label: {
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(current?.color ?? Theme.textQuaternary)
-                    .frame(width: 8, height: 8)
-                Text(current?.title ?? "—")
-                    .font(Theme.subFont)
-                    .lineLimit(1)
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+        }
+    }
+
+    private func calendarItems(_ calendars: [CalendarInfo]) -> some View {
+        ForEach(calendars) { calendar in
+            Button {
+                draft.calendarIdentifier = calendar.id
+            } label: {
+                if calendar.id == draft.calendarIdentifier {
+                    Label(calendar.title, systemImage: "checkmark")
+                } else {
+                    Text(calendar.title)
+                }
+            }
+        }
+    }
+
+    /// The picked calendar: a menu while it can change, plain text for an
+    /// online event, which stays where it is.
+    private func calendarLabel(title: String?, color: Color?, isMenu: Bool) -> some View {
+        HStack(spacing: 6) {
+            Circle()
+                .fill(color ?? Theme.textQuaternary)
+                .frame(width: 8, height: 8)
+            Text(title ?? "—")
+                .font(Theme.subFont)
+                .lineLimit(1)
+            if isMenu {
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.system(size: 8, weight: .semibold))
             }
-            .foregroundStyle(Theme.textPrimary)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
-            .background(Theme.raisedFill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
         }
-        .menuStyle(.borderlessButton)
+        .foregroundStyle(isMenu ? Theme.textPrimary : Theme.textSecondary)
+        .padding(.horizontal, isMenu ? 10 : 0)
+        .padding(.vertical, 4)
+        .background(isMenu ? Theme.raisedFill : .clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
         .fixedSize()
     }
 
