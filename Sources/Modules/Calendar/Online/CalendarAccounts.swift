@@ -36,6 +36,7 @@ final class CalendarAccounts {
     /// superseded one finds another tag and leaves the state alone.
     @ObservationIgnored private var attemptTag: UUID?
     @ObservationIgnored private var timer: CalendarRefreshTimer?
+    @ObservationIgnored private var calendarModuleVisible = false
     @ObservationIgnored private let log = Logger(subsystem: "com.dk2la.pocket", category: "calendar")
 
     nonisolated static let refreshInterval: Duration = .seconds(5 * 60)
@@ -189,7 +190,10 @@ final class CalendarAccounts {
             return .notSaved
         }
         save(account, isNew: existing == nil)
-        log.info("\(name, privacy: .public) calendar account connected again=\(existing != nil, privacy: .public) accounts=\(self.stored.count, privacy: .public)")
+        log.info("""
+        \(name, privacy: .public) calendar account connected \
+        again=\(existing != nil, privacy: .public) accounts=\(self.stored.count, privacy: .public)
+        """)
         return nil
     }
 
@@ -238,9 +242,11 @@ final class CalendarAccounts {
         if visible { timer?.start() } else { timer?.stop() }
     }
 
-    /// The Calendar module came on screen: what changed elsewhere shows now.
-    func calendarModuleOpened() {
-        guard !service.isDemo, !sources.isEmpty else { return }
+    /// Whether the Calendar module is on screen. Coming on screen fetches
+    /// online accounts at once, so what changed elsewhere shows now.
+    func setCalendarModuleVisible(_ visible: Bool) {
+        defer { calendarModuleVisible = visible }
+        guard visible, !calendarModuleVisible, !service.isDemo, !sources.isEmpty else { return }
         service.reload()
     }
 

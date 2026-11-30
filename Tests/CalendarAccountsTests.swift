@@ -74,9 +74,11 @@ final class CalendarAccountsTests: XCTestCase {
     }
 
     private func makeAccounts(sleep: @escaping CalendarRefreshTimer.Sleep = { _ in try await Task.sleep(for: .seconds(3600)) }) -> CalendarAccounts {
-        let keys = SignInAccessKeys(refreshKeys: SecretVault(store: keychain), now: { [now] in now }) { _, _ in
-            throw MailSignInError.accessRevoked
-        }
+        let keys = SignInAccessKeys(
+            refreshKeys: SecretVault(store: keychain),
+            now: { [now] in now },
+            renew: { _, _ in throw MailSignInError.accessRevoked }
+        )
         return CalendarAccounts(
             service: service,
             signIn: signIn,
@@ -335,10 +337,14 @@ final class CalendarAccountsTests: XCTestCase {
         await service.settle()
         clients[.google]?.resetRequests()
 
-        accounts.calendarModuleOpened()
+        accounts.setCalendarModuleVisible(true)
         await service.settle()
+        XCTAssertEqual(clients[.google]?.requests(.events).count, 1)
 
-        XCTAssertFalse(clients[.google]?.requests(.events).isEmpty ?? true)
+        // Staying on screen is not opening it again.
+        accounts.setCalendarModuleVisible(true)
+        await service.settle()
+        XCTAssertEqual(clients[.google]?.requests(.events).count, 1)
     }
 
     func testWhileTheWidgetIsVisibleOnlineAccountsAreRefreshedOnATimer() async throws {
