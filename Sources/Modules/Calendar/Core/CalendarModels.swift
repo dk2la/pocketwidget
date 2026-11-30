@@ -19,13 +19,20 @@ enum CalendarDisplayMode: String, CaseIterable, Identifiable {
     }
 }
 
-/// A calendar available in the system (iCloud, Google, Exchange, …).
+/// A calendar from one calendar source: a system one (iCloud, Exchange, …)
+/// or one of a connected online account.
 struct CalendarInfo: Identifiable, Equatable {
+    /// Unique across sources (see `CalendarSourceID`).
     let id: String
     let title: String
-    /// Account the calendar belongs to — "iCloud", "Google", …
+    /// Account the calendar belongs to — "iCloud", "Google", … for system
+    /// calendars, the address for an online account.
     let sourceTitle: String
     let color: Color
+    /// The `CalendarSource` that owns the calendar.
+    var sourceID: String = CalendarSourceID.eventKit
+    /// Accepts new and edited events.
+    var isWritable: Bool = true
 }
 
 struct CalendarEvent: Identifiable, Equatable, Sendable {
@@ -64,7 +71,10 @@ struct CalendarEvent: Identifiable, Equatable, Sendable {
     /// The calendar accepts changes and the event is ours — an invite from
     /// someone else can only be answered, not rewritten.
     let isEditable: Bool
+    /// Unique across sources; what `EventDraft.id` carries for an edit.
     let eventIdentifier: String
+    /// The `CalendarSource` that owns the event.
+    var sourceID: String = CalendarSourceID.eventKit
 }
 
 /// Form values for a new or edited event. `id == nil` creates.
