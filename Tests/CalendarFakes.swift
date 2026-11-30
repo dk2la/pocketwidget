@@ -20,6 +20,9 @@ final class FakeCalendarSource: CalendarSource, CalendarPermission {
     var storedEvents: [CalendarEvent]
     /// Thrown by the next save or delete, when set.
     var failure: CalendarSourceError?
+    /// How long each next events request takes to answer, in order — a
+    /// slow account. Empty answers at once.
+    var answerDelays: [Duration] = []
 
     /// Permission (system source only): what the question answers.
     var refused = false
@@ -65,9 +68,13 @@ final class FakeCalendarSource: CalendarSource, CalendarPermission {
 
     func events(in range: DateInterval, calendarIDs: Set<String>) async -> [CalendarEvent] {
         eventRequests.append((range, calendarIDs))
-        return storedEvents.filter {
+        let answer = storedEvents.filter {
             calendarIDs.contains($0.calendarIdentifier) && $0.end > range.start && $0.start < range.end
         }
+        if !answerDelays.isEmpty {
+            try? await Task.sleep(for: answerDelays.removeFirst())
+        }
+        return answer
     }
 
     func save(_ draft: EventDraft) async throws -> CalendarEvent {
@@ -124,7 +131,7 @@ extension CalendarInfo {
 
 extension CalendarEvent {
     static func fake(
-        id: String,
+        id: String? = nil,
         title: String,
         start: Date,
         end: Date,
@@ -133,7 +140,7 @@ extension CalendarEvent {
         isAllDay: Bool = false
     ) -> CalendarEvent {
         CalendarEvent(
-            id: id,
+            id: id ?? "\(source)|\(title)",
             title: title,
             start: start,
             end: end,
@@ -147,7 +154,7 @@ extension CalendarEvent {
             calendarIdentifier: calendar,
             attendees: [],
             isEditable: true,
-            eventIdentifier: id,
+            eventIdentifier: id ?? "\(source)|\(title)",
             sourceID: source
         )
     }

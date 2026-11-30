@@ -85,4 +85,258 @@ final class CalendarServiceTests: XCTestCase {
         XCTAssertEqual(titles(on: 11, in: service), ["Gym"])
         XCTAssertEqual(Set(service.calendars.map(\.id)), ["home", Self.work])
     }
+
+    func testTheSameMeetingInTwoSourcesIsShownOnce() async {
+        system.storedEvents = [event("Planning", day: 10, hour: 14, calendar: "home", source: system.id)]
+        online.storedEvents = [
+            event("Planning", day: 10, hour: 14, calendar: Self.work, source: online.id),
+            // Same title, another end: a different meeting.
+            event("Planning", day: 10, hour: 14, hours: 2, calendar: Self.work, source: online.id, id: "long"),
+        ]
+        let service = await makeService()
+
+        let planning = service.events(forDay: march(10))
+        XCTAssertEqual(planning.count, 2)
+        XCTAssertEqual(planning.first?.sourceID, system.id)
+    }
+
+    func testASlowAnswerForAMonthLeftBehindIsDropped() async {
+        online.storedEvents = [event("Standup", day: 10, hour: 9, calendar: Self.work, source: online.id)]
+        let service = await makeService()
+        online.resetCounts()
+        online.answerDelays = [.milliseconds(300)]
+        let slow = Task { await service.refresh() }
+        while online.eventRequests.isEmpty { await Task.yield() }
+
+        online.storedEvents = []
+        service.step(months: 1)
+        await service.settle()
+        await slow.value
+
+        XCTAssertEqual(calendar.component(.month, from: service.displayedMonth), 4)
+        XCTAssertTrue(service.eventsByDay.isEmpty)
+    }
+
+    func testAnAccountThatNeedsSignInAgainKeepsShowingItsEvents() async {
+        online.storedEvents = [event("Standup", day: 10, hour: 9, calendar: Self.work, source: online.id)]
+        let service = await makeService()
+        online.status = .needsSignInAgain
+        await service.settle()
+        await service.refresh()
+
+        XCTAssertEqual(titles(on: 10, in: service), ["Standup"])
+        XCTAssertEqual(service.status(ofSource: online.id), .needsSignInAgain)
+        XCTAssertFalse(service.writableCalendars.contains { $0.id == Self.work })
+    }
+
+    // MARK: Access
+
+    func testAccessIsGrantedWhenOnlyAnOnlineAccountIsReady() async {
+        system.status = .needsPermission
+        system.refused = true
+        let service = await makeService()
+
+        XCTAssertEqual(service.access, .granted)
+        XCTAssertEqual(service.calendars.map(\.id), [Self.work])
+    }
+
+    func testAccessIsDeniedWhenThePermissionWasRefusedAndNoAccountIsReady() async {
+        system.status = .needsPermission
+        system.refused = true
+        online.status = .unreachable
+        let service = await makeService()
+
+        XCTAssertEqual(service.access, .denied)
+    }
+
+    func testAccessIsUnknownUntilThePermissionIsAnswered() async {
+        system.status = .needsPermission
+        let service = await makeService([system])
+        XCTAssertEqual(service.access, .unknown)
+
+        await service.requestAccess()
+
+        XCTAssertEqual(system.accessRequests, 1)
+        XCTAssertEqual(service.access, .granted)
+        XCTAssertEqual(service.calendars.map(\.id), ["home"])
+    }
+
+    // MARK: Visibility
+
+    func testHidingCalendarsAppliesAcrossSources() async {
+        system.storedEvents = [event("Dentist", day: 10, hour: 15, calendar: "home", source: system.id)]
+        online.storedEvents = [event("Standup", day: 10, hour: 9, calendar: Self.work, source: online.id)]
+        let service = await makeService()
+        online.resetCounts()
+
+        service.toggleCalendar(Self.work)
+        await service.settle()
+
+        XCTAssertFalse(service.isEnabled(Self.work))
+        XCTAssertTrue(service.isEnabled("home"))
+        XCTAssertEqual(titles(on: 10, in: service), ["Dentist"])
+        XCTAssertTrue(online.eventRequests.isEmpty)
+    }
+
+    func testAStoredSystemCalendarChoiceSurvives() async {
+        // Written by the version before online accounts: raw EventKit ids.
+        defaults.set(["home"], forKey: "calendar.enabledIDs")
+        system.scriptedCalendars.append(.fake("birthdays", source: CalendarSourceID.eventKit))
+        system.storedEvents = [
+            event("Dentist", day: 10, hour: 15, calendar: "home", source: system.id),
+            event("Anna", day: 10, hour: 0, calendar: "birthdays", source: system.id),
+        ]
+        let service = await makeService([system])
+
+        XCTAssertTrue(service.isEnabled("home"))
+        XCTAssertFalse(service.isEnabled("birthdays"))
+        XCTAssertEqual(titles(on: 10, in: service), ["Dentist"])
+    }
+
+    // MARK: Saving
+
+    func testANewEventGoesToTheSourceOwningThePickedCalendar() async throws {
+        let service = await makeService()
+        let draft = EventDraft(title: "Review", calendarIdentifier: Self.work, start: march(12, 10), end: march(12, 11))
+
+        try await service.save(draft: draft)
+
+        XCTAssertEqual(online.savedDrafts.map(\.title), ["Review"])
+        XCTAssertTrue(system.savedDrafts.isEmpty)
+        XCTAssertEqual(service.selectedEvent?.title, "Review")
+        XCTAssertEqual(titles(on: 12, in: service), ["Review"])
+    }
+
+    func testAnEditGoesToTheSourceOwningTheEvent() async throws {
+        online.storedEvents = [event("Standup", day: 10, hour: 9, calendar: Self.work, source: online.id, id: "acc1|e1")]
+        let service = await makeService()
+        let standup = try XCTUnwrap(service.events(forDay: march(10)).first)
+        service.startEditing(standup)
+        var draft = EventDraft(event: standup, calendar: calendar)
+        draft.title = "Daily"
+
+        try await service.save(draft: draft)
+
+        XCTAssertEqual(online.savedDrafts.map(\.id), ["acc1|e1"])
+        XCTAssertNil(service.editingEvent)
+        XCTAssertEqual(titles(on: 10, in: service), ["Daily"])
+    }
+
+    func testARefusedSaveKeepsTheFormOpen() async {
+        online.failure = .rejected("Quota exceeded")
+        let service = await makeService()
+        service.startCreating(on: march(12))
+        let draft = EventDraft(title: "Review", calendarIdentifier: Self.work, start: march(12, 10), end: march(12, 11))
+
+        do {
+            try await service.save(draft: draft)
+            XCTFail("the save should throw")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "Quota exceeded")
+        }
+        XCTAssertTrue(service.isCreating)
+    }
+
+    func testReadOnlyCalendarsAreMissingFromTheForm() async {
+        online.scriptedCalendars.append(.fake("acc1|holidays", title: "Holidays", source: online.id, writable: false))
+        let service = await makeService()
+
+        XCTAssertTrue(service.calendars.contains { $0.id == "acc1|holidays" })
+        XCTAssertEqual(service.writableCalendars.map(\.title), ["Home", "Work"])
+    }
+
+    func testDeletingRemovesTheOccurrenceFromItsSource() async throws {
+        system.storedEvents = [event("Dentist", day: 10, hour: 15, calendar: "home", source: system.id)]
+        online.storedEvents = [event("Standup", day: 10, hour: 9, calendar: Self.work, source: online.id)]
+        let service = await makeService()
+        let standup = try XCTUnwrap(service.events(forDay: march(10)).first)
+        service.open(standup)
+
+        try await service.delete(standup)
+
+        XCTAssertEqual(online.deletedEvents.map(\.title), ["Standup"])
+        XCTAssertTrue(system.deletedEvents.isEmpty)
+        XCTAssertNil(service.selectedEvent)
+        XCTAssertEqual(titles(on: 10, in: service), ["Dentist"])
+    }
+
+    // MARK: Adding and removing sources
+
+    func testAnAddedSourceShowsItsEvents() async {
+        let service = await makeService([system])
+        online.storedEvents = [event("Standup", day: 10, hour: 9, calendar: Self.work, source: online.id)]
+
+        service.addSource(online)
+        await service.settle()
+
+        XCTAssertEqual(titles(on: 10, in: service), ["Standup"])
+    }
+
+    func testRemovingASourceDropsItsCalendarsEventsAndVisibility() async {
+        online.scriptedCalendars.append(.fake("acc1|team", title: "Team", source: online.id))
+        online.storedEvents = [event("Standup", day: 10, hour: 9, calendar: Self.work, source: online.id)]
+        system.storedEvents = [event("Dentist", day: 10, hour: 15, calendar: "home", source: system.id)]
+        let service = await makeService()
+        service.toggleCalendar("acc1|team")
+        await service.settle()
+
+        service.removeSource(id: online.id)
+
+        XCTAssertEqual(service.calendars.map(\.id), ["home"])
+        XCTAssertEqual(titles(on: 10, in: service), ["Dentist"])
+        XCTAssertEqual(service.enabledCalendarIDs, ["home"])
+        XCTAssertEqual(defaults.array(forKey: "calendar.enabledIDs") as? [String], ["home"])
+        XCTAssertNil(service.status(ofSource: online.id))
+        await service.settle()
+        XCTAssertEqual(titles(on: 10, in: service), ["Dentist"])
+    }
+
+    // MARK: Demo mode
+
+    func testDemoModeLeavesRealSourcesAlone() async throws {
+        defaults.set(["home"], forKey: "calendar.enabledIDs")
+        let service = await makeService()
+        system.resetCounts()
+        online.resetCounts()
+        let demoCalendar = CalendarInfo.fake("demo.work", title: "Demo", source: CalendarSourceID.demo)
+        let demoEvent = event("Pitch", day: 10, hour: 11, calendar: "demo.work", source: CalendarSourceID.demo)
+
+        service.enterDemo(calendars: [demoCalendar], events: [demoEvent])
+        await service.settle()
+        XCTAssertEqual(titles(on: 10, in: service), ["Pitch"])
+        XCTAssertTrue(service.isEnabled("demo.work"))
+        service.toggleCalendar("demo.work")
+        service.toggleCalendar("demo.work")
+        try await service.save(draft: EventDraft(
+            title: "Demo call", calendarIdentifier: "demo.work", start: march(11, 9), end: march(11, 10)
+        ))
+        XCTAssertEqual(titles(on: 11, in: service), ["Demo call"])
+        try await service.delete(demoEvent)
+        await service.settle()
+        XCTAssertEqual(titles(on: 10, in: service), [])
+
+        XCTAssertEqual(system.callCount, 0)
+        XCTAssertEqual(online.callCount, 0)
+        XCTAssertEqual(defaults.array(forKey: "calendar.enabledIDs") as? [String], ["home"])
+
+        service.exitDemo()
+        await service.settle()
+        XCTAssertEqual(service.enabledCalendarIDs, ["home"])
+        XCTAssertEqual(service.calendars.map(\.id).sorted(), [Self.work, "home"])
+    }
+
+    func testThePermissionAnswerLandingInDemoAppliesOnExit() async {
+        system.status = .needsPermission
+        let service = await makeService([system])
+        service.enterDemo(calendars: [], events: [])
+
+        await service.requestAccess()
+        XCTAssertEqual(service.access, .granted)
+        XCTAssertEqual(service.calendars, [])
+
+        service.exitDemo()
+        await service.settle()
+        XCTAssertEqual(service.access, .granted)
+        XCTAssertEqual(service.calendars.map(\.id), ["home"])
+    }
 }
