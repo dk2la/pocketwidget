@@ -283,22 +283,62 @@ private struct OnboardingAction: View {
         }
     }
 
-    @ViewBuilder
+    /// The system permission, then the online accounts: those connected,
+    /// and "Sign in with …" for another — either way in is enough.
     private var calendarAction: some View {
+        let accounts = services.calendarAccounts
+        return VStack(alignment: .leading, spacing: 8) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { calendarStatus }
+                VStack(alignment: .leading, spacing: 8) { calendarStatus }
+            }
+            let providers = accounts.availableProviders
+            if !providers.isEmpty {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { signInPills(providers, label: { L10n.f(.calAccSignInWith, $0.name) }) }
+                    HStack(spacing: 8) { signInPills(providers, label: \.name) }
+                }
+                CalendarSignInLine(accounts: accounts, accountID: nil)
+                    .frame(maxWidth: 360, alignment: .leading)
+            }
+        }
+        .animation(Theme.stateSpring, value: accounts.signInState)
+    }
+
+    /// The system permission's state or button, then a chip per connected
+    /// account.
+    @ViewBuilder
+    private var calendarStatus: some View {
         let calendar = services.calendarService
-        switch calendar.access {
-        case .granted:
-            StatusChip(text: L10n.t(.obAccessGranted))
-        case .denied:
-            PillButton(L10n.t(.obOpenPrivacy), systemName: "lock", size: .small) {
-                PermissionGuide.shared.show(.calendars) {
+        if calendar.systemCalendarsNeedPermission {
+            if calendar.systemPermissionRefused {
+                PillButton(L10n.t(.obOpenPrivacy), systemName: "lock", size: .small) {
+                    PermissionGuide.shared.show(.calendars) {
+                        Task { await calendar.requestAccess() }
+                    }
+                }
+            } else {
+                PillButton(L10n.t(.calAccAllowMacCalendars), systemName: "calendar", size: .small) {
                     Task { await calendar.requestAccess() }
                 }
             }
-        case .unknown:
-            PillButton(L10n.t(.obAllowAccess), systemName: "calendar", size: .small) {
-                Task { await calendar.requestAccess() }
+        } else {
+            StatusChip(text: L10n.t(.obAccessGranted))
+        }
+        ForEach(services.calendarAccounts.accounts) { account in
+            StatusChip(text: account.address)
+        }
+    }
+
+    private func signInPills(
+        _ providers: [SignInProviderKind],
+        label: @escaping (SignInProviderKind) -> String
+    ) -> some View {
+        ForEach(providers, id: \.self) { kind in
+            PillButton(label(kind), systemName: "plus", size: .small) {
+                Task { await services.calendarAccounts.signIn(with: kind) }
             }
+            .disabled(services.calendarAccounts.signInState.isWaiting)
         }
     }
 

@@ -170,7 +170,12 @@ final class CalendarService {
     /// refused), so the screens offer "Allow access to Mac calendars".
     /// Never in demo mode.
     var systemCalendarsNeedPermission: Bool {
-        !isDemo && status(ofSource: CalendarSourceID.eventKit) == .needsPermission
+        // The system source's status is not observable; `access` and the
+        // calendars are, and change with it after an answer (the calendars
+        // when an online account already made access granted).
+        _ = access
+        _ = calendars
+        return !isDemo && status(ofSource: CalendarSourceID.eventKit) == .needsPermission
     }
 
     /// The system permission was refused: only System Settings can turn
