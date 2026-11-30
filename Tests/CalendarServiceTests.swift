@@ -140,13 +140,31 @@ final class CalendarServiceTests: XCTestCase {
         XCTAssertEqual(service.calendars.map(\.id), [Self.work])
     }
 
-    func testAccessIsDeniedWhenThePermissionWasRefusedAndNoAccountIsReady() async {
+    func testAccessIsDeniedWhenThePermissionWasRefusedAndThereIsNoAccount() async {
         system.status = .needsPermission
         system.refused = true
-        online.status = .unreachable
-        let service = await makeService()
+        let service = await makeService([system])
 
         XCTAssertEqual(service.access, .denied)
+    }
+
+    /// Offline on a plane, or access revoked: the account's last events
+    /// stay on screen rather than the module falling back to the empty
+    /// screen.
+    func testAnAccountThatIsUnreachableOrSignedOutKeepsTheModuleOpen() async {
+        system.status = .needsPermission
+        system.refused = true
+        online.storedEvents = [event("Standup", day: 10, hour: 9, calendar: Self.work, source: online.id)]
+        let service = await makeService()
+
+        for status in [CalendarSourceStatus.unreachable, .needsSignInAgain] {
+            online.status = status
+            online.onChange?()
+            await service.settle()
+
+            XCTAssertEqual(service.access, .granted, "\(status)")
+            XCTAssertEqual(titles(on: 10, in: service), ["Standup"], "\(status)")
+        }
     }
 
     func testAccessIsUnknownUntilThePermissionIsAnswered() async {

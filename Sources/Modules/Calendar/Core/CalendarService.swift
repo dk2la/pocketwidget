@@ -18,7 +18,8 @@ final class CalendarService {
         case denied
     }
 
-    /// `.granted` once at least one source is ready.
+    /// `.granted` once at least one source has calendars to show: ready, or
+    /// an online account that is offline or needs signing in again.
     private(set) var access: Access = .unknown
     /// Calendars of every source, sorted by account, then title.
     private(set) var calendars: [CalendarInfo] = []
@@ -197,7 +198,9 @@ final class CalendarService {
         sources.first { $0.id == id }
     }
 
-    /// Granted when any source is ready; denied only when the system
+    /// Granted when any source is ready, or an online account that is
+    /// offline or needs signing in again still has events to show (its
+    /// picker group offers the way back). Denied only when the system
     /// permission was refused and no account makes up for it. Demo mode
     /// always claims access, and the real answer applies on exit.
     private func updateAccess() {
@@ -205,7 +208,7 @@ final class CalendarService {
             access = .granted
             return
         }
-        access = if sources.contains(where: { $0.status == .ready }) {
+        access = if sources.contains(where: { $0.status != .needsPermission }) {
             .granted
         } else if permission?.wasRefused == true {
             .denied
