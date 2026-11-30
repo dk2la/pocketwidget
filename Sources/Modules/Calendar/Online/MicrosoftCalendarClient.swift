@@ -110,8 +110,7 @@ struct MicrosoftCalendarClient: OnlineCalendarClient {
         let notes = Self.nonEmpty(event.body?.content)
         let joinURL = Self.webURL(event.onlineMeeting?.joinUrl)
             ?? Self.webURL(event.onlineMeetingUrl)
-            ?? Self.firstLink(in: location)
-            ?? Self.firstLink(in: notes)
+            ?? OnlineCalendarFormats.firstLink(in: [location, notes])
         let isOwn = event.isOrganizer ?? true
         return RemoteEvent(
             id: event.id,
@@ -212,14 +211,6 @@ struct MicrosoftCalendarClient: OnlineCalendarClient {
         return url
     }
 
-    /// The first web link in free text: a Zoom or Meet link pasted into the
-    /// location or the description.
-    private static func firstLink(in text: String?) -> URL? {
-        guard let text, let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
-        else { return nil }
-        let matches = detector.matches(in: text, range: NSRange(text.startIndex..., in: text))
-        return matches.lazy.compactMap { webURL($0.url?.absoluteString) }.first
-    }
 
     // MARK: - Writes
 

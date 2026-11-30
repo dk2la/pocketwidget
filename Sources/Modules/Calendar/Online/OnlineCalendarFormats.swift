@@ -1,8 +1,8 @@
 import Foundation
 
-/// Dates and text as Google Calendar writes them. Kept apart from the
-/// client so the other providers' clients can share them later.
-enum GoogleCalendarFormats {
+/// Dates and text as the online calendar providers write them, shared by
+/// their clients.
+enum OnlineCalendarFormats {
     // MARK: Dates
 
     /// An RFC 3339 timestamp with an offset ("2026-12-01T10:00:00+03:00",

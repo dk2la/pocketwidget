@@ -120,7 +120,7 @@ struct YandexCalDAVClient: OnlineCalendarClient {
         let location = vevent.first("LOCATION")?.text.nilIfEmpty
         let url = vevent.first("URL").flatMap { URL(string: $0.value.trimmingCharacters(in: .whitespaces)) }
         let joinURL = url.flatMap { $0.scheme?.lowercased().hasPrefix("http") == true ? $0 : nil }
-            ?? Self.firstLink(in: location) ?? Self.firstLink(in: notes)
+            ?? OnlineCalendarFormats.firstLink(in: [location, notes])
         return RemoteEvent(
             id: occurrence.map { href + "#" + $0 } ?? href,
             calendarID: calendarID,
@@ -182,13 +182,6 @@ struct YandexCalDAVClient: OnlineCalendarClient {
         return String(trimmed.dropFirst(7)).nilIfEmpty
     }
 
-    private static func firstLink(in text: String?) -> URL? {
-        guard let text, let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return nil }
-        let match = detector.matches(in: text, range: NSRange(text.startIndex..., in: text)).first {
-            $0.url?.scheme?.lowercased().hasPrefix("http") == true
-        }
-        return match?.url
-    }
 
     private static func vevents(in ics: String) -> [ICalComponent] {
         ICalendar.parse(ics).flatMap { root in

@@ -80,8 +80,8 @@ struct GoogleCalendarClient: OnlineCalendarClient {
         repeat {
             var query = [
                 URLQueryItem(name: "singleEvents", value: "true"),
-                URLQueryItem(name: "timeMin", value: GoogleCalendarFormats.rfc3339(range.start)),
-                URLQueryItem(name: "timeMax", value: GoogleCalendarFormats.rfc3339(range.end)),
+                URLQueryItem(name: "timeMin", value: OnlineCalendarFormats.rfc3339(range.start)),
+                URLQueryItem(name: "timeMax", value: OnlineCalendarFormats.rfc3339(range.end)),
                 URLQueryItem(name: "maxResults", value: "2500"),
             ]
             if let pageToken { query.append(URLQueryItem(name: "pageToken", value: pageToken)) }
@@ -97,7 +97,7 @@ struct GoogleCalendarClient: OnlineCalendarClient {
               let start = event.start, let end = event.end,
               let startDate = date(of: start), let endDate = date(of: end)
         else { return nil }
-        let notes = Self.nonEmpty(event.description.map(GoogleCalendarFormats.plainText))
+        let notes = Self.nonEmpty(event.description.map(OnlineCalendarFormats.plainText))
         let location = Self.nonEmpty(event.location)
         return RemoteEvent(
             id: event.id,
@@ -111,7 +111,7 @@ struct GoogleCalendarClient: OnlineCalendarClient {
             url: Self.webURL(event.source?.url),
             joinURL: Self.webURL(event.conferenceData?.entryPoints?.first { $0.entryPointType == "video" }?.uri)
                 ?? Self.webURL(event.hangoutLink)
-                ?? GoogleCalendarFormats.firstLink(in: [location, notes]),
+                ?? OnlineCalendarFormats.firstLink(in: [location, notes]),
             attendees: (event.attendees ?? []).map(Self.attendee),
             isOwn: event.organizer == nil || event.organizer?.isSelf == true || event.creator?.isSelf == true,
             pageURL: Self.webURL(event.htmlLink)
@@ -122,8 +122,8 @@ struct GoogleCalendarClient: OnlineCalendarClient {
     /// local midnight that day starts with. Google's all-day end is the day
     /// after the last one, so it lands on the midnight after the last day.
     private func date(of time: GoogleEvent.Time) -> Date? {
-        if let dateTime = time.dateTime { return GoogleCalendarFormats.instant(dateTime) }
-        if let day = time.date { return GoogleCalendarFormats.midnight(of: day, in: timeZone) }
+        if let dateTime = time.dateTime { return OnlineCalendarFormats.instant(dateTime) }
+        if let day = time.date { return OnlineCalendarFormats.midnight(of: day, in: timeZone) }
         return nil
     }
 
@@ -207,11 +207,11 @@ struct GoogleCalendarClient: OnlineCalendarClient {
         func time(_ date: Date, addingDays days: Int) -> [String: Any] {
             var time: [String: Any] = [:]
             if draft.isAllDay {
-                time["date"] = GoogleCalendarFormats.day(of: date, in: zone, adding: days)
+                time["date"] = OnlineCalendarFormats.day(of: date, in: zone, adding: days)
                 time["dateTime"] = empty
                 time["timeZone"] = empty
             } else {
-                time["dateTime"] = GoogleCalendarFormats.rfc3339(date, in: zone)
+                time["dateTime"] = OnlineCalendarFormats.rfc3339(date, in: zone)
                 time["timeZone"] = zone.identifier
                 time["date"] = empty
             }
