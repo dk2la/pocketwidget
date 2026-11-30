@@ -291,4 +291,98 @@ final class GoogleCalendarClientTests: XCTestCase {
         XCTAssertEqual(requests.map { Self.query(of: $0)["pageToken"] }, [nil, "next"])
         XCTAssertEqual(requests.map { Self.query(of: $0)["singleEvents"] }, ["true", "true"])
     }
+
+    // MARK: - Keys and errors
+
+    private static let invalidCredentials = Answer(status: 401, body: """
+    {"error": {"code": 401, "message": "Invalid Credentials",
+      "errors": [{"domain": "global", "reason": "authError", "message": "Invalid Credentials"}]}}
+    """)
+
+    private static func googleError(_ status: Int, reason: String, message: String) -> Answer {
+        Answer(status: status, body: """
+        {"error": {"code": \(status), "message": "\(message)",
+          "errors": [{"domain": "calendar", "reason": "\(reason)", "message": "\(message)"}]}}
+        """)
+    }
+
+    func testARejectedKeyIsRenewedOnceAndTheRequestRetried() async throws {
+        let log = KeyLog()
+        let key = CalendarAccessKey(current: { "key-1" }, renewed: { rejected in
+            await log.renewed(rejected)
+            return "key-2"
+        })
+        let google = FakeGoogle([Self.invalidCredentials, Answer(body: #"{"items": []}"#)])
+
+        let calendars = try await client(google, key: key).calendars()
+
+        XCTAssertEqual(calendars, [])
+        let renewals = await log.renewals
+        XCTAssertEqual(renewals, ["key-1"])
+        let requests = await google.requests
+        XCTAssertEqual(requests.map { $0.value(forHTTPHeaderField: "Authorization") }, ["Bearer key-1", "Bearer key-2"])
+        XCTAssertEqual(Set(requests.compactMap(\.url)).count, 1, "the same request is sent again")
+    }
+
+    func testTheRenewedKeyRefusedTooMeansAccessIsRevoked() async {
+        let google = FakeGoogle([Self.invalidCredentials, Self.invalidCredentials])
+
+        await assertThrows(.accessRevoked) { try await self.client(google).calendars() }
+    }
+
+    func testRenewalThatCannotReachGoogleIsUnreachableNotRevoked() async {
+        let key = CalendarAccessKey(current: { "key-1" }, renewed: { _ in throw MailSignInError.unreachable })
+        let google = FakeGoogle([Self.invalidCredentials])
+
+        await assertThrows(.unreachable) { try await self.client(google, key: key).calendars() }
+    }
+
+    func testGooglesReasonReachesTheForm() async {
+        let google = FakeGoogle([
+            Self.googleError(400, reason: "timeRangeEmpty", message: "The specified time range is empty."),
+            Self.googleError(
+                403, reason: "forbiddenForNonOrganizer",
+                message: "Shared properties can only be changed by the organizer of the event."
+            ),
+        ])
+        let client = client(google)
+
+        await assertThrows(.rejected("The specified time range is empty.")) {
+            try await client.events(calendarID: "me@gmail.com", in: Self.december)
+        }
+        await assertThrows(.rejected("Shared properties can only be changed by the organizer of the event.")) {
+            try await client.delete(eventID: "ev1", calendarID: "me@gmail.com")
+        }
+    }
+
+    func testRateLimitsAndServerTroubleAreUnreachable() async {
+        let google = FakeGoogle([
+            Self.googleError(403, reason: "rateLimitExceeded", message: "Rate Limit Exceeded"),
+            Self.googleError(403, reason: "userRateLimitExceeded", message: "User Rate Limit Exceeded"),
+            Self.googleError(429, reason: "rateLimitExceeded", message: "Rate Limit Exceeded"),
+            Answer(status: 503, body: "<html>Service Unavailable</html>"),
+            Answer(status: 403, body: "<html>Forbidden</html>"),
+            Answer(status: 200, body: "<html>captive portal</html>"),
+        ])
+        let client = client(google)
+
+        for _ in 0..<6 {
+            await assertThrows(.unreachable) { try await client.calendars() }
+        }
+    }
+
+    func testNoAnswerIsUnreachable() async {
+        await assertThrows(.unreachable) { try await self.client(FakeGoogle([]), offline: true).calendars() }
+    }
+
+    func testAGoneEventIsNotFound() async {
+        let google = FakeGoogle([
+            Self.googleError(404, reason: "notFound", message: "Not Found"),
+            Self.googleError(410, reason: "deleted", message: "Resource has been deleted"),
+        ])
+        let client = client(google)
+
+        await assertThrows(.notFound) { try await client.delete(eventID: "ev1", calendarID: "me@gmail.com") }
+        await assertThrows(.notFound) { try await client.delete(eventID: "ev1", calendarID: "me@gmail.com") }
+    }
 }

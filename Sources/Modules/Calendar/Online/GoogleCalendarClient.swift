@@ -154,6 +154,10 @@ struct GoogleCalendarClient: OnlineCalendarClient {
         "calendars/\(pathSegment(calendarID))/events"
     }
 
+    private static func eventPath(_ eventID: String, in calendarID: String) -> String {
+        eventsPath(calendarID) + "/" + pathSegment(eventID)
+    }
+
     /// Calendar ids hold `@` and `#`, instance ids `_`; everything outside
     /// the unreserved set is percent-encoded so an id stays one segment.
     private static func pathSegment(_ id: String) -> String {
@@ -169,7 +173,13 @@ struct GoogleCalendarClient: OnlineCalendarClient {
         throw OnlineCalendarError.unreachable
     }
 
-    func delete(eventID: String, calendarID: String) async throws {}
+    /// An instance id (from `singleEvents`) cancels that occurrence only;
+    /// the rest of the series stays.
+    func delete(eventID: String, calendarID: String) async throws {
+        let request = try Self.request("DELETE", path: Self.eventPath(eventID, in: calendarID))
+        let (data, response) = try await http.send(request)
+        try Self.check(data, response)
+    }
 
     // MARK: - HTTP
 
@@ -190,9 +200,28 @@ struct GoogleCalendarClient: OnlineCalendarClient {
         return request
     }
 
+    /// Google's answer in calendar terms. A refusal (400, 403, 409, 412)
+    /// carries Google's own `error.message` for the form, except the 403
+    /// rate and usage limits, which pass with time. 401 never gets here
+    /// unanswered: `CalendarHTTP` renews and retries it.
     private static func check(_ data: Data, _ response: HTTPURLResponse) throws {
-        guard !(200..<300).contains(response.statusCode) else { return }
-        throw OnlineCalendarError.unreachable
+        switch response.statusCode {
+        case 200..<300:
+            return
+        case 404, 410:
+            throw OnlineCalendarError.notFound
+        case 400, 403, 409, 412:
+            guard let error = try? JSONDecoder().decode(ErrorBody.self, from: data).error,
+                  let message = nonEmpty(error.message)
+            else { throw OnlineCalendarError.unreachable }
+            let passing: Set = ["rateLimitExceeded", "userRateLimitExceeded", "quotaExceeded"]
+            if (error.errors ?? []).contains(where: { passing.contains($0.reason ?? "") }) {
+                throw OnlineCalendarError.unreachable
+            }
+            throw OnlineCalendarError.rejected(message)
+        default:
+            throw OnlineCalendarError.unreachable
+        }
     }
 
     private static func decode<Answer: Decodable>(_ data: Data) throws -> Answer {
@@ -225,6 +254,19 @@ private struct CalendarListPage: Decodable {
 
     let items: [Entry]?
     let nextPageToken: String?
+}
+
+private struct ErrorBody: Decodable {
+    struct Details: Decodable {
+        struct Item: Decodable {
+            let reason: String?
+        }
+
+        let message: String?
+        let errors: [Item]?
+    }
+
+    let error: Details
 }
 
 private struct EventsPage: Decodable {
