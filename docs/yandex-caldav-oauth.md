@@ -67,3 +67,20 @@ the public scope reference page could not be fetched (404).
 Add the permission "Календарь → Чтение и изменение содержимого календарей и
 списков дел" (`calendar:all`) and keep `login:email` on the Yandex app
 registration, then check by hand with a real account (#233 testing notes).
+
+## Client limits (YandexCalDAVClient)
+
+- Recurring events rely on the server honouring `<C:expand>` in the
+  calendar-query (not verified against Yandex yet). If it ignores it, single
+  events are still right, but a series shows only as its first occurrence:
+  the client does not evaluate RRULE itself.
+- Without `calendar-home-set` the home falls back to
+  `/calendars/<address>/`, the path Yandex's own examples use.
+- The primary calendar is `events-default` when listed, else the first
+  writable one.
+- New and edited timed events are written in UTC; EXDATE and override
+  RECURRENCE-ID follow the series' DTSTART form (TZID, UTC, floating, date).
+- Deleting a single (non-recurring) event sends DELETE without If-Match: the
+  event id carries no ETag, so it stays stable across refreshes.
+- `pageURL` is nil: Yandex Calendar has no stable web address built from a
+  CalDAV resource.
