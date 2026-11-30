@@ -13,7 +13,7 @@ struct ModuleContentView: View {
         case .media:
             MediaModuleView(media: services.mediaCenter, audio: services.audioMonitor)
         case .calendar:
-            CalendarModuleView(service: services.calendarService)
+            CalendarModuleView(service: services.calendarService, accounts: services.calendarAccounts)
         case .metrics:
             MetricsModuleView(
                 stats: services.statsService,

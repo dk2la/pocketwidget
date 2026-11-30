@@ -14,6 +14,7 @@ enum CalAccKey: CaseIterable {
     case calAccNeedsSignInAgain, calAccSignedOutNote, calAccUnreachable, calAccUnreachableNote
     case calAccAllowMacCalendars, calAccOpenIn
     case calAccErrorWrongAccount, calAccErrorCalendarsNotLoaded, calAccErrorNotSaved
+    case calAccConnected, calAccMacCalendarsOff
 
     var row: [String] {
         switch self {
@@ -38,6 +39,8 @@ enum CalAccKey: CaseIterable {
         case .calAccErrorWrongAccount: return ["That is another account — sign in as %@", "Это другой аккаунт — войдите как %@", "C'est un autre compte — connectez-vous en tant que %@", "Es otra cuenta — inicia sesión como %@", "这是另一个账户 — 请以 %@ 登录", "É outra conta — inicie sessão como %@", "Das ist ein anderes Konto — melde dich als %@ an", "È un altro account — accedi come %@", "別のアカウントです — %@ でサインインしてください", "다른 계정입니다 — %@(으)로 로그인하세요"]
         case .calAccErrorCalendarsNotLoaded: return ["Signed in, but the calendars did not load. Try again.", "Вход выполнен, но календари не загрузились. Попробуйте ещё раз.", "Connecté, mais les calendriers ne se sont pas chargés. Réessayez.", "Sesión iniciada, pero los calendarios no se cargaron. Inténtalo de nuevo.", "已登录，但日历未能加载。请重试。", "Sessão iniciada, mas os calendários não carregaram. Tente novamente.", "Angemeldet, aber die Kalender wurden nicht geladen. Versuche es erneut.", "Accesso eseguito, ma i calendari non si sono caricati. Riprova.", "サインインしましたが、カレンダーを読み込めませんでした。もう一度お試しください。", "로그인했지만 캘린더를 불러오지 못했습니다. 다시 시도하세요."]
         case .calAccErrorNotSaved: return ["The account could not be saved to the Keychain.", "Не удалось сохранить аккаунт в Связке ключей.", "Impossible d'enregistrer le compte dans le trousseau.", "No se pudo guardar la cuenta en el llavero.", "无法将账户保存到钥匙串。", "Não foi possível guardar a conta no porta-chaves.", "Das Konto konnte nicht im Schlüsselbund gesichert werden.", "Impossibile salvare l'account nel portachiavi.", "アカウントをキーチェーンに保存できませんでした。", "계정을 키체인에 저장할 수 없습니다."]
+        case .calAccConnected: return ["Connected", "Подключён", "Connecté", "Conectada", "已连接", "Ligada", "Verbunden", "Collegato", "接続済み", "연결됨"]
+        case .calAccMacCalendarsOff: return ["Access to Mac calendars is off", "Доступ к календарям Mac выключен", "L'accès aux calendriers du Mac est désactivé", "El acceso a los calendarios del Mac está desactivado", "Mac 日历的访问权限已关闭", "O acesso aos calendários do Mac está desligado", "Der Zugriff auf die Kalender des Macs ist aus", "L'accesso ai calendari del Mac è disattivato", "Mac のカレンダーへのアクセスはオフです", "Mac 캘린더 접근이 꺼져 있습니다"]
         }
     }
 }
