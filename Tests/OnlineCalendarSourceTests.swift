@@ -130,4 +130,105 @@ final class OnlineCalendarSourceTests: XCTestCase {
 
         XCTAssertEqual(titles(on: 10, in: service), ["Planning"])
     }
+
+    // MARK: Offline and lost access
+
+    func testAnUnreachableProviderKeepsTheLastEventsAndRecovers() async {
+        client.remoteEvents = [.fake(id: "e1", calendar: "primary", title: "Standup", start: march(10, 9), end: march(10, 10))]
+        let source = makeSource()
+        let service = await makeService(source)
+
+        client.failure = .unreachable
+        await service.refresh()
+        await service.settle()
+
+        XCTAssertEqual(service.status(ofSource: account.id), .unreachable)
+        XCTAssertEqual(titles(on: 10, in: service), ["Standup"])
+        XCTAssertEqual(service.calendars.count, 2, "the calendars stay listed")
+
+        client.failure = nil
+        clock += 3600
+        await service.refresh()
+        await service.settle()
+
+        XCTAssertEqual(service.status(ofSource: account.id), .ready)
+        XCTAssertEqual(titles(on: 10, in: service), ["Standup"])
+    }
+
+    func testRevokedAccessNeedsSignInAgainKeepsEventsAndStopsAsking() async {
+        client.remoteEvents = [.fake(id: "e1", calendar: "primary", title: "Standup", start: march(10, 9), end: march(10, 10))]
+        let source = makeSource()
+        let service = await makeService(source)
+
+        client.failure = .accessRevoked
+        clock += 3600
+        await service.refresh()
+        await service.settle()
+
+        XCTAssertEqual(service.status(ofSource: account.id), .needsSignInAgain)
+        XCTAssertEqual(titles(on: 10, in: service), ["Standup"])
+        XCTAssertTrue(service.writableCalendars.isEmpty)
+
+        client.resetRequests()
+        client.failure = nil
+        clock += 3600
+        await service.refresh()
+
+        XCTAssertTrue(client.requests.isEmpty, "no request can succeed without a new sign-in")
+        XCTAssertEqual(service.status(ofSource: account.id), .needsSignInAgain)
+    }
+
+    func testAnUnreachableProviderNeverTurnsIntoSignInAgainNorClearsIt() async {
+        let source = makeSource()
+        let service = await makeService(source)
+        client.failure = .unreachable
+        await service.refresh()
+        XCTAssertEqual(source.status, .unreachable)
+
+        client.failure = .accessRevoked
+        clock += 3600
+        await service.refresh()
+        XCTAssertEqual(source.status, .needsSignInAgain)
+
+        client.failure = .unreachable
+        clock += 3600
+        await service.refresh()
+        XCTAssertEqual(source.status, .needsSignInAgain)
+    }
+
+    func testSigningInAgainBringsTheAccountBack() async {
+        client.remoteEvents = [.fake(id: "e1", calendar: "primary", title: "Standup", start: march(10, 9), end: march(10, 10))]
+        let source = makeSource()
+        let service = await makeService(source)
+        client.failure = .accessRevoked
+        clock += 3600
+        await service.refresh()
+        await service.settle()
+
+        client.failure = nil
+        source.signedInAgain()
+        await service.settle()
+
+        XCTAssertEqual(service.status(ofSource: account.id), .ready)
+        XCTAssertEqual(titles(on: 10, in: service), ["Standup"])
+        XCTAssertEqual(service.writableCalendars.map(\.id), [qualified("primary")])
+    }
+
+    // MARK: Calendar list
+
+    func testTheCalendarListIsFetchedAgainOnlyEveryFewMinutes() async {
+        let service = await makeService(makeSource())
+        client.resetRequests()
+
+        service.step(months: 1)
+        await service.settle()
+        service.step(months: -1)
+        await service.settle()
+        XCTAssertTrue(client.requests(.calendars).isEmpty)
+        XCTAssertFalse(client.requests(.events).isEmpty)
+
+        clock += 6 * 60
+        await service.refresh()
+        XCTAssertEqual(client.requests(.calendars).count, 1)
+    }
 }

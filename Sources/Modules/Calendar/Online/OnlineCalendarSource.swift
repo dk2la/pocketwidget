@@ -32,6 +32,9 @@ final class OnlineCalendarSource: CalendarSource {
     /// The last answers per provider calendar id, oldest range first.
     private var loaded: [String: [(range: DateInterval, events: [CalendarEvent])]] = [:]
     private static let rememberedRanges = 6
+    /// When the calendar list was last fetched; nil forces the next fetch.
+    private var listLoadedAt: Date?
+    static let calendarListMaxAge: TimeInterval = 5 * 60
     private let client: any OnlineCalendarClient
     /// Days of all-day events and of drafts begin at its midnights.
     private let calendar: Calendar
@@ -60,14 +63,34 @@ final class OnlineCalendarSource: CalendarSource {
 
     // MARK: - Calendars
 
+    /// The service asks on every load, month steps included; the list
+    /// rarely changes, so it is fetched again only once it is a few minutes
+    /// old, or while the account is not ready (to find out it is back).
     func reloadCalendars() async {
+        guard status != .needsSignInAgain else { return }
+        if status == .ready, let loadedAt = listLoadedAt,
+           now().timeIntervalSince(loadedAt) < Self.calendarListMaxAge {
+            return
+        }
         do {
             let list = try await client.calendars()
             remoteCalendars = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             calendars = list.map(info)
+            listLoadedAt = now()
             succeeded()
         } catch {
             failed(error, doing: "calendar list")
+        }
+    }
+
+    /// A new sign-in for the account went through (its key is already
+    /// replaced): back to ready, everything fetched afresh.
+    func signedInAgain() {
+        listLoadedAt = nil
+        if status == .ready {
+            onChange?()
+        } else {
+            status = .ready
         }
     }
 
