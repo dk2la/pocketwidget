@@ -385,4 +385,133 @@ final class GoogleCalendarClientTests: XCTestCase {
         await assertThrows(.notFound) { try await client.delete(eventID: "ev1", calendarID: "me@gmail.com") }
         await assertThrows(.notFound) { try await client.delete(eventID: "ev1", calendarID: "me@gmail.com") }
     }
+
+}
+
+// MARK: - Writing
+
+extension GoogleCalendarClientTests {
+
+    private static let createdTimed = Answer(body: """
+    {"id": "new1", "status": "confirmed", "summary": "Lunch", "location": "Cafe",
+     "htmlLink": "https://www.google.com/calendar/event?eid=bmV3MQ",
+     "start": {"dateTime": "2026-12-01T13:00:00+03:00", "timeZone": "Europe/Moscow"},
+     "end": {"dateTime": "2026-12-01T14:00:00+03:00", "timeZone": "Europe/Moscow"},
+     "creator": {"email": "me@gmail.com", "self": true}, "organizer": {"email": "me@gmail.com", "self": true}}
+    """)
+
+    func testCreatingATimedEventPostsItsTimesInItsZone() async throws {
+        let google = FakeGoogle([Self.createdTimed])
+        let draft = RemoteEventDraft(
+            title: "Lunch", start: Self.date("2026-12-01T10:00:00Z"), end: Self.date("2026-12-01T11:00:00Z"),
+            isAllDay: false, location: "Cafe", notes: "Bring cards", url: URL(string: "https://example.com/menu"),
+            timeZone: "Europe/Moscow"
+        )
+
+        let event = try await client(google).create(draft, calendarID: "me@gmail.com")
+
+        XCTAssertEqual(event.id, "new1")
+        XCTAssertEqual(event.calendarID, "me@gmail.com")
+        XCTAssertEqual(event.start, Self.date("2026-12-01T10:00:00Z"))
+        let requests = await google.requests
+        let request = try XCTUnwrap(requests.first)
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertEqual(request.url?.absoluteString, "https://www.googleapis.com/calendar/v3/calendars/me%40gmail.com/events")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "application/json")
+        let body = Self.json(of: request)
+        XCTAssertEqual(body["summary"] as? String, "Lunch")
+        XCTAssertEqual(body["location"] as? String, "Cafe")
+        XCTAssertEqual(body["description"] as? String, "Bring cards")
+        XCTAssertEqual(body["start"] as? [String: String], ["dateTime": "2026-12-01T13:00:00+03:00", "timeZone": "Europe/Moscow"])
+        XCTAssertEqual(body["end"] as? [String: String], ["dateTime": "2026-12-01T14:00:00+03:00", "timeZone": "Europe/Moscow"])
+        XCTAssertEqual(
+            body["source"] as? [String: String],
+            ["url": "https://example.com/menu", "title": "https://example.com/menu"]
+        )
+    }
+
+    func testCreatingAnAllDayEventSendsDatesWithTheDayAfterTheLastAsEnd() async throws {
+        let google = FakeGoogle([Answer(body: """
+        {"id": "trip", "summary": "Trip", "start": {"date": "2026-12-02"}, "end": {"date": "2026-12-04"}}
+        """)])
+        // 2 and 3 December, as Moscow midnights.
+        let draft = RemoteEventDraft(
+            title: "Trip", start: Self.date("2026-12-01T21:00:00Z"), end: Self.date("2026-12-02T21:00:00Z"),
+            isAllDay: true, location: nil, notes: nil, url: nil, timeZone: "Europe/Moscow"
+        )
+
+        let event = try await client(google).create(draft, calendarID: "me@gmail.com")
+
+        XCTAssertEqual(event.end, Self.date("2026-12-03T21:00:00Z"))
+        let requests = await google.requests
+        let body = Self.json(of: try XCTUnwrap(requests.first))
+        XCTAssertEqual(body["start"] as? [String: String], ["date": "2026-12-02"])
+        XCTAssertEqual(body["end"] as? [String: String], ["date": "2026-12-04"])
+        XCTAssertNil(body["location"])
+        XCTAssertNil(body["description"])
+        XCTAssertNil(body["source"])
+    }
+
+    func testEditingPatchesThatOccurrenceAndClearsRemovedFields() async throws {
+        let google = FakeGoogle([Self.createdTimed])
+        let draft = RemoteEventDraft(
+            title: "Weekly", start: Self.date("2026-12-02T00:00:00Z"), end: Self.date("2026-12-02T00:00:00Z"),
+            isAllDay: true, location: "  ", notes: nil, url: nil, timeZone: "Europe/Moscow"
+        )
+
+        _ = try await client(google).update(
+            eventID: "weekly_20261201T070000Z", calendarID: "family#1@group.calendar.google.com", with: draft
+        )
+
+        let requests = await google.requests
+        let request = try XCTUnwrap(requests.first)
+        XCTAssertEqual(request.httpMethod, "PATCH")
+        XCTAssertEqual(
+            request.url?.absoluteString,
+            "https://www.googleapis.com/calendar/v3/calendars/family%231%40group.calendar.google.com/events/weekly_20261201T070000Z"
+        )
+        let body = Self.json(of: request)
+        XCTAssertEqual(body["summary"] as? String, "Weekly")
+        XCTAssertTrue(body["location"] is NSNull)
+        XCTAssertTrue(body["description"] is NSNull)
+        XCTAssertTrue(body["source"] is NSNull)
+        // A timed occurrence turned all-day: its time fields are cleared.
+        let start = try XCTUnwrap(body["start"] as? [String: Any])
+        XCTAssertEqual(start["date"] as? String, "2026-12-02")
+        XCTAssertTrue(start["dateTime"] is NSNull)
+        XCTAssertTrue(start["timeZone"] is NSNull)
+        let end = try XCTUnwrap(body["end"] as? [String: Any])
+        XCTAssertEqual(end["date"] as? String, "2026-12-03")
+    }
+
+    func testEditingATimedEventClearsItsDate() async throws {
+        let google = FakeGoogle([Self.createdTimed])
+        let draft = RemoteEventDraft(
+            title: "Lunch", start: Self.date("2026-12-01T10:00:00Z"), end: Self.date("2026-12-01T11:00:00Z"),
+            isAllDay: false, location: "Cafe", notes: nil, url: nil, timeZone: "Europe/Moscow"
+        )
+
+        _ = try await client(google).update(eventID: "new1", calendarID: "me@gmail.com", with: draft)
+
+        let requests = await google.requests
+        let body = Self.json(of: try XCTUnwrap(requests.first))
+        let start = try XCTUnwrap(body["start"] as? [String: Any])
+        XCTAssertEqual(start["dateTime"] as? String, "2026-12-01T13:00:00+03:00")
+        XCTAssertEqual(start["timeZone"] as? String, "Europe/Moscow")
+        XCTAssertTrue(start["date"] is NSNull)
+        XCTAssertEqual(body["location"] as? String, "Cafe")
+    }
+
+    func testDeletingSendsDeleteForThatOccurrence() async throws {
+        let google = FakeGoogle([Answer(status: 204, body: "")])
+
+        try await client(google).delete(eventID: "weekly_20261208T070000Z", calendarID: "me@gmail.com")
+
+        let requests = await google.requests
+        XCTAssertEqual(requests.map(\.httpMethod), ["DELETE"])
+        XCTAssertEqual(
+            requests.first?.url?.absoluteString,
+            "https://www.googleapis.com/calendar/v3/calendars/me%40gmail.com/events/weekly_20261208T070000Z"
+        )
+    }
 }

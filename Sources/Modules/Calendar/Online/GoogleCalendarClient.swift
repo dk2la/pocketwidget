@@ -127,7 +127,7 @@ struct GoogleCalendarClient: OnlineCalendarClient {
         return nil
     }
 
-    private static func attendee(_ attendee: GoogleEvent.Attendee) -> CalendarEvent.Attendee {
+    private static func attendee(_ attendee: GoogleAttendee) -> CalendarEvent.Attendee {
         let status: CalendarEvent.Attendee.Status = switch attendee.responseStatus {
         case "accepted": .accepted
         case "declined": .declined
@@ -165,12 +165,68 @@ struct GoogleCalendarClient: OnlineCalendarClient {
         return id.addingPercentEncoding(withAllowedCharacters: unreserved) ?? id
     }
 
+    // MARK: - Writing
+
+    /// `events/insert`.
     func create(_ draft: RemoteEventDraft, calendarID: String) async throws -> RemoteEvent {
-        throw OnlineCalendarError.unreachable
+        try await write("POST", path: Self.eventsPath(calendarID), body: body(of: draft, clearing: false), calendarID: calendarID)
     }
 
+    /// `events/patch`. An instance id (from `singleEvents`) edits that
+    /// occurrence only. Fields the draft leaves empty are sent as null,
+    /// which clears them; so are the time fields of the other kind when an
+    /// event turns all-day or timed.
     func update(eventID: String, calendarID: String, with draft: RemoteEventDraft) async throws -> RemoteEvent {
-        throw OnlineCalendarError.unreachable
+        try await write(
+            "PATCH", path: Self.eventPath(eventID, in: calendarID), body: body(of: draft, clearing: true),
+            calendarID: calendarID
+        )
+    }
+
+    private func write(_ method: String, path: String, body: [String: Any], calendarID: String) async throws -> RemoteEvent {
+        var request = try Self.request(method, path: path)
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
+        let (data, response) = try await http.send(request)
+        try Self.check(data, response)
+        let written: GoogleEvent = try Self.decode(data)
+        guard let event = event(from: written, calendarID: calendarID) else { throw OnlineCalendarError.unreachable }
+        return event
+    }
+
+    /// The event resource for a draft. All-day: `date` fields, the end
+    /// being the day after the last one (Google's end is exclusive). Timed:
+    /// `dateTime` with the offset of the draft's zone, plus that zone.
+    /// A draft's URL goes to `source`, the event's only link field.
+    private func body(of draft: RemoteEventDraft, clearing: Bool) -> [String: Any] {
+        let zone = TimeZone(identifier: draft.timeZone) ?? timeZone
+        let empty: Any? = clearing ? NSNull() : nil
+        func time(_ date: Date, addingDays days: Int) -> [String: Any] {
+            var time: [String: Any] = [:]
+            if draft.isAllDay {
+                time["date"] = GoogleCalendarFormats.day(of: date, in: zone, adding: days)
+                time["dateTime"] = empty
+                time["timeZone"] = empty
+            } else {
+                time["dateTime"] = GoogleCalendarFormats.rfc3339(date, in: zone)
+                time["timeZone"] = zone.identifier
+                time["date"] = empty
+            }
+            return time
+        }
+        var body: [String: Any] = [
+            "summary": draft.title,
+            "start": time(draft.start, addingDays: 0),
+            "end": time(draft.end, addingDays: draft.isAllDay ? 1 : 0),
+        ]
+        body["location"] = Self.nonEmpty(draft.location) ?? empty
+        body["description"] = Self.nonEmpty(draft.notes) ?? empty
+        if let url = draft.url {
+            body["source"] = ["url": url.absoluteString, "title": url.absoluteString]
+        } else {
+            body["source"] = empty
+        }
+        return body
     }
 
     /// An instance id (from `singleEvents`) cancels that occurrence only;
@@ -257,16 +313,17 @@ private struct CalendarListPage: Decodable {
 }
 
 private struct ErrorBody: Decodable {
-    struct Details: Decodable {
-        struct Item: Decodable {
-            let reason: String?
-        }
+    let error: GoogleError
+}
 
-        let message: String?
-        let errors: [Item]?
-    }
+/// `{"error": {"code", "message", "errors": [{"domain", "reason", "message"}]}}`.
+private struct GoogleError: Decodable {
+    let message: String?
+    let errors: [GoogleErrorItem]?
+}
 
-    let error: Details
+private struct GoogleErrorItem: Decodable {
+    let reason: String?
 }
 
 private struct EventsPage: Decodable {
@@ -282,34 +339,8 @@ private struct GoogleEvent: Decodable {
         let dateTime: String?
     }
 
-    struct Person: Decodable {
-        let isSelf: Bool?
-
-        enum CodingKeys: String, CodingKey {
-            case isSelf = "self"
-        }
-    }
-
-    struct Attendee: Decodable {
-        let email: String?
-        let displayName: String?
-        let organizer: Bool?
-        let isSelf: Bool?
-        let responseStatus: String?
-
-        enum CodingKeys: String, CodingKey {
-            case email, displayName, organizer, responseStatus
-            case isSelf = "self"
-        }
-    }
-
     struct ConferenceData: Decodable {
-        struct EntryPoint: Decodable {
-            let entryPointType: String?
-            let uri: String?
-        }
-
-        let entryPoints: [EntryPoint]?
+        let entryPoints: [GoogleEntryPoint]?
     }
 
     struct Source: Decodable {
@@ -324,10 +355,36 @@ private struct GoogleEvent: Decodable {
     let htmlLink: String?
     let start: Time?
     let end: Time?
-    let attendees: [Attendee]?
-    let organizer: Person?
-    let creator: Person?
+    let attendees: [GoogleAttendee]?
+    let organizer: GooglePerson?
+    let creator: GooglePerson?
     let hangoutLink: String?
     let conferenceData: ConferenceData?
     let source: Source?
+}
+
+private struct GooglePerson: Decodable {
+    let isSelf: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case isSelf = "self"
+    }
+}
+
+private struct GoogleAttendee: Decodable {
+    let email: String?
+    let displayName: String?
+    let organizer: Bool?
+    let isSelf: Bool?
+    let responseStatus: String?
+
+    enum CodingKeys: String, CodingKey {
+        case email, displayName, organizer, responseStatus
+        case isSelf = "self"
+    }
+}
+
+private struct GoogleEntryPoint: Decodable {
+    let entryPointType: String?
+    let uri: String?
 }
