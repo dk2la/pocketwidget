@@ -92,14 +92,15 @@ final class CalendarSignInTests: XCTestCase {
         var items: [String: String] = [:]
 
         func store(service: String) -> some SecretStore { ServiceStore(keychain: self, service: service) }
+    }
 
-        private struct ServiceStore: SecretStore {
-            let keychain: Keychain
-            let service: String
-            func setPassword(_ value: String, account: String) throws { keychain.items["\(service)|\(account)"] = value }
-            func password(account: String) throws -> String? { keychain.items["\(service)|\(account)"] }
-            func deletePassword(account: String) throws { keychain.items["\(service)|\(account)"] = nil }
-        }
+    /// One service of the in-memory Keychain.
+    private struct ServiceStore: SecretStore {
+        let keychain: Keychain
+        let service: String
+        func setPassword(_ value: String, account: String) throws { keychain.items["\(service)|\(account)"] = value }
+        func password(account: String) throws -> String? { keychain.items["\(service)|\(account)"] }
+        func deletePassword(account: String) throws { keychain.items["\(service)|\(account)"] = nil }
     }
 
     private func result(_ refreshKey: String) -> MailSignInResult {
