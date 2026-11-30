@@ -13,7 +13,10 @@ final class ModuleServices {
     let powerMonitor = PowerSourceMonitor()
     let audioMonitor = AudioSystemMonitor()
     let mediaCenter = MediaCenter()
-    let calendarService = CalendarService()
+    let calendarService: CalendarService = {
+        let system = EventKitCalendarSource()
+        return CalendarService(sources: [system], permission: system, defaults: .app)
+    }()
     let statsService = SystemStatsService()
     let processMonitor = ProcessMonitor()
     let shelfStore = ShelfStore(defaults: .app)
