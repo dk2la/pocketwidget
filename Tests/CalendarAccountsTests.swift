@@ -328,6 +328,29 @@ final class CalendarAccountsTests: XCTestCase {
         XCTAssertEqual(signIn.providers.count, 1)
     }
 
+    // MARK: Texts
+
+    func testEveryTextIsTranslatedIntoEveryLanguage() {
+        for key in CalAccKey.allCases {
+            XCTAssertEqual(key.row.count, AppLanguage.allCases.count, "\(key)")
+            XCTAssertFalse(key.row.contains(""), "\(key)")
+            let placeholders = key.row.map { $0.components(separatedBy: "%@").count }
+            XCTAssertEqual(Set(placeholders).count, 1, "\(key) placeholders differ")
+        }
+    }
+
+    func testOpenInNamesTheProvidersSiteForOnlineEvents() async throws {
+        signIn.answers = [.success(result("anna@gmail.com"))]
+        let accounts = makeAccounts()
+        await accounts.signIn(with: .google)
+        let account = try XCTUnwrap(accounts.accounts.first)
+        let online = CalendarEvent.fake(title: "Standup", start: now, end: now + 3600, calendar: "c", source: account.id)
+        let system = CalendarEvent.fake(title: "Dentist", start: now, end: now + 3600, calendar: "home", source: CalendarSourceID.eventKit)
+
+        XCTAssertEqual(accounts.openInTitle(for: online), "Open in Google Calendar")
+        XCTAssertEqual(accounts.openInTitle(for: system), L10n.t(.calOpenInCalendar))
+    }
+
     // MARK: Refresh
 
     func testOpeningTheModuleRefreshesOnlineAccounts() async throws {

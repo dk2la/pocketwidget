@@ -7,7 +7,7 @@ import Foundation
 /// `L10nKey` does not grow past its file; read with `L10n.t(.calAcc…)` like
 /// any other key. Row order matches `L10nKey`: en, ru, fr, es, zh, pt, de,
 /// it, ja, ko.
-enum CalAccKey {
+enum CalAccKey: CaseIterable {
     case calAccSection, calAccSettingsSub, calAccNoAccounts, calAccEmptyHint
     case calAccSignInWith, calAccAddAccount, calAccRemoveAccount, calAccRemoveConfirm, calAccSignInAgain
     case calAccWaiting, calAccCancel, calAccTryAgain
