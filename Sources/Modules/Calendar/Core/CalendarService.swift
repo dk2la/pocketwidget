@@ -166,6 +166,24 @@ final class CalendarService {
         sources.first { $0.id == id }?.status
     }
 
+    /// The system calendars wait for the permission (not asked yet, or
+    /// refused), so the screens offer "Allow access to Mac calendars".
+    /// Never in demo mode.
+    var systemCalendarsNeedPermission: Bool {
+        // The system source's status is not observable; `access` and the
+        // calendars are, and change with it after an answer (the calendars
+        // when an online account already made access granted).
+        _ = access
+        _ = calendars
+        return !isDemo && status(ofSource: CalendarSourceID.eventKit) == .needsPermission
+    }
+
+    /// The system permission was refused: only System Settings can turn
+    /// it on now (`PermissionGuide`).
+    var systemPermissionRefused: Bool {
+        permission?.wasRefused == true
+    }
+
     private func attach(_ source: any CalendarSource) {
         source.onChange = { [weak self] in
             guard let self else { return }

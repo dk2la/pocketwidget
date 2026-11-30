@@ -322,6 +322,14 @@ struct SettingsView: View {
             section(L10n.t(.modChats)) {
                 ChatAccountsRows(service: services.chatsService, onAdd: addChatAccount)
             }
+            // Nothing to show or add in demo mode, nor in a build without
+            // sign-in identifiers and no account left from another build.
+            let calendarAccounts = services.calendarAccounts
+            if !calendarAccounts.accounts.isEmpty || !calendarAccounts.availableProviders.isEmpty {
+                section(L10n.t(.calAccSection)) {
+                    CalendarAccountsRows(accounts: calendarAccounts)
+                }
+            }
         }
     }
 
