@@ -75,6 +75,9 @@ struct CalendarEvent: Identifiable, Equatable, Sendable {
     let eventIdentifier: String
     /// The `CalendarSource` that owns the event.
     var sourceID: String = CalendarSourceID.eventKit
+    /// The event's page at its online provider ("Open in Google Calendar");
+    /// nil for system events, which open in Calendar.app.
+    var pageURL: URL? = nil
 }
 
 /// Form values for a new or edited event. `id == nil` creates.
