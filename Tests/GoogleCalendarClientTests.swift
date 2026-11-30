@@ -474,7 +474,9 @@ extension GoogleCalendarClientTests {
         XCTAssertEqual(body["summary"] as? String, "Weekly")
         XCTAssertTrue(body["location"] is NSNull)
         XCTAssertTrue(body["description"] is NSNull)
-        XCTAssertTrue(body["source"] is NSNull)
+        // Only the creator may change `source`; an edit without a link
+        // leaves it alone.
+        XCTAssertNil(body["source"])
         // A timed occurrence turned all-day: its time fields are cleared.
         let start = try XCTUnwrap(body["start"] as? [String: Any])
         XCTAssertEqual(start["date"] as? String, "2026-12-02")

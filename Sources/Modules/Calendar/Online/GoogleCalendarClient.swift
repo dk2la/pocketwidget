@@ -173,8 +173,8 @@ struct GoogleCalendarClient: OnlineCalendarClient {
     }
 
     /// `events/patch`. An instance id (from `singleEvents`) edits that
-    /// occurrence only. Fields the draft leaves empty are sent as null,
-    /// which clears them; so are the time fields of the other kind when an
+    /// occurrence only. Location and notes the draft leaves empty are sent
+    /// as null, which clears them; so are the time fields of the other kind when an
     /// event turns all-day or timed.
     func update(eventID: String, calendarID: String, with draft: RemoteEventDraft) async throws -> RemoteEvent {
         try await write(
@@ -197,7 +197,10 @@ struct GoogleCalendarClient: OnlineCalendarClient {
     /// The event resource for a draft. All-day: `date` fields, the end
     /// being the day after the last one (Google's end is exclusive). Timed:
     /// `dateTime` with the offset of the draft's zone, plus that zone.
-    /// A draft's URL goes to `source`, the event's only link field.
+    /// A draft's URL goes to `source`, the event's only link field. A
+    /// draft without one leaves `source` alone: only the event's creator may
+    /// change it, so clearing it would make Google refuse an edit of a
+    /// shared event the person did not create.
     private func body(of draft: RemoteEventDraft, clearing: Bool) -> [String: Any] {
         let zone = TimeZone(identifier: draft.timeZone) ?? timeZone
         let empty: Any? = clearing ? NSNull() : nil
@@ -223,8 +226,6 @@ struct GoogleCalendarClient: OnlineCalendarClient {
         body["description"] = Self.nonEmpty(draft.notes) ?? empty
         if let url = draft.url {
             body["source"] = ["url": url.absoluteString, "title": url.absoluteString]
-        } else {
-            body["source"] = empty
         }
         return body
     }
