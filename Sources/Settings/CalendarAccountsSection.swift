@@ -66,7 +66,8 @@ private struct CalendarAccountRow: View {
                     }
                 }
                 if !confirmingRemove {
-                    PillButton(L10n.t(.calAccRemoveAccount), size: .small) {
+                    // Red text, as Mail's Remove account above.
+                    PaletteButton(L10n.t(.calAccRemoveAccount), color: Theme.critical) {
                         confirmingRemove = true
                     }
                 }

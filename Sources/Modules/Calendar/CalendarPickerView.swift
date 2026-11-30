@@ -37,11 +37,15 @@ struct CalendarPickerView: View {
                         row(for: calendar)
                     }
                 }
-                if service.systemCalendarsNeedPermission {
-                    CalendarMacAccessButton(service: service)
-                        .padding(.top, 6)
+                // The ways in keep a button's width in a wide panel.
+                VStack(alignment: .leading, spacing: 8) {
+                    if service.systemCalendarsNeedPermission {
+                        CalendarMacAccessButton(service: service)
+                            .padding(.top, 6)
+                    }
+                    addAccount
                 }
-                addAccount
+                .frame(maxWidth: 320, alignment: .leading)
             }
             .padding(.trailing, 4)
         }
@@ -165,11 +169,11 @@ struct CalendarAccountHeader: View {
     private var badge: some View {
         switch status {
         case .needsSignInAgain:
-            Text(L10n.t(.calAccNeedsSignInAgain))
-                .font(Theme.captionFont)
+            // The note under the heading says it in words.
+            Image(systemName: "exclamationmark.circle.fill")
+                .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(Theme.critical)
-                .lineLimit(1)
-                .layoutPriority(1)
+                .help(L10n.t(.calAccNeedsSignInAgain))
         case .unreachable:
             Image(systemName: "wifi.slash")
                 .font(.system(size: 9, weight: .semibold))
