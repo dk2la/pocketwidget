@@ -23,7 +23,9 @@ struct CalendarSignInButtons: View {
                 switch place {
                 case .module:
                     ForEach(providers, id: \.self) { kind in
-                        CalendarSignInTile(kind: kind, enabled: !accounts.signInState.isWaiting) {
+                        CalendarAccountTile(label: L10n.f(.calAccSignInWith, kind.name), enabled: !accounts.signInState.isWaiting) {
+                            CalendarProviderMark(kind: kind, size: 18)
+                        } action: {
                             Task { await accounts.signIn(with: kind) }
                         }
                     }
@@ -49,30 +51,31 @@ struct CalendarSignInButtons: View {
     }
 }
 
-/// A full-width "Sign in with …" row in the widget: the provider's mark and
-/// the label.
-struct CalendarSignInTile: View {
-    let kind: SignInProviderKind
+/// A full-width button in the widget — "Sign in with …", "Allow access to
+/// Mac calendars" — so the ways in line up as one column.
+struct CalendarAccountTile<Mark: View>: View {
+    let label: String
+    var isPrimary = false
     var enabled = true
+    @ViewBuilder let mark: () -> Mark
     let action: () -> Void
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Theme.controlRadius + 1, style: .continuous)
         Button(action: action) {
             HStack(spacing: 8) {
-                CalendarProviderMark(kind: kind, size: 18)
-                Text(L10n.f(.calAccSignInWith, kind.name))
+                mark()
+                Text(label)
                     .font(Theme.subFont)
-                    .fontWeight(.medium)
+                    .fontWeight(isPrimary ? .semibold : .medium)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
-                    .foregroundStyle(Theme.textPrimary)
-                Spacer(minLength: 0)
             }
+            .foregroundStyle(isPrimary ? Theme.inkOnAccent : Theme.textPrimary)
             .padding(.horizontal, 8)
             .frame(maxWidth: .infinity)
             .frame(height: 32)
-            .background(shape.fill(Theme.raisedFill))
+            .background(shape.fill(isPrimary ? Theme.lightFill : Theme.raisedFill))
             .contentShape(shape)
         }
         .buttonStyle(PressableStyle())
@@ -165,7 +168,12 @@ struct CalendarMacAccessButton: View {
     var body: some View {
         switch place {
         case .module:
-            ModuleButton(label: L10n.t(.calAccAllowMacCalendars), systemName: "calendar", kind: .light, action: allow)
+            CalendarAccountTile(label: L10n.t(.calAccAllowMacCalendars), isPrimary: true) {
+                Image(systemName: "calendar")
+                    .font(.system(size: 11, weight: .semibold))
+            } action: {
+                allow()
+            }
         case .settings:
             PillButton(L10n.t(.calAccAllowMacCalendars), systemName: "calendar", size: .small, action: allow)
         }
