@@ -129,4 +129,166 @@ final class GoogleCalendarClientTests: XCTestCase {
         XCTAssertEqual(Self.query(of: requests[1])["pageToken"], "page-2")
         XCTAssertEqual(requests[0].value(forHTTPHeaderField: "Authorization"), "Bearer key-1")
     }
+
+    // MARK: - Events
+
+    private static let december = DateInterval(
+        start: date("2026-11-30T21:00:00Z"), end: date("2026-12-07T21:00:00Z")
+    )
+
+    private func events(_ body: String, calendarID: String = "me@gmail.com") async throws -> [RemoteEvent] {
+        try await client(FakeGoogle([Answer(body: body)])).events(calendarID: calendarID, in: Self.december)
+    }
+
+    func testTimedEventKeepsItsOffsetAndFields() async throws {
+        let events = try await events("""
+        {"items": [{"id": "ev1", "status": "confirmed", "summary": "Standup",
+          "htmlLink": "https://www.google.com/calendar/event?eid=ZXYx",
+          "location": "Room 4", "description": "Agenda first",
+          "start": {"dateTime": "2026-12-01T10:00:00+03:00", "timeZone": "Europe/Moscow"},
+          "end": {"dateTime": "2026-12-01T09:30:00+01:00", "timeZone": "Europe/Berlin"},
+          "creator": {"email": "me@gmail.com", "self": true},
+          "organizer": {"email": "me@gmail.com", "self": true}}]}
+        """)
+
+        XCTAssertEqual(events, [
+            RemoteEvent(
+                id: "ev1", calendarID: "me@gmail.com", title: "Standup",
+                start: Self.date("2026-12-01T07:00:00Z"), end: Self.date("2026-12-01T08:30:00Z"),
+                isAllDay: false, location: "Room 4", notes: "Agenda first", url: nil, joinURL: nil,
+                attendees: [], isOwn: true,
+                pageURL: URL(string: "https://www.google.com/calendar/event?eid=ZXYx")
+            ),
+        ])
+    }
+
+    func testAllDayEventRunsFromLocalMidnightToMidnightAfterTheLastDay() async throws {
+        let events = try await events("""
+        {"items": [{"id": "trip", "start": {"date": "2026-12-02"}, "end": {"date": "2026-12-04"}}]}
+        """)
+
+        let event = try XCTUnwrap(events.first)
+        XCTAssertTrue(event.isAllDay)
+        // Moscow is UTC+3: local midnight of 2 December, and of 4 December
+        // after the last day, 3 December.
+        XCTAssertEqual(event.start, Self.date("2026-12-01T21:00:00Z"))
+        XCTAssertEqual(event.end, Self.date("2026-12-03T21:00:00Z"))
+        XCTAssertEqual(event.title, "", "an untitled event keeps an empty title")
+        XCTAssertTrue(event.isOwn, "nobody organises it")
+    }
+
+    func testAttendeesKeepTheirAnswersAndAnInviteIsNotOwn() async throws {
+        let events = try await events("""
+        {"items": [{"id": "invite", "summary": "Review",
+          "start": {"dateTime": "2026-12-01T15:00:00Z"}, "end": {"dateTime": "2026-12-01T16:00:00Z"},
+          "organizer": {"email": "boss@example.com", "displayName": "Boss"},
+          "attendees": [
+            {"email": "boss@example.com", "displayName": "Boss", "organizer": true, "responseStatus": "accepted"},
+            {"email": "me@gmail.com", "self": true, "responseStatus": "needsAction"},
+            {"email": "ann@example.com", "displayName": "Ann", "responseStatus": "declined"},
+            {"email": "bob@example.com", "responseStatus": "tentative"},
+            {"email": "room@resource.calendar.google.com", "responseStatus": "something-new"}
+          ]}]}
+        """)
+
+        let event = try XCTUnwrap(events.first)
+        XCTAssertFalse(event.isOwn)
+        XCTAssertEqual(event.attendees, [
+            .init(name: "Boss", email: "boss@example.com", status: .accepted, isOrganizer: true, isCurrentUser: false),
+            .init(name: "", email: "me@gmail.com", status: .pending, isOrganizer: false, isCurrentUser: true),
+            .init(name: "Ann", email: "ann@example.com", status: .declined, isOrganizer: false, isCurrentUser: false),
+            .init(name: "", email: "bob@example.com", status: .tentative, isOrganizer: false, isCurrentUser: false),
+            .init(
+                name: "", email: "room@resource.calendar.google.com", status: .unknown,
+                isOrganizer: false, isCurrentUser: false
+            ),
+        ])
+    }
+
+    func testAnEventICreatedOnAnotherOrganizersCopyIsOwn() async throws {
+        let events = try await events("""
+        {"items": [{"id": "mine", "start": {"dateTime": "2026-12-01T15:00:00Z"}, "end": {"dateTime": "2026-12-01T16:00:00Z"},
+          "creator": {"email": "me@gmail.com", "self": true},
+          "organizer": {"email": "team@group.calendar.google.com", "displayName": "Team"}}]}
+        """)
+
+        XCTAssertEqual(events.first?.isOwn, true)
+    }
+
+    func testMeetLinkComesFromConferenceDataThenHangoutLinkThenText() async throws {
+        let events = try await events("""
+        {"items": [
+          {"id": "conf", "start": {"dateTime": "2026-12-01T10:00:00Z"}, "end": {"dateTime": "2026-12-01T11:00:00Z"},
+           "hangoutLink": "https://meet.google.com/old-link",
+           "conferenceData": {"entryPoints": [
+             {"entryPointType": "phone", "uri": "tel:+1-555-0100"},
+             {"entryPointType": "video", "uri": "https://meet.google.com/abc-defg-hij"}
+           ]}},
+          {"id": "hangout", "start": {"dateTime": "2026-12-01T12:00:00Z"}, "end": {"dateTime": "2026-12-01T13:00:00Z"},
+           "hangoutLink": "https://meet.google.com/xyz-abcd-efg"},
+          {"id": "zoom", "start": {"dateTime": "2026-12-01T14:00:00Z"}, "end": {"dateTime": "2026-12-01T15:00:00Z"},
+           "description": "Join: <a href='https://zoom.us/j/123'>https://zoom.us/j/123</a><br>Bring notes &amp; slides",
+           "source": {"title": "Ticket", "url": "https://tracker.example.com/T-1"}}
+        ]}
+        """)
+
+        XCTAssertEqual(events.map(\.joinURL), [
+            URL(string: "https://meet.google.com/abc-defg-hij"),
+            URL(string: "https://meet.google.com/xyz-abcd-efg"),
+            URL(string: "https://zoom.us/j/123"),
+        ])
+        XCTAssertEqual(events.last?.notes, "Join: https://zoom.us/j/123\nBring notes & slides")
+        XCTAssertEqual(events.last?.url, URL(string: "https://tracker.example.com/T-1"))
+    }
+
+    func testRecurringOccurrencesAreExpandedAndCancelledOnesSkipped() async throws {
+        let google = FakeGoogle([Answer(body: """
+        {"items": [
+          {"id": "weekly_20261201T070000Z", "recurringEventId": "weekly", "summary": "Weekly",
+           "start": {"dateTime": "2026-12-01T10:00:00+03:00", "timeZone": "Europe/Moscow"},
+           "end": {"dateTime": "2026-12-01T11:00:00+03:00", "timeZone": "Europe/Moscow"}},
+          {"id": "weekly_20261208T070000Z", "recurringEventId": "weekly", "status": "cancelled"},
+          {"id": "weekly_20261215T070000Z", "recurringEventId": "weekly", "summary": "Weekly",
+           "start": {"dateTime": "2026-12-15T10:00:00+03:00"}, "end": {"dateTime": "2026-12-15T11:00:00+03:00"}}
+        ]}
+        """)])
+
+        let events = try await client(google).events(
+            calendarID: "en.russian#holiday@group.v.calendar.google.com", in: Self.december
+        )
+
+        XCTAssertEqual(events.map(\.id), ["weekly_20261201T070000Z", "weekly_20261215T070000Z"])
+        XCTAssertEqual(events.map(\.start), [Self.date("2026-12-01T07:00:00Z"), Self.date("2026-12-15T07:00:00Z")])
+        let requests = await google.requests
+        let request = try XCTUnwrap(requests.first)
+        XCTAssertEqual(
+            request.url?.absoluteString.components(separatedBy: "?").first,
+            "https://www.googleapis.com/calendar/v3/calendars/en.russian%23holiday%40group.v.calendar.google.com/events"
+        )
+        let query = Self.query(of: request)
+        XCTAssertEqual(query["singleEvents"], "true")
+        XCTAssertEqual(query["timeMin"], "2026-11-30T21:00:00Z")
+        XCTAssertEqual(query["timeMax"], "2026-12-07T21:00:00Z")
+        XCTAssertNotNil(query["maxResults"])
+    }
+
+    func testEventsAreReadAcrossPages() async throws {
+        let google = FakeGoogle([
+            Answer(body: """
+            {"nextPageToken": "next", "items": [
+              {"id": "a", "start": {"dateTime": "2026-12-01T10:00:00Z"}, "end": {"dateTime": "2026-12-01T11:00:00Z"}}]}
+            """),
+            Answer(body: """
+            {"items": [
+              {"id": "b", "start": {"dateTime": "2026-12-02T10:00:00.000Z"}, "end": {"dateTime": "2026-12-02T11:00:00.000Z"}}]}
+            """),
+        ])
+
+        let events = try await client(google).events(calendarID: "me@gmail.com", in: Self.december)
+
+        XCTAssertEqual(events.map(\.id), ["a", "b"])
+        let requests = await google.requests
+        XCTAssertEqual(requests.map { Self.query(of: $0)["pageToken"] }, [nil, "next"])
+        XCTAssertEqual(requests.map { Self.query(of: $0)["singleEvents"] }, ["true", "true"])
+    }
 }

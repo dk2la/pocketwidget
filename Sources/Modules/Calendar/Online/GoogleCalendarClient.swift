@@ -71,8 +71,94 @@ struct GoogleCalendarClient: OnlineCalendarClient {
 
     // MARK: - Events
 
+    /// `events/list` with `singleEvents=true`, so recurring events come as
+    /// their occurrences, each with its own instance id. Cancelled
+    /// occurrences (exceptions of a series) are left out.
     func events(calendarID: String, in range: DateInterval) async throws -> [RemoteEvent] {
-        []
+        var events: [RemoteEvent] = []
+        var pageToken: String?
+        repeat {
+            var query = [
+                URLQueryItem(name: "singleEvents", value: "true"),
+                URLQueryItem(name: "timeMin", value: GoogleCalendarFormats.rfc3339(range.start)),
+                URLQueryItem(name: "timeMax", value: GoogleCalendarFormats.rfc3339(range.end)),
+                URLQueryItem(name: "maxResults", value: "2500"),
+            ]
+            if let pageToken { query.append(URLQueryItem(name: "pageToken", value: pageToken)) }
+            let page: EventsPage = try await get(path: Self.eventsPath(calendarID), query: query)
+            events += (page.items ?? []).compactMap { event(from: $0, calendarID: calendarID) }
+            pageToken = page.nextPageToken
+        } while pageToken != nil
+        return events
+    }
+
+    private func event(from event: GoogleEvent, calendarID: String) -> RemoteEvent? {
+        guard event.status != "cancelled",
+              let start = event.start, let end = event.end,
+              let startDate = date(of: start), let endDate = date(of: end)
+        else { return nil }
+        let notes = Self.nonEmpty(event.description.map(GoogleCalendarFormats.plainText))
+        let location = Self.nonEmpty(event.location)
+        return RemoteEvent(
+            id: event.id,
+            calendarID: calendarID,
+            title: event.summary ?? "",
+            start: startDate,
+            end: endDate,
+            isAllDay: start.dateTime == nil,
+            location: location,
+            notes: notes,
+            url: Self.webURL(event.source?.url),
+            joinURL: Self.webURL(event.conferenceData?.entryPoints?.first { $0.entryPointType == "video" }?.uri)
+                ?? Self.webURL(event.hangoutLink)
+                ?? GoogleCalendarFormats.firstLink(in: [location, notes]),
+            attendees: (event.attendees ?? []).map(Self.attendee),
+            isOwn: event.organizer == nil || event.organizer?.isSelf == true || event.creator?.isSelf == true,
+            pageURL: Self.webURL(event.htmlLink)
+        )
+    }
+
+    /// A timed start or end as its instant; an all-day one (`date`) as the
+    /// local midnight that day starts with. Google's all-day end is the day
+    /// after the last one, so it lands on the midnight after the last day.
+    private func date(of time: GoogleEvent.Time) -> Date? {
+        if let dateTime = time.dateTime { return GoogleCalendarFormats.instant(dateTime) }
+        if let day = time.date { return GoogleCalendarFormats.midnight(of: day, in: timeZone) }
+        return nil
+    }
+
+    private static func attendee(_ attendee: GoogleEvent.Attendee) -> CalendarEvent.Attendee {
+        let status: CalendarEvent.Attendee.Status = switch attendee.responseStatus {
+        case "accepted": .accepted
+        case "declined": .declined
+        case "tentative": .tentative
+        case "needsAction": .pending
+        default: .unknown
+        }
+        return CalendarEvent.Attendee(
+            name: nonEmpty(attendee.displayName) ?? "",
+            email: nonEmpty(attendee.email),
+            status: status,
+            isOrganizer: attendee.organizer == true,
+            isCurrentUser: attendee.isSelf == true
+        )
+    }
+
+    private static func webURL(_ text: String?) -> URL? {
+        guard let text, let url = URL(string: text), ["http", "https"].contains(url.scheme?.lowercased() ?? "")
+        else { return nil }
+        return url
+    }
+
+    private static func eventsPath(_ calendarID: String) -> String {
+        "calendars/\(pathSegment(calendarID))/events"
+    }
+
+    /// Calendar ids hold `@` and `#`, instance ids `_`; everything outside
+    /// the unreserved set is percent-encoded so an id stays one segment.
+    private static func pathSegment(_ id: String) -> String {
+        let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        return id.addingPercentEncoding(withAllowedCharacters: unreserved) ?? id
     }
 
     func create(_ draft: RemoteEventDraft, calendarID: String) async throws -> RemoteEvent {
@@ -139,4 +225,67 @@ private struct CalendarListPage: Decodable {
 
     let items: [Entry]?
     let nextPageToken: String?
+}
+
+private struct EventsPage: Decodable {
+    let items: [GoogleEvent]?
+    let nextPageToken: String?
+}
+
+private struct GoogleEvent: Decodable {
+    struct Time: Decodable {
+        /// All-day: "yyyy-mm-dd".
+        let date: String?
+        /// Timed: RFC 3339 with an offset.
+        let dateTime: String?
+    }
+
+    struct Person: Decodable {
+        let isSelf: Bool?
+
+        enum CodingKeys: String, CodingKey {
+            case isSelf = "self"
+        }
+    }
+
+    struct Attendee: Decodable {
+        let email: String?
+        let displayName: String?
+        let organizer: Bool?
+        let isSelf: Bool?
+        let responseStatus: String?
+
+        enum CodingKeys: String, CodingKey {
+            case email, displayName, organizer, responseStatus
+            case isSelf = "self"
+        }
+    }
+
+    struct ConferenceData: Decodable {
+        struct EntryPoint: Decodable {
+            let entryPointType: String?
+            let uri: String?
+        }
+
+        let entryPoints: [EntryPoint]?
+    }
+
+    struct Source: Decodable {
+        let url: String?
+    }
+
+    let id: String
+    let status: String?
+    let summary: String?
+    let description: String?
+    let location: String?
+    let htmlLink: String?
+    let start: Time?
+    let end: Time?
+    let attendees: [Attendee]?
+    let organizer: Person?
+    let creator: Person?
+    let hangoutLink: String?
+    let conferenceData: ConferenceData?
+    let source: Source?
 }
