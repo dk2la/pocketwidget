@@ -456,6 +456,7 @@ final class WidgetWindowController: NSObject {
     private func switchPanel(to tab: ModuleTab) {
         applyExpandedFrame(for: tab)
         viewModel.setSelectedTab(tab)
+        focusKeeper.moduleOpened()
         installOutsideClickMonitors()
     }
 

@@ -21,17 +21,18 @@ final class PanelFocusTests: XCTestCase {
         _ = focus.moduleOpened()
         focus.panelBecameKey()
         // A popover of Pocket's is key: leave it be.
-        XCTAssertEqual(focus.keyReleased(panelIsKey: false, ownWindowIsKey: true), .none)
+        XCTAssertEqual(focus.keyMoved(panelIsKey: false, ownWindowIsKey: true), .none)
         // It closed and nothing holds key now.
-        XCTAssertEqual(focus.keyReleased(panelIsKey: false, ownWindowIsKey: false), .takeKey)
+        XCTAssertEqual(focus.keyMoved(panelIsKey: false, ownWindowIsKey: false), .takeKey)
     }
 
     func testNoFocusGrabAfterTheUserWentToAnotherApp() {
         var focus = PanelFocus()
         _ = focus.moduleOpened()
         focus.panelBecameKey()
+        _ = focus.keyMoved(panelIsKey: false, ownWindowIsKey: true)
         focus.userWentElsewhere()
-        XCTAssertEqual(focus.keyReleased(panelIsKey: false, ownWindowIsKey: false), .none)
+        XCTAssertEqual(focus.keyMoved(panelIsKey: false, ownWindowIsKey: false), .none)
     }
 
     func testClickingBackIntoThePanelResumesKeepingFocus() {
@@ -39,7 +40,8 @@ final class PanelFocusTests: XCTestCase {
         _ = focus.moduleOpened()
         focus.userWentElsewhere()
         focus.panelBecameKey()
-        XCTAssertEqual(focus.keyReleased(panelIsKey: false, ownWindowIsKey: false), .takeKey)
+        _ = focus.keyMoved(panelIsKey: false, ownWindowIsKey: true)
+        XCTAssertEqual(focus.keyMoved(panelIsKey: false, ownWindowIsKey: false), .takeKey)
     }
 
     func testReopeningForgetsAnEarlierLeave() {
@@ -48,14 +50,35 @@ final class PanelFocusTests: XCTestCase {
         focus.userWentElsewhere()
         _ = focus.moduleClosed()
         XCTAssertEqual(focus.moduleOpened(), .takeKey)
-        XCTAssertEqual(focus.keyReleased(panelIsKey: false, ownWindowIsKey: false), .takeKey)
+        _ = focus.keyMoved(panelIsKey: false, ownWindowIsKey: true)
+        XCTAssertEqual(focus.keyMoved(panelIsKey: false, ownWindowIsKey: false), .takeKey)
+    }
+
+    /// Spotlight, Raycast, a password manager popup: another app's panel
+    /// takes key with no click and no app switch. Its typing is not ours.
+    func testNoFocusGrabWhenAnotherAppsPanelTakesKey() {
+        var focus = PanelFocus()
+        _ = focus.moduleOpened()
+        focus.panelBecameKey()
+        XCTAssertEqual(focus.keyMoved(panelIsKey: false, ownWindowIsKey: false), .none)
+    }
+
+    /// A popover was up when the user went elsewhere: once it closes,
+    /// focus stays where the user put it.
+    func testNoFocusGrabAfterLeavingFromAPopover() {
+        var focus = PanelFocus()
+        _ = focus.moduleOpened()
+        _ = focus.keyMoved(panelIsKey: false, ownWindowIsKey: true)
+        focus.userWentElsewhere()
+        XCTAssertEqual(focus.keyMoved(panelIsKey: false, ownWindowIsKey: false), .none)
     }
 
     func testNothingToReclaimWhileClosedOrAlreadyKey() {
         var focus = PanelFocus()
-        XCTAssertEqual(focus.keyReleased(panelIsKey: false, ownWindowIsKey: false), .none, "the strip alone never takes focus")
+        XCTAssertEqual(focus.keyMoved(panelIsKey: false, ownWindowIsKey: false), .none, "the strip alone never takes focus")
         _ = focus.moduleOpened()
-        XCTAssertEqual(focus.keyReleased(panelIsKey: true, ownWindowIsKey: false), .none)
+        _ = focus.keyMoved(panelIsKey: false, ownWindowIsKey: true)
+        XCTAssertEqual(focus.keyMoved(panelIsKey: true, ownWindowIsKey: false), .none)
     }
 
     func testClosingWhenAlreadyClosedDoesNothing() {

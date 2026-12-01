@@ -19,12 +19,17 @@ struct PanelFocus {
     /// The user went to another app (clicked it, switched to it) since the
     /// panel was last key. Focus is theirs to bring back with a click.
     private(set) var userLeft = false
+    /// Key went from the panel to a window of Pocket's own — a popover, a
+    /// picker, a dialog — and comes back when that closes.
+    private(set) var lentToOwnWindow = false
 
-    /// A module window opened: take focus now, not on the next click —
-    /// otherwise keys typed before that click reach the app behind.
+    /// A module window opened (or another one switched in): take focus now,
+    /// not on the next click — otherwise keys typed before that click reach
+    /// the app behind.
     mutating func moduleOpened() -> Action {
         isModuleOpen = true
         userLeft = false
+        lentToOwnWindow = false
         return .takeKey
     }
 
@@ -32,11 +37,13 @@ struct PanelFocus {
         guard isModuleOpen else { return .none }
         isModuleOpen = false
         userLeft = false
+        lentToOwnWindow = false
         return .giveUpKey
     }
 
     mutating func panelBecameKey() {
         userLeft = false
+        lentToOwnWindow = false
     }
 
     /// A click in another app, or another app came forward.
@@ -44,12 +51,19 @@ struct PanelFocus {
         userLeft = true
     }
 
-    /// One of Pocket's windows gave up key status — a popover, picker or
-    /// dialog closed, or the panel itself lost key. `ownWindowIsKey`: some
-    /// other window of Pocket's holds key now (a popover on top, a dialog).
-    func keyReleased(panelIsKey: Bool, ownWindowIsKey: Bool) -> Action {
-        guard isModuleOpen, !userLeft, !panelIsKey, !ownWindowIsKey else { return .none }
-        return .takeKey
+    /// Key status moved. `ownWindowIsKey`: a window of Pocket's other than
+    /// the panel holds key now. Focus is taken back only from Pocket's own
+    /// windows: key that went to another app — a click, Spotlight, a
+    /// password manager popup — stays there.
+    mutating func keyMoved(panelIsKey: Bool, ownWindowIsKey: Bool) -> Action {
+        guard isModuleOpen, !panelIsKey else { return .none }
+        if ownWindowIsKey {
+            lentToOwnWindow = true
+            return .none
+        }
+        let wasLent = lentToOwnWindow
+        lentToOwnWindow = false
+        return wasLent && !userLeft ? .takeKey : .none
     }
 }
 
