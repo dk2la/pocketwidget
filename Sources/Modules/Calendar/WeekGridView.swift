@@ -51,8 +51,7 @@ struct WeekGridView: View {
     /// The loaded events of `days`, once each — a multi-day event is
     /// listed under every day it covers.
     private func events(on days: [Date]) -> [CalendarEvent] {
-        var seen = Set<String>()
-        return days.flatMap { service.shownEvents(forDay: $0) }.filter { seen.insert($0.id).inserted }
+        WeekGridLayout.uniqueEvents(days.map { service.shownEvents(forDay: $0) })
     }
 
     // MARK: Navigation
