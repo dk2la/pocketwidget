@@ -322,6 +322,15 @@ struct SettingsView: View {
             section(L10n.t(.modChats)) {
                 ChatAccountsRows(service: services.chatsService, onAdd: addChatAccount)
             }
+            // macOS manages calendar accounts (Internet Accounts); Pocket
+            // reads them through EventKit, so this only points there.
+            section(L10n.t(.modCalendar)) {
+                SettingRow(title: L10n.t(.calSetAddCalendar), subtitle: L10n.t(.calSetAddedInSystemSettings)) {
+                    PillButton(L10n.t(.calSetOpenInternetAccounts), size: .small) {
+                        InternetAccounts.open()
+                    }
+                }
+            }
         }
     }
 
