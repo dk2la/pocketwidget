@@ -187,6 +187,25 @@ final class CalendarSwitcherAndGridTests: XCTestCase {
         XCTAssertEqual(shown(service), ["Standup"])
     }
 
+    /// "Done, calendar added" must show the new account's events, so the
+    /// switcher goes back to "All calendars" and keeps it.
+    func testACalendarAddedInAnotherAccountSwitchesToAllCalendars() async {
+        let service = await makeService()
+        service.setSourceFilter(.account("iCloud"))
+        service.openAddCalendar()
+
+        system.scriptedCalendars.append(Self.systemCalendar("outlook", account: "anna@outlook.com"))
+        system.storedEvents.append(event("Yoga", hour: 7, calendar: "outlook", source: CalendarSourceID.eventKit))
+        system.storeChanged()
+        await service.settle()
+
+        XCTAssertTrue(service.calendarWasAdded)
+        XCTAssertEqual(service.sourceFilter, .all)
+        XCTAssertTrue(shown(service).contains("Yoga"))
+        let reopened = await makeService()
+        XCTAssertEqual(reopened.sourceFilter, .all)
+    }
+
     // MARK: Creating from the week grid
 
     func testAnEmptySlotOpensTheFormAtThatHourForOneHour() async {

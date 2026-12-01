@@ -349,8 +349,9 @@ final class CalendarService {
     }
 
     /// Compares this load's calendars with the last one while the page
-    /// shows: a new one closes the page with "Done, calendar added" and
-    /// joins a stored visibility choice, so its events show straight away.
+    /// shows: a new one closes the page with "Done, calendar added", joins a
+    /// stored visibility choice and turns the switcher to "All calendars",
+    /// so its events show straight away whatever account it is in.
     private func noticeAddedCalendars(loaded: Set<String>, calendars all: [CalendarInfo]) {
         let previous = lastLoad
         lastLoad = (loaded, Set(all.map(\.id)))
@@ -362,6 +363,7 @@ final class CalendarService {
             enabledCalendarIDs.formUnion(added.map(\.id))
             saveVisibility()
         }
+        setSourceFilter(.all)
         closeAddCalendar()
         calendarWasAdded = true
     }
