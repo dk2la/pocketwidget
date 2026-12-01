@@ -45,6 +45,8 @@ struct CalendarModuleView: View {
             WeekView(service: service)
         case .listOnly:
             AgendaListView(service: service)
+        case .weekHours:
+            WeekGridView(service: service)
         }
     }
 }

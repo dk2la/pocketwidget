@@ -151,6 +151,18 @@ final class CalendarServiceTests: XCTestCase {
         }
     }
 
+    func testTheDisplayModeIsRememberedAndOlderStoredModesStillRead() async {
+        let first = await makeService()
+        first.setDisplayMode(.weekHours)
+        let reopened = await makeService()
+        XCTAssertEqual(reopened.displayMode, .weekHours)
+
+        // The week strip's value from before the grid existed.
+        defaults.set("gridAndList", forKey: "calendar.displayMode")
+        let older = await makeService()
+        XCTAssertEqual(older.displayMode, .week)
+    }
+
     // MARK: Access
 
     func testAccessIsGrantedWhenOnlyAnOnlineAccountIsReady() async {
