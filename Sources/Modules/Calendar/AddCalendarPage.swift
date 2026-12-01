@@ -39,7 +39,7 @@ struct AddCalendarPage: View {
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
                         ForEach(CalendarProviderGuide.all) { guide in
                             CalendarProviderTile(guide: guide) {
-                                service.addCalendarProvider = guide.id
+                                service.pickProvider(guide.id)
                             }
                         }
                     }

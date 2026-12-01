@@ -53,7 +53,7 @@ final class CalendarService {
     /// (`showsAddCalendar`).
     private(set) var isAddingCalendar = false
     /// The provider whose steps the page shows; nil shows the tiles.
-    var addCalendarProvider: CalendarProviderGuide.Provider?
+    private(set) var addCalendarProvider: CalendarProviderGuide.Provider?
     /// A calendar appeared while the page was open: "Done, calendar added"
     /// shows over the calendar until `dismissCalendarAdded()`.
     private(set) var calendarWasAdded = false
@@ -336,6 +336,16 @@ final class CalendarService {
         addCalendarProvider = nil
         calendarWasAdded = false
         isAddingCalendar = true
+    }
+
+    /// Opens a provider's steps from the page's tiles.
+    func pickProvider(_ provider: CalendarProviderGuide.Provider) {
+        addCalendarProvider = provider
+    }
+
+    /// Back from a provider's steps to the page's tiles.
+    func showAddCalendarTiles() {
+        addCalendarProvider = nil
     }
 
     /// Back to the calendar without adding anything.

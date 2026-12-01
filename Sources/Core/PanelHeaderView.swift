@@ -129,7 +129,7 @@ struct ModuleBackButton: View {
     private var calendarBackAction: (() -> Void)? {
         let calendar = services.calendarService
         if calendar.addCalendarProvider != nil {
-            return { calendar.addCalendarProvider = nil }
+            return { calendar.showAddCalendarTiles() }
         } else if calendar.isAddingCalendar {
             return { calendar.closeAddCalendar() }
         } else if calendar.editingEvent != nil {

@@ -431,7 +431,7 @@ final class CalendarServiceTests: XCTestCase {
         system.status = .needsPermission
         let service = await makeService([system])
         XCTAssertTrue(service.showsAddCalendar)
-        service.addCalendarProvider = .google
+        service.pickProvider(.google)
 
         await service.requestAccess()
 
@@ -444,7 +444,7 @@ final class CalendarServiceTests: XCTestCase {
     func testClosingThePageGoesBackToTheCalendar() async {
         let service = await makeService([system])
         service.openAddCalendar()
-        service.addCalendarProvider = .yandex
+        service.pickProvider(.yandex)
         XCTAssertTrue(service.showsAddCalendar)
 
         service.closeAddCalendar()
