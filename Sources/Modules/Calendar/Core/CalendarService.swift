@@ -40,6 +40,23 @@ final class CalendarService {
     /// because the panel header owns the toggle.
     var showingPicker = false
 
+    /// "Add calendar" opened on demand (a menu item), over a calendar that
+    /// already has calendars. The empty module shows the page anyway
+    /// (`showsAddCalendar`).
+    private(set) var isAddingCalendar = false
+    /// The provider whose steps the page shows; nil shows the tiles.
+    var addCalendarProvider: CalendarProviderGuide.ID?
+    /// A calendar appeared while the page was open: "Done, calendar added"
+    /// shows over the calendar until `dismissCalendarAdded()`.
+    private(set) var calendarWasAdded = false
+    /// The first load finished: an empty calendar list now means "no
+    /// calendars", not "not loaded yet".
+    private(set) var hasLoadedCalendars = false
+    /// What the last load saw: the sources it read and their calendars. A
+    /// calendar of one of those sources that was not there is new; the
+    /// calendars of a source just let in (the permission given) are not.
+    @ObservationIgnored private var lastLoad: (sources: Set<String>, calendars: Set<String>) = ([], [])
+
     /// Event whose detail card is open — replaces the list.
     private(set) var selectedEvent: CalendarEvent?
     /// Event whose edit form is open; nil while creating or browsing.
@@ -278,6 +295,53 @@ final class CalendarService {
         }
     }
 
+    // MARK: - Add calendar
+
+    /// The "Add calendar" page shows: opened on demand, a provider's steps
+    /// are open (they stay while step one lets the Mac's calendars in), or
+    /// the module is empty — no access, or access with no calendars once
+    /// loaded.
+    var showsAddCalendar: Bool {
+        if isAddingCalendar || addCalendarProvider != nil { return true }
+        guard !isDemo else { return false }
+        return access != .granted || (hasLoadedCalendars && calendars.isEmpty)
+    }
+
+    func openAddCalendar() {
+        resetScreens()
+        addCalendarProvider = nil
+        calendarWasAdded = false
+        isAddingCalendar = true
+    }
+
+    /// Back to the calendar without adding anything.
+    func closeAddCalendar() {
+        isAddingCalendar = false
+        addCalendarProvider = nil
+    }
+
+    func dismissCalendarAdded() {
+        calendarWasAdded = false
+    }
+
+    /// Compares this load's calendars with the last one while the page
+    /// shows: a new one closes the page with "Done, calendar added" and
+    /// joins a stored visibility choice, so its events show straight away.
+    private func noticeAddedCalendars(loaded: Set<String>, calendars all: [CalendarInfo]) {
+        let previous = lastLoad
+        lastLoad = (loaded, Set(all.map(\.id)))
+        guard showsAddCalendar else { return }
+        let added = all.filter { previous.sources.contains($0.sourceID) && !previous.calendars.contains($0.id) }
+        guard !added.isEmpty else { return }
+        log.info("calendar added while the page was open: \(added.count, privacy: .public)")
+        if !enabledCalendarIDs.isEmpty {
+            enabledCalendarIDs.formUnion(added.map(\.id))
+            saveVisibility()
+        }
+        closeAddCalendar()
+        calendarWasAdded = true
+    }
+
     private func saveVisibility() {
         defaults.set(Array(enabledCalendarIDs), forKey: Self.enabledKey)
     }
@@ -506,8 +570,11 @@ extension CalendarService {
         }
         guard current == generation, !isDemo else { return }
         showCalendarsOfNewSources()
-        let all = sources.filter { $0.status != .needsPermission }.flatMap(\.calendars)
+        let loaded = sources.filter { $0.status != .needsPermission }
+        let all = loaded.flatMap(\.calendars)
+        noticeAddedCalendars(loaded: Set(loaded.map(\.id)), calendars: all)
         calendars = all.sorted { ($0.sourceTitle, $0.title) < ($1.sourceTitle, $1.title) }
+        hasLoadedCalendars = true
         let ready = Set(sources.filter { $0.status == .ready }.map(\.id))
         writableCalendars = all
             .filter { $0.isWritable && ready.contains($0.sourceID) }
@@ -632,6 +699,8 @@ extension CalendarService {
         editingEvent = nil
         isCreating = false
         showingPicker = false
+        isAddingCalendar = false
+        addCalendarProvider = nil
         lastError = nil
     }
 
