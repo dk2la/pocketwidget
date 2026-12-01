@@ -7,13 +7,13 @@ import SwiftUI
 /// trackpad swipe move by the column count. Placement comes from
 /// `WeekGridLayout`; this view only draws it.
 ///
-/// Events are read through `service.shownEvents(forDay:)`, the same per-day view
-/// the other modes show, so whatever the service filters (hidden calendars,
-/// a source choice) applies here too.
+/// Events are read through `service.shownEvents(forDay:)`, the same
+/// per-day view the other modes show, so hidden calendars and the header's
+/// source switcher apply here too.
 struct WeekGridView: View {
     var service: CalendarService
-    /// Called with the start of the tapped empty hour slot. Nil leaves
-    /// empty slots inert (the new-event form at that hour comes later).
+    /// Called with the start of the tapped empty hour slot (the module
+    /// opens the new-event form there). Nil leaves empty slots inert.
     var onSlotTap: ((Date) -> Void)?
 
     @State private var now = Date()

@@ -60,7 +60,12 @@ struct CalendarModuleView: View {
         case .listOnly:
             AgendaListView(service: service)
         case .weekHours:
-            WeekGridView(service: service)
+            // An empty slot opens the new-event form at that hour, where
+            // an event can be saved at all.
+            WeekGridView(
+                service: service,
+                onSlotTap: service.writableCalendars.isEmpty ? nil : { service.startCreating(at: $0) }
+            )
         }
     }
 }

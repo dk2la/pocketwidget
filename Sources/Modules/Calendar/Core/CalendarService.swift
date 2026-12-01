@@ -27,11 +27,9 @@ final class CalendarService {
     /// by day, whatever the source switcher shows. What readers outside the
     /// module (the assistant) see; the module's views read `shownEventsByDay`.
     private(set) var eventsByDay: [Date: [CalendarEvent]] = [:]
-    /// The same events narrowed to the switcher's account: what the
-    /// module's views (agenda, week strip, day list, week grid) show.
+    /// Narrowed to the switcher's account: what the module's views show.
     private(set) var shownEventsByDay: [Date: [CalendarEvent]] = [:]
-    /// The last load's events and window, before deduplication, so a new
-    /// switcher choice re-filters them without asking the sources again.
+    /// The last load, undeduplicated: a new switcher choice re-filters it.
     @ObservationIgnored private var loaded: (events: [CalendarEvent], range: DateInterval?) = ([], nil)
     /// Every calendar source, the system one first.
     private(set) var sources: [any CalendarSource]
@@ -41,8 +39,7 @@ final class CalendarService {
     /// Sources whose calendars join the visibility choice on their first
     /// load (see `addSource(_:showingItsCalendars:)`).
     @ObservationIgnored private var sourcesToShow: Set<String> = []
-    /// The account the source switcher was set to; nil is "All calendars".
-    /// `sourceFilter` is what applies.
+    /// The switcher's stored account; nil is "All calendars" (see `sourceFilter`).
     private(set) var chosenAccount: String?
     /// Agenda-first: the list is what answers "when is my next meeting";
     /// the grid stays one toggle away.
@@ -76,6 +73,8 @@ final class CalendarService {
     private(set) var isCreating = false
     /// Day the new event is proposed on.
     private(set) var creationDay: Date
+    /// The week grid's tapped hour: the new event starts there.
+    @ObservationIgnored private var creationStart: Date?
     /// A prefilled form handed over by the assistant; consumed by the next
     /// `newDraft()` so the editor opens with it instead of a blank draft.
     @ObservationIgnored var pendingDraft: EventDraft?
@@ -424,7 +423,16 @@ final class CalendarService {
         lastError = nil
         showingPicker = false
         creationDay = calendar.startOfDay(for: day)
+        creationStart = nil
         isCreating = true
+    }
+
+    /// The new-event form for an empty slot of the week grid: on that day,
+    /// starting at `start`, one hour long.
+    func startCreating(at start: Date) {
+        startCreating(on: start)
+        guard isCreating else { return }
+        creationStart = start
     }
 
     func cancelCreating() {
@@ -457,18 +465,19 @@ final class CalendarService {
         return writableCalendars.first?.id
     }
 
-    /// Blank form for `creationDay` on the default calendar — or the draft
+    /// Blank form for `creationDay` (at the grid's slot, when one was
+    /// picked) on the default calendar — or the draft
     /// the assistant prepared, once.
     func newDraft() -> EventDraft {
         if let pending = pendingDraft {
             pendingDraft = nil
             return pending
         }
-        return EventDraft.new(
-            on: creationDay,
-            calendarIdentifier: defaultCalendarIdentifier ?? "",
-            calendar: calendar
-        )
+        let calendarID = defaultCalendarIdentifier ?? ""
+        if let start = creationStart {
+            return EventDraft(calendarIdentifier: calendarID, start: start, end: start.addingTimeInterval(3600))
+        }
+        return EventDraft.new(on: creationDay, calendarIdentifier: calendarID, calendar: calendar)
     }
 
     /// Hands the form to the source that owns it — the edited event's

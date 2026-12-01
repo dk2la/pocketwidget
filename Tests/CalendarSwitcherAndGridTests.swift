@@ -1,10 +1,11 @@
 import XCTest
 
-/// The module-only source filter: "All calendars" or one account, combined
-/// with the visibility choice, remembered, and never applied to readers
-/// outside the module (the assistant).
+/// What the source switcher and the week grid add to the Calendar module:
+/// the module-only source filter ("All calendars" or one account, combined
+/// with the visibility choice, remembered, never applied to readers outside
+/// the module), and a new event from an empty slot of the grid.
 @MainActor
-final class CalendarSourceFilterTests: XCTestCase {
+final class CalendarSwitcherAndGridTests: XCTestCase {
     private var defaults: UserDefaults!
     private var system: FakeCalendarSource!
     private var online: FakeCalendarSource!
@@ -21,7 +22,7 @@ final class CalendarSourceFilterTests: XCTestCase {
     private static let work = CalendarSourceID.qualified("work", in: "acc1")
 
     override func setUp() async throws {
-        defaults = UserDefaults(suiteName: "CalendarSourceFilterTests-\(UUID().uuidString)")
+        defaults = UserDefaults(suiteName: "CalendarSwitcherAndGridTests-\(UUID().uuidString)")
         // Two accounts on the Mac, iCloud (Home, Family) and a Google one,
         // plus a connected online account.
         system = FakeCalendarSource(
@@ -83,6 +84,8 @@ final class CalendarSourceFilterTests: XCTestCase {
     private func unfiltered(_ service: CalendarService) -> [String] {
         service.events(forDay: march(10)).map(\.title)
     }
+
+    // MARK: Source switcher
 
     func testAllCalendarsShowsEveryAccount() async {
         let service = await makeService()
@@ -182,5 +185,42 @@ final class CalendarSourceFilterTests: XCTestCase {
         await service.settle()
         XCTAssertEqual(service.sourceFilter, .account("acc1"))
         XCTAssertEqual(shown(service), ["Standup"])
+    }
+
+    // MARK: Creating from the week grid
+
+    func testAnEmptySlotOpensTheFormAtThatHourForOneHour() async {
+        let service = await makeService()
+
+        service.startCreating(at: march(12, 14))
+
+        XCTAssertTrue(service.isCreating)
+        let draft = service.newDraft()
+        XCTAssertEqual(draft.start, march(12, 14))
+        XCTAssertEqual(draft.end, march(12, 15))
+        XCTAssertFalse(draft.isAllDay)
+    }
+
+    func testTheButtonAfterASlotOpensTheUsualBlankForm() async {
+        let service = await makeService()
+        service.startCreating(at: march(12, 14))
+        service.cancelCreating()
+
+        service.startCreating(on: march(13))
+
+        XCTAssertEqual(service.newDraft().start, march(13, 9))
+    }
+
+    func testAnEventSavedFromASlotShowsInTheGrid() async throws {
+        let service = await makeService()
+        service.startCreating(at: march(12, 14))
+        var draft = service.newDraft()
+        draft.title = "Interview"
+        draft.calendarIdentifier = "home"
+
+        try await service.save(draft: draft)
+
+        XCTAssertEqual(service.shownEvents(forDay: march(12)).map(\.title), ["Interview"])
+        XCTAssertEqual(service.shownEvents(forDay: march(12)).first?.start, march(12, 14))
     }
 }
