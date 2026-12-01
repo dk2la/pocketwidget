@@ -1,8 +1,8 @@
 import Foundation
 
 /// What the Calendar service derives for display without touching its
-/// state: the source switcher's accounts and the choice in force, day
-/// labels, and how a form's dates and texts are stored.
+/// state: the source switcher's accounts and the choice in force, which
+/// screen shows, day labels, and how a form's dates and texts are stored.
 extension CalendarService {
     /// The accounts the switcher lists after "All calendars".
     var sourceAccounts: [CalendarSourceAccount] {
@@ -17,6 +17,12 @@ extension CalendarService {
               calendars.contains(where: { CalendarSourceAccount.key(of: $0) == chosenAccount })
         else { return .all }
         return .account(chosenAccount)
+    }
+
+    /// The module shows its events: no card, form, picker or "Add
+    /// calendar" page over them.
+    var isOnEventsScreen: Bool {
+        selectedEvent == nil && editingEvent == nil && !isCreating && !showingPicker && !showsAddCalendar
     }
 
     static let dayFormatter = DateFormatter(template: "EEE d MMM")
