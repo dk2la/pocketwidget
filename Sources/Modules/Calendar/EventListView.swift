@@ -19,7 +19,7 @@ struct WeekView: View {
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
-            let events = service.events(forDay: service.selectedDay)
+            let events = service.shownEvents(forDay: service.selectedDay)
             let nextID = calendar.isDateInToday(service.selectedDay)
                 ? EventRow.next(in: events, at: context.date)?.id
                 : nil
@@ -127,7 +127,7 @@ struct WeekView: View {
         let isSelected = calendar.isDate(day, inSameDayAs: service.selectedDay)
         let isToday = calendar.isDateInToday(day)
         let isPast = day < calendar.startOfDay(for: now)
-        let count = service.events(forDay: day).count
+        let count = service.shownEvents(forDay: day).count
         let shape = RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
         let numeral: Color = isSelected ? Theme.inkOnAccent
             : isToday ? Theme.accent
@@ -197,7 +197,7 @@ struct AgendaListView: View {
         return (0..<8).compactMap { offset in
             guard let day = service.calendar.date(byAdding: .day, value: offset, to: start)
             else { return nil }
-            let events = service.events(forDay: day)
+            let events = service.shownEvents(forDay: day)
             return events.isEmpty ? nil : (day, events)
         }
     }
