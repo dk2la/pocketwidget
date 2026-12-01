@@ -85,29 +85,33 @@ struct WeekGridView: View {
     }
 
     private func step(_ steps: Int, columns: WeekGridLayout.Columns) {
-        service.select(day: WeekGridLayout.step(from: service.selectedDay, by: steps, columns: columns, calendar: calendar))
+        Self.step(service, by: steps, columns: columns)
+    }
+
+    /// Moves the selected day by `steps` times the column count.
+    private static func step(_ service: CalendarService, by steps: Int, columns: WeekGridLayout.Columns) {
+        let day = WeekGridLayout.step(from: service.selectedDay, by: steps, columns: columns, calendar: service.calendar)
+        service.select(day: day)
     }
 
     /// "2 – 8 Mar" for a week, "Tue 3 Mar" for a day.
     private func title(of days: [Date]) -> String {
         guard let first = days.first, let last = days.last else { return "" }
-        if days.count == 1 { return Self.formatter("EEE d MMM").string(from: first) }
-        let range = Self.formatter("d MMM")
-        return "\(range.string(from: first)) – \(range.string(from: last))"
+        if days.count == 1 { return Self.dayFormatter.string(from: first) }
+        return "\(Self.rangeFormatter.string(from: first)) – \(Self.rangeFormatter.string(from: last))"
     }
 
     // MARK: Heads and all-day strip
 
     /// Weekday and date per column; today's date in a filled circle.
     private func columnHeads(_ layout: WeekGridLayout, columnWidth: CGFloat) -> some View {
-        let weekday = Self.formatter("EEE")
-        return HStack(spacing: 0) {
+        HStack(spacing: 0) {
             Color.clear.frame(width: Self.labelWidth, height: 1)
             ForEach(layout.days) { day in
                 let isToday = calendar.isDate(day.date, inSameDayAs: now)
                 let isPast = day.date < calendar.startOfDay(for: now)
                 VStack(spacing: 3) {
-                    Text(weekday.string(from: day.date))
+                    Text(Self.weekdayFormatter.string(from: day.date))
                         .font(Theme.captionFont)
                         .fontWeight(.medium)
                         .lineLimit(1)
@@ -187,14 +191,16 @@ struct WeekGridView: View {
         }
     }
 
-    /// "08:00" at each hour line; each row is also the scroll target of
-    /// its hour.
+    /// "08:00" (or "8 AM") at each hour line; each row is also the scroll
+    /// target of its hour.
     private var hourLabels: some View {
         VStack(spacing: 0) {
             ForEach(0..<24, id: \.self) { hour in
-                Text(hour == 0 ? "" : String(format: "%02d:00", hour))
+                Text(hour == 0 ? "" : Self.hourLabel(hour))
                     .font(Theme.captionFont)
                     .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                     .foregroundStyle(Theme.textQuaternary)
                     .frame(width: Self.labelWidth - 6, height: Self.hourHeight, alignment: .topTrailing)
                     .offset(y: -6)
@@ -318,9 +324,8 @@ struct WeekGridView: View {
         timer.start()
         nowTimer = timer
         let service = service
-        let calendar = calendar
         swipe.install { steps, columns in
-            service.select(day: WeekGridLayout.step(from: service.selectedDay, by: steps, columns: columns, calendar: calendar))
+            Self.step(service, by: steps, columns: columns)
         }
     }
 
@@ -330,12 +335,23 @@ struct WeekGridView: View {
         swipe.remove()
     }
 
-    /// Date text in the app's language, not the system's.
-    private static func formatter(_ template: String) -> DateFormatter {
-        let formatter = DateFormatter()
-        formatter.locale = L10n.shared.language.speechLocale
-        formatter.setLocalizedDateFormatFromTemplate(template)
-        return formatter
+    // MARK: Formatters
+
+    // In the system's locale, like the week strip of the other modes.
+    private static let dayFormatter = DateFormatter(template: "EEE d MMM")
+    private static let rangeFormatter = DateFormatter(template: "d MMM")
+    private static let weekdayFormatter = DateFormatter(template: "EEE")
+
+    /// "8 AM" where the locale reads a 12-hour clock, "08:00" elsewhere.
+    private static let hourFormatter: DateFormatter = {
+        let hour = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .current) ?? ""
+        return hour.contains("a") ? DateFormatter(template: "j") : DateFormatter(format: "HH:mm")
+    }()
+
+    private static func hourLabel(_ hour: Int) -> String {
+        // 1 January has no clock change, so every hour exists.
+        let date = Calendar.current.date(from: DateComponents(year: 2026, month: 1, day: 1, hour: hour)) ?? Date()
+        return hourFormatter.string(from: date)
     }
 }
 
