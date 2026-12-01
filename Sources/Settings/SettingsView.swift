@@ -322,6 +322,25 @@ struct SettingsView: View {
             section(L10n.t(.modChats)) {
                 ChatAccountsRows(service: services.chatsService, onAdd: addChatAccount)
             }
+            // macOS manages calendar accounts (Internet Accounts); Pocket
+            // reads them through EventKit, so this only points there.
+            section(L10n.t(.modCalendar)) {
+                SettingRow(title: L10n.t(.calSetAddCalendar), subtitle: L10n.t(.calSetAddedInSystemSettings)) {
+                    PillButton(L10n.t(.calSetOpenInternetAccounts), size: .small) {
+                        InternetAccounts.open()
+                    }
+                }
+            }
+            // Pocket's own sign-in only with direct sign-in on
+            // (`CalendarDirectSignIn`), and not in demo mode nor in a build
+            // without sign-in identifiers and no account left from another.
+            let calendarAccounts = services.calendarAccounts
+            if CalendarDirectSignIn.isEnabled,
+               !calendarAccounts.accounts.isEmpty || !calendarAccounts.availableProviders.isEmpty {
+                section(L10n.t(.calAccSection)) {
+                    CalendarAccountsRows(accounts: calendarAccounts)
+                }
+            }
         }
     }
 
