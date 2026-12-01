@@ -2,7 +2,9 @@ import SwiftUI
 
 /// "Add calendar": the empty module, and the page opened on demand. One
 /// tile per provider, in the look of the Chats messenger picker; a tile
-/// opens that provider's steps (`CalendarProviderSteps`). Accounts are
+/// opens that provider's steps (`CalendarProviderSteps`). Without access
+/// to the Mac's calendars, the button granting it sits above the tiles
+/// too, so the empty module always offers it. Accounts are
 /// added in System Settings ▸ Internet Accounts, and the service notices
 /// the new calendar by itself. Back goes through the panel header.
 struct AddCalendarPage: View {
@@ -36,6 +38,11 @@ struct AddCalendarPage: View {
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.horizontal, 16)
                     }
+                    // The empty module without access: grant it here too,
+                    // not only behind a provider's tile.
+                    if service.systemCalendarsNeedPermission {
+                        CalendarAccessButton(service: service)
+                    }
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
                         ForEach(CalendarProviderGuide.all) { guide in
                             CalendarProviderTile(guide: guide) {
@@ -51,6 +58,7 @@ struct AddCalendarPage: View {
                 .frame(maxWidth: .infinity, minHeight: proxy.size.height)
             }
         }
+        .animation(Theme.stateSpring, value: service.systemCalendarsNeedPermission)
     }
 }
 
@@ -188,20 +196,7 @@ struct CalendarProviderSteps: View {
         let refused = service.systemPermissionRefused
         VStack(alignment: .leading, spacing: 6) {
             stepText(L10n.t(refused ? .addCalStepRefused : .addCalStepAllow))
-            ModuleButton(
-                label: L10n.t(refused ? .addCalOpenPrivacy : .addCalAllowButton),
-                systemName: refused ? "lock" : "calendar",
-                kind: .ghost,
-                height: 26
-            ) {
-                if refused {
-                    PermissionGuide.shared.show(.calendars) {
-                        Task { await service.requestAccess() }
-                    }
-                } else {
-                    Task { await service.requestAccess() }
-                }
-            }
+            CalendarAccessButton(service: service)
         }
     }
 
@@ -223,6 +218,30 @@ struct CalendarProviderSteps: View {
             .foregroundStyle(Theme.textPrimary)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// "Allow access to calendars" while the question is unanswered; once
+/// refused, a button to the Privacy ▸ Calendars pane.
+private struct CalendarAccessButton: View {
+    var service: CalendarService
+
+    var body: some View {
+        let refused = service.systemPermissionRefused
+        ModuleButton(
+            label: L10n.t(refused ? .addCalOpenPrivacy : .addCalAllowButton),
+            systemName: refused ? "lock" : "calendar",
+            kind: .ghost,
+            height: 26
+        ) {
+            if refused {
+                PermissionGuide.shared.show(.calendars) {
+                    Task { await service.requestAccess() }
+                }
+            } else {
+                Task { await service.requestAccess() }
+            }
+        }
     }
 }
 
