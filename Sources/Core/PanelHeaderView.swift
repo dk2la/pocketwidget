@@ -251,6 +251,7 @@ struct ModuleAccessoriesView: View {
         // only adds to the list.
         if service.access == .granted, !service.showingPicker, !service.showsAddCalendar,
            service.selectedEvent == nil, !service.isCreating, service.editingEvent == nil {
+            CalendarSourceMenu(service: service)
             if !service.writableCalendars.isEmpty {
                 HeaderIconButton("plus", help: L10n.t(.calNewEvent)) {
                     service.startCreating(on: service.selectedDay)
@@ -260,9 +261,6 @@ struct ModuleAccessoriesView: View {
                 HeaderIconButton(mode.icon, active: service.displayMode == mode) {
                     service.setDisplayMode(mode)
                 }
-            }
-            HeaderIconButton("line.3.horizontal.decrease") {
-                service.showingPicker = true
             }
         }
     }

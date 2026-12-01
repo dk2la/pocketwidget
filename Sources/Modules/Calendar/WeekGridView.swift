@@ -7,7 +7,7 @@ import SwiftUI
 /// trackpad swipe move by the column count. Placement comes from
 /// `WeekGridLayout`; this view only draws it.
 ///
-/// Events are read through `service.events(forDay:)`, the same per-day view
+/// Events are read through `service.shownEvents(forDay:)`, the same per-day view
 /// the other modes show, so whatever the service filters (hidden calendars,
 /// a source choice) applies here too.
 struct WeekGridView: View {
@@ -52,7 +52,7 @@ struct WeekGridView: View {
     /// listed under every day it covers.
     private func events(on days: [Date]) -> [CalendarEvent] {
         var seen = Set<String>()
-        return days.flatMap { service.events(forDay: $0) }.filter { seen.insert($0.id).inserted }
+        return days.flatMap { service.shownEvents(forDay: $0) }.filter { seen.insert($0.id).inserted }
     }
 
     // MARK: Navigation

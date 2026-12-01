@@ -23,8 +23,16 @@ final class CalendarService {
     private(set) var access: Access = .unknown
     /// Calendars of every source, sorted by account, then title.
     private(set) var calendars: [CalendarInfo] = []
-    /// Events of the displayed month, grouped by day.
+    /// Events of the displayed month from every enabled calendar, grouped
+    /// by day, whatever the source switcher shows. What readers outside the
+    /// module (the assistant) see; the module's views read `shownEventsByDay`.
     private(set) var eventsByDay: [Date: [CalendarEvent]] = [:]
+    /// The same events narrowed to the switcher's account: what the
+    /// module's views (agenda, week strip, day list, week grid) show.
+    private(set) var shownEventsByDay: [Date: [CalendarEvent]] = [:]
+    /// The last load's events and window, before deduplication, so a new
+    /// switcher choice re-filters them without asking the sources again.
+    @ObservationIgnored private var loaded: (events: [CalendarEvent], range: DateInterval?) = ([], nil)
     /// Every calendar source, the system one first.
     private(set) var sources: [any CalendarSource]
 
@@ -33,6 +41,9 @@ final class CalendarService {
     /// Sources whose calendars join the visibility choice on their first
     /// load (see `addSource(_:showingItsCalendars:)`).
     @ObservationIgnored private var sourcesToShow: Set<String> = []
+    /// The account the source switcher was set to; nil is "All calendars".
+    /// `sourceFilter` is what applies.
+    private(set) var chosenAccount: String?
     /// Agenda-first: the list is what answers "when is my next meeting";
     /// the grid stays one toggle away.
     private(set) var displayMode: CalendarDisplayMode = .listOnly
@@ -82,6 +93,7 @@ final class CalendarService {
     private(set) var isDemo = false
     @ObservationIgnored private var demoEvents: [CalendarEvent] = []
     @ObservationIgnored private var parkedEnabledIDs: Set<String> = []
+    @ObservationIgnored private var parkedAccount: String?
 
     /// The system calendar permission, asked by `requestAccess()`.
     @ObservationIgnored private let permission: (any CalendarPermission)?
@@ -94,6 +106,7 @@ final class CalendarService {
     @ObservationIgnored private let log = Logger(subsystem: "com.dk2la.pocket", category: "calendar")
     @ObservationIgnored private static let enabledKey = "calendar.enabledIDs"
     @ObservationIgnored private static let modeKey = "calendar.displayMode"
+    @ObservationIgnored private static let accountKey = "calendar.sourceAccount"
 
     /// Monday-first calendar, matching the rest of the UI.
     @ObservationIgnored let calendar: Calendar
@@ -130,6 +143,7 @@ final class CalendarService {
            let mode = CalendarDisplayMode(rawValue: raw) {
             displayMode = mode
         }
+        chosenAccount = defaults.string(forKey: Self.accountKey)
         for source in sources { attach(source) }
         updateAccess()
         if access == .granted { reload() }
@@ -179,10 +193,8 @@ final class CalendarService {
         if !isDemo {
             calendars.removeAll { $0.sourceID == id }
             writableCalendars.removeAll { $0.sourceID == id }
-            eventsByDay = eventsByDay.compactMapValues { events in
-                let rest = events.filter { $0.sourceID != id }
-                return rest.isEmpty ? nil : rest
-            }
+            loaded.events.removeAll { $0.sourceID == id }
+            showLoaded()
             if selectedEvent?.sourceID == id { closeEvent() }
         }
         updateAccess()
@@ -295,6 +307,19 @@ final class CalendarService {
         }
     }
 
+    // MARK: - Source switcher
+
+    func setSourceFilter(_ filter: CalendarSourceFilter) {
+        switch filter {
+        case .all: chosenAccount = nil
+        case .account(let key): chosenAccount = key
+        }
+        if !isDemo {
+            defaults.set(chosenAccount, forKey: Self.accountKey)
+        }
+        showLoaded()
+    }
+
     // MARK: - Add calendar
 
     /// The "Add calendar" page shows: opened on demand, a provider's steps
@@ -368,21 +393,16 @@ final class CalendarService {
         reload()
     }
 
-    static let dayFormatter = DateFormatter(template: "EEE d MMM")
-
-    /// "Today", "Tomorrow" or "Fri 4 Sep".
-    func dayLabel(_ day: Date) -> String {
-        if calendar.isDateInToday(day) { return L10n.t(.calToday) }
-        if calendar.isDateInTomorrow(day) { return L10n.t(.calTomorrow) }
-        return Self.dayFormatter.string(from: day)
-    }
-
+    /// Every enabled calendar's events on `day`, whatever the switcher
+    /// shows: for readers outside the module, such as the assistant.
     func events(forDay day: Date) -> [CalendarEvent] {
         eventsByDay[calendar.startOfDay(for: day)] ?? []
     }
 
-    func hasEvents(on day: Date) -> Bool {
-        !events(forDay: day).isEmpty
+    /// The events the module's views show on `day`: enabled calendars of
+    /// the switcher's account.
+    func shownEvents(forDay day: Date) -> [CalendarEvent] {
+        shownEventsByDay[calendar.startOfDay(for: day)] ?? []
     }
 
     // MARK: - Detail, create, edit
@@ -497,21 +517,6 @@ final class CalendarService {
         return known.first { $0.eventIdentifier == eventIdentifier }?.sourceID
     }
 
-    /// All-day spans whole days: midnight to the last second of the last
-    /// day, which is how Calendar.app stores them.
-    func storedRange(of draft: EventDraft) -> (start: Date, end: Date) {
-        Self.storedRange(of: draft, calendar: calendar)
-    }
-
-    nonisolated static func storedRange(of draft: EventDraft, calendar: Calendar) -> (start: Date, end: Date) {
-        guard draft.isAllDay else { return (draft.start, draft.end) }
-        let last = calendar.startOfDay(for: max(draft.start, draft.end))
-        return (
-            calendar.startOfDay(for: draft.start),
-            calendar.date(byAdding: DateComponents(day: 1, second: -1), to: last) ?? last
-        )
-    }
-
     /// Removes this occurrence only; the detail card closes with it.
     func delete(_ event: CalendarEvent) async throws {
         if isDemo {
@@ -581,7 +586,7 @@ extension CalendarService {
             .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
 
         guard let range = loadedRange() else {
-            eventsByDay = [:]
+            show([], in: nil)
             return
         }
         var fetched: [CalendarEvent] = []
@@ -594,14 +599,13 @@ extension CalendarService {
         }
         guard current == generation, !isDemo else { return }
 
-        let grouped = group(Self.deduplicated(fetched), in: range)
-        show(grouped)
+        show(fetched, in: range)
         log.info("""
         loaded calendars=\(self.calendars.count, privacy: .public) \
         sources=\(self.sources.count, privacy: .public) \
         active=\(activeCount, privacy: .public) \
-        days=\(grouped.count, privacy: .public) \
-        events=\(grouped.values.map(\.count).reduce(0, +), privacy: .public)
+        days=\(self.eventsByDay.count, privacy: .public) \
+        events=\(fetched.count, privacy: .public)
         """)
     }
 
@@ -634,11 +638,33 @@ extension CalendarService {
 
     /// Shows a loaded month. An open detail card follows external edits; a
     /// vanished event keeps its last known values until the user closes it.
-    private func show(_ grouped: [Date: [CalendarEvent]]) {
-        eventsByDay = grouped
+    private func show(_ events: [CalendarEvent], in range: DateInterval?) {
+        loaded = (events, range)
+        showLoaded()
+        let grouped = eventsByDay
         if let open = selectedEvent,
            let fresh = grouped.values.lazy.flatMap({ $0 }).first(where: { $0.id == open.id }) {
             selectedEvent = fresh
+        }
+    }
+
+    /// Groups the last load's events: all of them for `eventsByDay`, the
+    /// switcher's account for `shownEventsByDay`. Each list is deduplicated
+    /// on its own, so a meeting held in two accounts shows in either.
+    private func showLoaded() {
+        guard let range = loaded.range else {
+            eventsByDay = [:]
+            shownEventsByDay = [:]
+            return
+        }
+        eventsByDay = group(Self.deduplicated(loaded.events), in: range)
+        switch sourceFilter {
+        case .all:
+            shownEventsByDay = eventsByDay
+        case .account(let key):
+            let inAccount = Set(calendars.filter { CalendarSourceAccount.key(of: $0) == key }.map(\.id))
+            let events = loaded.events.filter { inAccount.contains($0.calendarIdentifier) }
+            shownEventsByDay = group(Self.deduplicated(events), in: range)
         }
     }
 
@@ -680,6 +706,8 @@ extension CalendarService {
         generation += 1
         parkedEnabledIDs = enabledCalendarIDs
         enabledCalendarIDs = []
+        parkedAccount = chosenAccount
+        chosenAccount = nil
         demoEvents = events
         access = .granted
         calendars = demoCalendars
@@ -694,11 +722,12 @@ extension CalendarService {
         isDemo = false
         demoEvents = []
         enabledCalendarIDs = parkedEnabledIDs
+        chosenAccount = parkedAccount
         resetScreens()
         updateAccess()
         calendars = []
         writableCalendars = []
-        eventsByDay = [:]
+        show([], in: nil)
         goToToday()
     }
 
@@ -716,13 +745,13 @@ extension CalendarService {
     /// ones by the calendar picker.
     private func reloadDemo() {
         guard let range = loadedRange() else {
-            eventsByDay = [:]
+            show([], in: nil)
             return
         }
         let visible = demoEvents.filter {
             isEnabled($0.calendarIdentifier) && $0.end > range.start && $0.start < range.end
         }
-        show(group(visible, in: range))
+        show(visible, in: range)
     }
 
     /// Writes the form into the scripted list — a new event or an edit in
@@ -758,11 +787,5 @@ extension CalendarService {
         editingEvent = nil
         selectedEvent = event
         reloadDemo()
-    }
-
-    nonisolated static func nonEmpty(_ text: String?) -> String? {
-        guard let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty
-        else { return nil }
-        return text
     }
 }
