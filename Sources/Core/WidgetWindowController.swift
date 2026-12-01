@@ -24,6 +24,9 @@ final class WidgetWindowController: NSObject {
     /// Mouse monitors active only while the panel is open and the
     /// close-on-outside-click setting is on.
     private let outsideClickMonitors = OutsideClickMonitors()
+    /// Key focus belongs to Pocket while a module window is open, and goes
+    /// back to the user's app when it closes.
+    private lazy var focusKeeper = PanelFocusKeeper(panel: panel)
     /// Cursor watch, alive under the same conditions as the monitors.
     private var mouseLeaveTask: Task<Void, Never>?
     /// Set while a minimize/restore is mid-flight: the settings write it
@@ -199,7 +202,7 @@ final class WidgetWindowController: NSObject {
         collapseTask?.cancel()
         collapseTask = nil
         stopAutoClose()
-        panel.allowsKeyFocus = false
+        focusKeeper.moduleClosed()
         // The pill sits beside the full strip; a rolled-up strip would
         // leave it floating off its end.
         eventPill.dismiss()
@@ -380,6 +383,7 @@ final class WidgetWindowController: NSObject {
         collapseTask?.cancel()
         collapseTask = nil
         stopAutoClose()
+        focusKeeper.moduleClosed()
         withInstantTransaction {
             viewModel.setSelectedTab(nil)
         }
@@ -432,14 +436,14 @@ final class WidgetWindowController: NSObject {
         collapseTask?.cancel()
         collapseTask = nil
         eventPill.dismiss()
-        // Module panels host text input — let the panel take key status
-        // without activating the app.
-        panel.allowsKeyFocus = true
         // Two-phase: grow the window silently first (the
         // strip's local frame shifts in the same tick, so it does not move
         // on screen), animate the panel in on the next tick once the
         // window's coordinate space is stable.
         applyExpandedFrame(for: tab)
+        // Take key now, without activating the app: keys typed before the
+        // first click inside must not reach the app behind.
+        focusKeeper.moduleOpened()
         openTask = Task { [weak self] in
             guard !Task.isCancelled else { return }
             self?.viewModel.setSelectedTab(tab)
@@ -459,10 +463,7 @@ final class WidgetWindowController: NSObject {
         guard viewModel.selectedTab != nil else { return }
         stopAutoClose()
         openTask?.cancel()
-        panel.allowsKeyFocus = false
-        if panel.isKeyWindow {
-            panel.resignKey()
-        }
+        focusKeeper.moduleClosed()
         viewModel.setSelectedTab(nil)
         endTour()
         // Shrink the window only after the close animation has finished,
@@ -487,6 +488,7 @@ final class WidgetWindowController: NSObject {
             collapseTask?.cancel()
             collapseTask = nil
             stopAutoClose()
+            focusKeeper.moduleClosed()
             eventPill.dismiss()
             withInstantTransaction {
                 viewModel.setSelectedTab(nil)
