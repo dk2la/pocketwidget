@@ -3,7 +3,8 @@ import SwiftUI
 
 /// "Calendar" tab. Agenda-first: list mode is the coming week with the next
 /// meeting on top; the month grid stays one toggle away. Clicking an event
-/// opens its detail card in place; "+" and Edit open the event form. Mode
+/// opens its detail card in place; "+" and Edit open the event form. With
+/// nothing to show, or on `openAddCalendar()`, the "Add calendar" page. Mode
 /// switching, the visibility picker and back navigation live in the shared
 /// panel header.
 struct CalendarModuleView: View {
@@ -12,10 +13,23 @@ struct CalendarModuleView: View {
     var body: some View {
         content
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay(alignment: .bottom) { CalendarAddedBanner(service: service) }
+            .animation(Theme.stateSpring, value: service.calendarWasAdded)
     }
 
     @ViewBuilder
     private var content: some View {
+        // The empty module (no access, or no calendars) is the "Add
+        // calendar" page too.
+        if service.showsAddCalendar {
+            AddCalendarPage(service: service)
+        } else {
+            screens
+        }
+    }
+
+    @ViewBuilder
+    private var screens: some View {
         switch service.access {
         case .granted:
             if service.isCreating || service.editingEvent != nil {
@@ -31,22 +45,8 @@ struct CalendarModuleView: View {
             } else {
                 browser
             }
-        case .denied:
-            message(
-                icon: "lock.fill",
-                text: "Calendar access denied",
-                action: ("Open Settings", {
-                    PermissionGuide.shared.show(.calendars) {
-                        Task { await service.requestAccess() }
-                    }
-                })
-            )
-        case .unknown:
-            message(
-                icon: "calendar",
-                text: "No calendar access yet",
-                action: ("Allow Access", { Task { await service.requestAccess() } })
-            )
+        case .denied, .unknown:
+            AddCalendarPage(service: service)
         }
     }
 
@@ -58,26 +58,13 @@ struct CalendarModuleView: View {
             WeekView(service: service)
         case .listOnly:
             AgendaListView(service: service)
+        case .weekHours:
+            // An empty slot opens the new-event form at that hour, where
+            // an event can be saved at all.
+            WeekGridView(
+                service: service,
+                onSlotTap: service.writableCalendars.isEmpty ? nil : { service.startCreating(at: $0) }
+            )
         }
-    }
-
-    private func message(
-        icon: String,
-        text: String,
-        action: (title: String, run: () -> Void)?
-    ) -> some View {
-        VStack(spacing: 6) {
-            Image(systemName: icon)
-                .font(Theme.iconLargeFont)
-                .foregroundStyle(Theme.textQuaternary)
-            Text(text)
-                .font(Theme.bodyFont)
-                .foregroundStyle(Theme.textQuaternary)
-            if let action {
-                ModuleButton(label: action.title, kind: .light, action: action.run)
-                    .padding(.top, 6)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

@@ -8,6 +8,8 @@ enum CalendarDisplayMode: String, CaseIterable, Identifiable {
     case week = "gridAndList"
     /// The coming days as one rolling agenda.
     case listOnly
+    /// Google-Calendar-style grid: day columns over 24 scrolling hours.
+    case weekHours
 
     var id: String { rawValue }
 
@@ -15,17 +17,24 @@ enum CalendarDisplayMode: String, CaseIterable, Identifiable {
         switch self {
         case .week: "calendar"
         case .listOnly: "list.bullet"
+        case .weekHours: "calendar.day.timeline.left"
         }
     }
 }
 
-/// A calendar available in the system (iCloud, Google, Exchange, …).
+/// A calendar from one calendar source, such as a system one (iCloud,
+/// Exchange, …).
 struct CalendarInfo: Identifiable, Equatable {
+    /// Unique across sources (see `CalendarSourceID`).
     let id: String
     let title: String
     /// Account the calendar belongs to — "iCloud", "Google", …
     let sourceTitle: String
     let color: Color
+    /// The `CalendarSource` that owns the calendar.
+    var sourceID: String = CalendarSourceID.eventKit
+    /// Accepts new and edited events.
+    var isWritable: Bool = true
 }
 
 struct CalendarEvent: Identifiable, Equatable, Sendable {
@@ -64,7 +73,10 @@ struct CalendarEvent: Identifiable, Equatable, Sendable {
     /// The calendar accepts changes and the event is ours — an invite from
     /// someone else can only be answered, not rewritten.
     let isEditable: Bool
+    /// Unique across sources; what `EventDraft.id` carries for an edit.
     let eventIdentifier: String
+    /// The `CalendarSource` that owns the event.
+    var sourceID: String = CalendarSourceID.eventKit
 }
 
 /// Form values for a new or edited event. `id == nil` creates.

@@ -24,7 +24,7 @@ struct ChatsHeaderAccessories: View {
     }
 
     private var messengerMenu: some View {
-        ChatsHeaderMenu(label: service.selectedMessenger?.title ?? "", help: ChatUIText.messengerHelp, maxLabelWidth: 72) {
+        HeaderDropdownMenu(label: service.selectedMessenger?.title ?? "", help: ChatUIText.messengerHelp, maxLabelWidth: 72) {
             ForEach(service.signedInMessengers) { messenger in
                 Button {
                     service.select(messenger: messenger)
@@ -42,7 +42,7 @@ struct ChatsHeaderAccessories: View {
     }
 
     private var accountMenu: some View {
-        ChatsHeaderMenu(label: service.selectedAccount?.title ?? "", help: ChatUIText.accountHelp, maxLabelWidth: 88) {
+        HeaderDropdownMenu(label: service.selectedAccount?.title ?? "", help: ChatUIText.accountHelp, maxLabelWidth: 88) {
             ForEach(service.accountsOfSelectedMessenger) { account in
                 Button {
                     service.select(accountID: account.id)
@@ -67,8 +67,9 @@ struct ChatsHeaderAccessories: View {
 
 /// A header dropdown: the look of the Assistant's provider button (label
 /// and a small chevron on a hover tile), opening a native menu — one
-/// the panel's own-popup check already knows not to close on.
-private struct ChatsHeaderMenu<Items: View>: View {
+/// the panel's own-popup check already knows not to close on. Chats and
+/// the Calendar source switcher use it.
+struct HeaderDropdownMenu<Items: View>: View {
     let label: String
     let help: String
     var maxLabelWidth: CGFloat
