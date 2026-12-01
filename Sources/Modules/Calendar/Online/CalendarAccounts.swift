@@ -16,7 +16,9 @@ import OSLog
 /// appears.
 ///
 /// Demo mode shows no accounts and offers no sign-in; the real ones are
-/// left exactly as they are.
+/// left exactly as they are. With direct sign-in off
+/// (`CalendarDirectSignIn`) it is the same, and saved accounts are not
+/// even restored.
 @MainActor
 @Observable
 final class CalendarAccounts {
@@ -31,6 +33,7 @@ final class CalendarAccounts {
     @ObservationIgnored private let store: CalendarAccountStore
     @ObservationIgnored private let provider: (SignInProviderKind) -> MailSignInProvider
     @ObservationIgnored private let calendar: Calendar
+    @ObservationIgnored private let directSignIn: Bool
     @ObservationIgnored private var sources: [String: OnlineCalendarSource] = [:]
     /// Tags the attempt that may still change `signInState`; a cancelled or
     /// superseded one finds another tag and leaves the state alone.
@@ -50,6 +53,8 @@ final class CalendarAccounts {
     ///   - provider: the calendar sign-in of a provider; tests give it an
     ///     identifier.
     ///   - calendar: the zone all-day events are local days in.
+    ///   - directSignIn: `CalendarDirectSignIn.isEnabled`; off restores,
+    ///     lists and offers nothing.
     ///   - sleep: how the refresh timer waits.
     init(
         service: CalendarService,
@@ -59,6 +64,7 @@ final class CalendarAccounts {
         defaults: UserDefaults,
         provider: @escaping (SignInProviderKind) -> MailSignInProvider = { $0.provider(for: .calendar) },
         calendar: Calendar = .current,
+        directSignIn: Bool = CalendarDirectSignIn.isEnabled,
         sleep: @escaping CalendarRefreshTimer.Sleep = { try await Task.sleep(for: $0) }
     ) {
         self.service = service
@@ -68,9 +74,14 @@ final class CalendarAccounts {
         self.store = CalendarAccountStore(defaults: defaults)
         self.provider = provider
         self.calendar = calendar
+        self.directSignIn = directSignIn
         stored = store.load()
         timer = CalendarRefreshTimer(interval: Self.refreshInterval, sleep: sleep) { [weak self] in
             await self?.refreshOnline()
+        }
+        guard directSignIn else {
+            log.info("calendar direct sign-in off: accounts not restored")
+            return
         }
         let restored = stored.compactMap(makeSource(for:))
         if !restored.isEmpty {
@@ -81,14 +92,19 @@ final class CalendarAccounts {
 
     // MARK: - What the screens show
 
-    /// Connected accounts in the order they were added; none in demo mode.
-    var accounts: [CalendarAccount] { service.isDemo ? [] : stored }
+    /// Accounts are listed and signed in to: not in demo mode, and only
+    /// with direct sign-in on.
+    private var isOn: Bool { directSignIn && !service.isDemo }
+
+    /// Connected accounts in the order they were added; none in demo mode
+    /// or with direct sign-in off.
+    var accounts: [CalendarAccount] { isOn ? stored : [] }
 
     /// Providers with a "Sign in with …" button: this build has their
     /// identifier and Pocket has a calendar client for them. None in demo
-    /// mode.
+    /// mode or with direct sign-in off.
     var availableProviders: [SignInProviderKind] {
-        guard !service.isDemo else { return [] }
+        guard isOn else { return [] }
         return SignInProviderKind.allCases.filter { provider($0).isSignInCapable && clients.supports($0) }
     }
 
@@ -114,7 +130,7 @@ final class CalendarAccounts {
     /// with the address the provider reports). Returns when it is connected,
     /// failed or cancelled; `signInState` tells which.
     func signIn(with kind: SignInProviderKind) async {
-        guard !service.isDemo else { return }
+        guard isOn else { return }
         await run(CalendarSignInAttempt(kind: kind, accountID: nil))
     }
 
@@ -122,7 +138,7 @@ final class CalendarAccounts {
     /// is pre-filled with the account's address, and another address is
     /// refused without storing anything.
     func signInAgain(_ accountID: String) async {
-        guard !service.isDemo, let account = stored.first(where: { $0.id == accountID }) else { return }
+        guard isOn, let account = stored.first(where: { $0.id == accountID }) else { return }
         await run(CalendarSignInAttempt(kind: account.provider, accountID: accountID))
     }
 
@@ -222,7 +238,7 @@ final class CalendarAccounts {
     /// Forgets the account: its Keychain entry, its record, and its
     /// calendars, events and visibility entries in the service.
     func remove(_ accountID: String) {
-        guard !service.isDemo, let index = stored.firstIndex(where: { $0.id == accountID }) else { return }
+        guard isOn, let index = stored.firstIndex(where: { $0.id == accountID }) else { return }
         if signInState.attempt?.accountID == accountID {
             if signInState.isWaiting { cancelSignIn() } else { signInState = .idle }
         }

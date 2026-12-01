@@ -73,7 +73,12 @@ final class CalendarAccountsTests: XCTestCase {
         CalendarService(sources: [system], permission: system, defaults: defaults, now: { [now] in now })
     }
 
-    private func makeAccounts(sleep: @escaping CalendarRefreshTimer.Sleep = { _ in try await Task.sleep(for: .seconds(3600)) }) -> CalendarAccounts {
+    /// - Parameter directSignIn: the build flag; on here, so the tests
+    ///   exercise sign-in as it works once the flag ships on.
+    private func makeAccounts(
+        directSignIn: Bool = true,
+        sleep: @escaping CalendarRefreshTimer.Sleep = { _ in try await Task.sleep(for: .seconds(3600)) }
+    ) -> CalendarAccounts {
         let keys = SignInAccessKeys(
             refreshKeys: SecretVault(store: keychain),
             now: { [now] in now },
@@ -90,6 +95,7 @@ final class CalendarAccountsTests: XCTestCase {
             },
             defaults: defaults,
             provider: { $0.provider(for: .calendar).withClientID("test-\($0.rawValue)") },
+            directSignIn: directSignIn,
             sleep: sleep
         )
     }
@@ -306,6 +312,35 @@ final class CalendarAccountsTests: XCTestCase {
         XCTAssertEqual(accounts.accounts, [saved])
         XCTAssertEqual(service.sources.map(\.id), [CalendarSourceID.eventKit, "acc1"])
         XCTAssertEqual(calendarIDs(), [CalendarSourceID.qualified("AAMk", in: "acc1")])
+    }
+
+    // MARK: Direct sign-in switched off
+
+    func testWithDirectSignInOffSavedAccountsAreNotRestored() async {
+        let saved = CalendarAccount(id: "acc1", provider: .microsoft, address: "anna@work.com")
+        CalendarAccountStore(defaults: defaults).save([saved])
+        keychain.items["acc1"] = "refresh-1"
+
+        let accounts = makeAccounts(directSignIn: false)
+        await service.settle()
+
+        XCTAssertEqual(service.sources.map(\.id), [CalendarSourceID.eventKit])
+        XCTAssertTrue(service.calendars.isEmpty)
+        XCTAssertTrue(accounts.accounts.isEmpty)
+        // The record and its key stay for when the flag comes back on.
+        XCTAssertEqual(CalendarAccountStore(defaults: defaults).load(), [saved])
+        XCTAssertEqual(keychain.items, ["acc1": "refresh-1"])
+    }
+
+    func testWithDirectSignInOffNoSignInIsOfferedEvenWithIdentifiers() async {
+        // Mail and Calendar share client identifiers: one being set must
+        // not bring the calendar sign-in back.
+        let accounts = makeAccounts(directSignIn: false)
+
+        XCTAssertTrue(accounts.availableProviders.isEmpty)
+        await accounts.signIn(with: .google)
+        XCTAssertTrue(signIn.providers.isEmpty)
+        XCTAssertEqual(accounts.signInState, .idle)
     }
 
     // MARK: Demo mode
