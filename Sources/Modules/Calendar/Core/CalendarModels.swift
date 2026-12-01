@@ -8,6 +8,8 @@ enum CalendarDisplayMode: String, CaseIterable, Identifiable {
     case week = "gridAndList"
     /// The coming days as one rolling agenda.
     case listOnly
+    /// Google-Calendar-style grid: day columns over 24 scrolling hours.
+    case weekHours
 
     var id: String { rawValue }
 
@@ -15,6 +17,7 @@ enum CalendarDisplayMode: String, CaseIterable, Identifiable {
         switch self {
         case .week: "calendar"
         case .listOnly: "list.bullet"
+        case .weekHours: "calendar.day.timeline.left"
         }
     }
 }
