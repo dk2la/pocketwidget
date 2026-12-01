@@ -372,6 +372,12 @@ final class CalendarAccountsTests: XCTestCase {
             let placeholders = key.row.map { $0.components(separatedBy: "%@").count }
             XCTAssertEqual(Set(placeholders).count, 1, "\(key) placeholders differ")
         }
+        for key in AddCalKey.allCases {
+            XCTAssertEqual(key.row.count, AppLanguage.allCases.count, "\(key)")
+            XCTAssertFalse(key.row.contains(""), "\(key)")
+            let placeholders = key.row.map { $0.components(separatedBy: "%@").count }
+            XCTAssertEqual(Set(placeholders).count, 1, "\(key) placeholders differ")
+        }
     }
 
     func testEverySettingsTextIsTranslatedIntoEveryLanguage() {

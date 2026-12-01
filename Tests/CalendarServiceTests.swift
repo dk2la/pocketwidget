@@ -373,6 +373,86 @@ final class CalendarServiceTests: XCTestCase {
         XCTAssertEqual(titles(on: 10, in: service), ["Dentist"])
     }
 
+    // MARK: Add calendar page
+
+    /// An account added in System Settings lands in the Mac store; with the
+    /// page open, Pocket says it is added, goes back to the calendar and
+    /// shows it even over a stored choice.
+    func testANewSystemCalendarWhileThePageIsOpenIsReportedAddedAndShown() async {
+        system.scriptedCalendars.append(.fake("gym", title: "Gym", source: system.id))
+        defaults.set(["home"], forKey: "calendar.enabledIDs")
+        system.storedEvents = [event("Standup", day: 10, hour: 9, calendar: "google", source: system.id)]
+        let service = await makeService([system])
+        service.openAddCalendar()
+
+        system.scriptedCalendars.append(.fake("google", title: "Google", source: system.id))
+        system.storeChanged()
+        await service.settle()
+
+        XCTAssertTrue(service.calendarWasAdded)
+        XCTAssertFalse(service.showsAddCalendar)
+        XCTAssertTrue(service.isEnabled("google"))
+        XCTAssertFalse(service.isEnabled("gym"))
+        XCTAssertEqual(titles(on: 10, in: service), ["Standup"])
+    }
+
+    func testANewSystemCalendarWithThePageClosedIsNotReported() async {
+        defaults.set(["home"], forKey: "calendar.enabledIDs")
+        let service = await makeService([system])
+
+        system.scriptedCalendars.append(.fake("google", title: "Google", source: system.id))
+        system.storeChanged()
+        await service.settle()
+
+        XCTAssertFalse(service.calendarWasAdded)
+        XCTAssertFalse(service.isEnabled("google"))
+        XCTAssertEqual(service.calendars.map(\.id).sorted(), ["google", "home"])
+    }
+
+    /// The module with access but no calendar shows the page by itself;
+    /// the first calendar to land is the one just added.
+    func testTheFirstCalendarOfAnEmptyModuleIsReportedAdded() async {
+        system.scriptedCalendars = []
+        let service = await makeService([system])
+        XCTAssertTrue(service.showsAddCalendar)
+
+        system.scriptedCalendars = [.fake("google", title: "Google", source: system.id)]
+        system.storeChanged()
+        await service.settle()
+
+        XCTAssertTrue(service.calendarWasAdded)
+        XCTAssertFalse(service.showsAddCalendar)
+        XCTAssertEqual(service.calendars.map(\.id), ["google"])
+    }
+
+    /// Step one on the page lets the Mac's calendars in: they were there
+    /// all along, so the page stays on the provider's steps.
+    func testCalendarsLetInByThePermissionAreNotReportedAdded() async {
+        system.status = .needsPermission
+        let service = await makeService([system])
+        XCTAssertTrue(service.showsAddCalendar)
+        service.addCalendarProvider = .google
+
+        await service.requestAccess()
+
+        XCTAssertEqual(service.calendars.map(\.id), ["home"])
+        XCTAssertFalse(service.calendarWasAdded)
+        XCTAssertTrue(service.showsAddCalendar)
+        XCTAssertEqual(service.addCalendarProvider, .google)
+    }
+
+    func testClosingThePageGoesBackToTheCalendar() async {
+        let service = await makeService([system])
+        service.openAddCalendar()
+        service.addCalendarProvider = .yandex
+        XCTAssertTrue(service.showsAddCalendar)
+
+        service.closeAddCalendar()
+
+        XCTAssertFalse(service.showsAddCalendar)
+        XCTAssertNil(service.addCalendarProvider)
+    }
+
     // MARK: Demo mode
 
     func testDemoModeLeavesRealSourcesAlone() async throws {

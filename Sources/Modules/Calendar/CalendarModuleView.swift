@@ -3,7 +3,8 @@ import SwiftUI
 
 /// "Calendar" tab. Agenda-first: list mode is the coming week with the next
 /// meeting on top; the month grid stays one toggle away. Clicking an event
-/// opens its detail card in place; "+" and Edit open the event form. Mode
+/// opens its detail card in place; "+" and Edit open the event form. With
+/// nothing to show, or on `openAddCalendar()`, the "Add calendar" page. Mode
 /// switching, the visibility picker and back navigation live in the shared
 /// panel header.
 struct CalendarModuleView: View {
@@ -13,10 +14,23 @@ struct CalendarModuleView: View {
     var body: some View {
         content
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay(alignment: .bottom) { CalendarAddedBanner(service: service) }
+            .animation(Theme.stateSpring, value: service.calendarWasAdded)
     }
 
     @ViewBuilder
     private var content: some View {
+        // The empty module (no access, or no calendars) is the "Add
+        // calendar" page too.
+        if service.showsAddCalendar {
+            AddCalendarPage(service: service, accounts: accounts)
+        } else {
+            screens
+        }
+    }
+
+    @ViewBuilder
+    private var screens: some View {
         switch service.access {
         case .granted:
             if service.isCreating || service.editingEvent != nil {
@@ -33,7 +47,7 @@ struct CalendarModuleView: View {
                 browser
             }
         case .denied, .unknown:
-            CalendarAccessScreen(service: service, accounts: accounts)
+            AddCalendarPage(service: service, accounts: accounts)
         }
     }
 

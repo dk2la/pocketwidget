@@ -49,6 +49,12 @@ final class FakeCalendarSource: CalendarSource, CalendarPermission {
         storedEvents = events
     }
 
+    /// What a real source does on a store-changed note: tells the service
+    /// to load again. `scriptedCalendars` then holds the store's new list.
+    func storeChanged() {
+        onChange?()
+    }
+
     func resetCounts() {
         reloadCount = 0
         eventRequests = []
