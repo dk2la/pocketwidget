@@ -26,11 +26,10 @@ struct CalendarStage: View {
 
     var body: some View {
         StagePanel(title: ModuleTab.calendar.title) {
-            sourceSwitcher
             StageGlyph("plus", active: adding)
-            ForEach(CalendarDisplayMode.allCases) { mode in
-                StageGlyph(mode.icon, active: mode == .listOnly)
-            }
+            StageGlyph(CalendarDisplayMode.week.icon)
+            StageGlyph(CalendarDisplayMode.listOnly.icon, active: true)
+            StageGlyph("line.3.horizontal.decrease")
         } content: {
             VStack(alignment: .leading, spacing: 0) {
                 WeekStrip()
@@ -84,25 +83,6 @@ struct CalendarStage: View {
             }
         }
         .cardRow(raised: isNext)
-    }
-
-    /// The header's source switcher as `HeaderDropdownMenu` draws it, inert.
-    private var sourceSwitcher: some View {
-        HStack(spacing: 4) {
-            Text(L10n.t(.calSrcAll))
-                .font(Theme.subFont)
-                .fontWeight(.medium)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .frame(maxWidth: 110)
-                .fixedSize(horizontal: true, vertical: false)
-            Image(systemName: "chevron.down")
-                .font(.system(size: 8, weight: .semibold))
-        }
-        .foregroundStyle(Theme.textTertiary)
-        .padding(.horizontal, 8)
-        .frame(height: 28)
-        .fixedSize()
     }
 
     /// EventRow's Join, flashing solid the moment it is "clicked".

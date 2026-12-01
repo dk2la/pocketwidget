@@ -13,13 +13,7 @@ final class ModuleServices {
     let powerMonitor = PowerSourceMonitor()
     let audioMonitor = AudioSystemMonitor()
     let mediaCenter = MediaCenter()
-    let calendarService: CalendarService = {
-        let system = EventKitCalendarSource()
-        return CalendarService(sources: [system], permission: system, defaults: .app)
-    }()
-    /// Connected Google and Microsoft calendars, each one a source of
-    /// `calendarService` next to the system calendars.
-    let calendarAccounts: CalendarAccounts
+    let calendarService = CalendarService()
     let statsService = SystemStatsService()
     let processMonitor = ProcessMonitor()
     let shelfStore = ShelfStore(defaults: .app)
@@ -70,18 +64,6 @@ final class ModuleServices {
     init(settings: AppSettings) {
         self.settings = settings
         access = Access.live(enforced: licensingEnforced)
-        // Calendar signs in on its own: its own waiting browser page, its
-        // own Keychain entries, never Mail's.
-        let calendarSignIn = MailSignIn()
-        calendarAccounts = CalendarAccounts(
-            service: calendarService,
-            signIn: BrowserCalendarSignIn(signIn: calendarSignIn),
-            keys: CalendarSignInKeychain.accessKeys { provider, refreshToken in
-                try await calendarSignIn.refresh(provider: provider, refreshToken: refreshToken)
-            },
-            clients: .live(),
-            defaults: .app
-        )
         playbookRunner = PlaybookRunner(timer: timerService)
         // The toolbox needs the fully built container, so it attaches last.
         assistantService.attachToolbox(services: self)

@@ -4,18 +4,10 @@ import SwiftUI
 /// Calendar.app-style card for one event: colour bar and title, when,
 /// which calendar, where, the meeting link, who is invited, and the notes.
 /// Edit and Delete only show for events the user owns; invitees are
-/// managed at the event's home — Calendar.app, or the provider's page for
-/// an online account — which "Open in …" jumps to.
+/// managed in Calendar.app, which "Open in Calendar" jumps to.
 struct EventDetailView: View {
     var service: CalendarService
-    var accounts: CalendarAccounts
     let event: CalendarEvent
-
-    /// A system event always opens in Calendar; an online one only when the
-    /// provider gave its page.
-    private var opensElsewhere: Bool {
-        accounts.account(id: event.sourceID) == nil || event.pageURL != nil
-    }
 
     /// Delete asks twice: the first click arms the button for 3 s.
     @State private var confirmingDelete = false
@@ -202,10 +194,8 @@ struct EventDetailView: View {
                     service.startEditing(event)
                 }
             }
-            if opensElsewhere {
-                GlassCapsuleButton(label: accounts.openInTitle(for: event), systemName: "arrow.up.forward.app") {
-                    service.openInCalendarApp(event)
-                }
+            GlassCapsuleButton(label: L10n.t(.calOpenInCalendar), systemName: "arrow.up.forward.app") {
+                service.openInCalendarApp(event)
             }
             Spacer(minLength: 0)
             if event.isEditable {
@@ -271,13 +261,10 @@ struct EventDetailView: View {
         }
         confirmTask?.cancel()
         confirmingDelete = false
-        let event = event
-        Task {
-            do {
-                try await service.delete(event)
-            } catch {
-                service.lastError = error.calendarMessage
-            }
+        do {
+            try service.delete(event)
+        } catch {
+            service.lastError = error.localizedDescription
         }
     }
 

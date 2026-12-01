@@ -283,37 +283,22 @@ private struct OnboardingAction: View {
         }
     }
 
-    /// Only the system permission: Google, Yandex and the rest are added
-    /// in macOS Internet Accounts, which Pocket reads by itself.
-    private var calendarAction: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            calendarStatus
-            Text(L10n.t(.calSetAddedInSystemSettings))
-                .font(Theme.subFont)
-                .foregroundStyle(Theme.textTertiary)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: 360, alignment: .leading)
-        }
-    }
-
-    /// The system permission's state or button.
     @ViewBuilder
-    private var calendarStatus: some View {
+    private var calendarAction: some View {
         let calendar = services.calendarService
-        if calendar.systemCalendarsNeedPermission {
-            if calendar.systemPermissionRefused {
-                PillButton(L10n.t(.obOpenPrivacy), systemName: "lock", size: .small) {
-                    PermissionGuide.shared.show(.calendars) {
-                        Task { await calendar.requestAccess() }
-                    }
-                }
-            } else {
-                PillButton(L10n.t(.calSetAllowAccess), systemName: "calendar", size: .small) {
+        switch calendar.access {
+        case .granted:
+            StatusChip(text: L10n.t(.obAccessGranted))
+        case .denied:
+            PillButton(L10n.t(.obOpenPrivacy), systemName: "lock", size: .small) {
+                PermissionGuide.shared.show(.calendars) {
                     Task { await calendar.requestAccess() }
                 }
             }
-        } else {
-            StatusChip(text: L10n.t(.obAccessGranted))
+        case .unknown:
+            PillButton(L10n.t(.obAllowAccess), systemName: "calendar", size: .small) {
+                Task { await calendar.requestAccess() }
+            }
         }
     }
 

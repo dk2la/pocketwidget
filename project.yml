@@ -143,10 +143,6 @@ targets:
       # (navigation, titles, the notification bridge).
       - path: Sources/Modules/Chats/Core
       - path: Sources/Modules/Chats/Web/Logic
-      # Calendar: the service over calendar sources, and the online
-      # accounts' clients and sign-in, all without EventKit.
-      - path: Sources/Modules/Calendar/Core
-      - path: Sources/Modules/Calendar/Online
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.dk2la.pocket.tests

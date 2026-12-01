@@ -3,51 +3,50 @@ import SwiftUI
 
 /// "Calendar" tab. Agenda-first: list mode is the coming week with the next
 /// meeting on top; the month grid stays one toggle away. Clicking an event
-/// opens its detail card in place; "+" and Edit open the event form. With
-/// nothing to show, or on `openAddCalendar()`, the "Add calendar" page. Mode
+/// opens its detail card in place; "+" and Edit open the event form. Mode
 /// switching, the visibility picker and back navigation live in the shared
 /// panel header.
 struct CalendarModuleView: View {
     var service: CalendarService
-    var accounts: CalendarAccounts
 
     var body: some View {
         content
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .overlay(alignment: .bottom) { CalendarAddedBanner(service: service) }
-            .animation(Theme.stateSpring, value: service.calendarWasAdded)
     }
 
     @ViewBuilder
     private var content: some View {
-        // The empty module (no access, or no calendars) is the "Add
-        // calendar" page too.
-        if service.showsAddCalendar {
-            AddCalendarPage(service: service, accounts: accounts)
-        } else {
-            screens
-        }
-    }
-
-    @ViewBuilder
-    private var screens: some View {
         switch service.access {
         case .granted:
             if service.isCreating || service.editingEvent != nil {
                 // Distinct identity per form so a fresh draft is built when
                 // switching between creating and editing.
-                EventEditorView(service: service, accounts: accounts, editing: service.editingEvent)
+                EventEditorView(service: service, editing: service.editingEvent)
                     .id(service.editingEvent?.id ?? "new")
             } else if let event = service.selectedEvent {
-                EventDetailView(service: service, accounts: accounts, event: event)
+                EventDetailView(service: service, event: event)
                     .transition(.opacity)
             } else if service.showingPicker {
-                CalendarPickerView(service: service, accounts: accounts)
+                CalendarPickerView(service: service)
             } else {
                 browser
             }
-        case .denied, .unknown:
-            AddCalendarPage(service: service, accounts: accounts)
+        case .denied:
+            message(
+                icon: "lock.fill",
+                text: "Calendar access denied",
+                action: ("Open Settings", {
+                    PermissionGuide.shared.show(.calendars) {
+                        Task { await service.requestAccess() }
+                    }
+                })
+            )
+        case .unknown:
+            message(
+                icon: "calendar",
+                text: "No calendar access yet",
+                action: ("Allow Access", { Task { await service.requestAccess() } })
+            )
         }
     }
 
@@ -59,13 +58,26 @@ struct CalendarModuleView: View {
             WeekView(service: service)
         case .listOnly:
             AgendaListView(service: service)
-        case .weekHours:
-            // An empty slot opens the new-event form at that hour, where
-            // an event can be saved at all.
-            WeekGridView(
-                service: service,
-                onSlotTap: service.writableCalendars.isEmpty ? nil : { service.startCreating(at: $0) }
-            )
         }
+    }
+
+    private func message(
+        icon: String,
+        text: String,
+        action: (title: String, run: () -> Void)?
+    ) -> some View {
+        VStack(spacing: 6) {
+            Image(systemName: icon)
+                .font(Theme.iconLargeFont)
+                .foregroundStyle(Theme.textQuaternary)
+            Text(text)
+                .font(Theme.bodyFont)
+                .foregroundStyle(Theme.textQuaternary)
+            if let action {
+                ModuleButton(label: action.title, kind: .light, action: action.run)
+                    .padding(.top, 6)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

@@ -18,9 +18,6 @@ final class MailKeychain {
         self.signInKeys = signInKeys
     }
 
-    /// The sign-in keys' vault, for `SignInAccessKeys` to keep them in.
-    var signInKeyVault: SecretVault { signInKeys }
-
     func password(for email: String) -> String? {
         passwords.secret(account: email)
     }
