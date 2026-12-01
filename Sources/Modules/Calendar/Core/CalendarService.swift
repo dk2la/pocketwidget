@@ -548,12 +548,20 @@ extension CalendarService {
         }
     }
 
-    /// The displayed month, padded by a week on both sides.
+    /// The displayed month, padded by a week on both sides, and always the
+    /// whole Monday-first week of the selected day — the week-by-hours
+    /// grid shows it even when it reaches into the next or previous month.
     private func loadedRange() -> DateInterval? {
         guard let month = calendar.dateInterval(of: .month, for: displayedMonth),
-              let start = calendar.date(byAdding: .day, value: -7, to: month.start),
-              let end = calendar.date(byAdding: .day, value: 7, to: month.end)
+              var start = calendar.date(byAdding: .day, value: -7, to: month.start),
+              var end = calendar.date(byAdding: .day, value: 7, to: month.end)
         else { return nil }
+        let week = WeekGridLayout.week(containing: selectedDay, calendar: calendar)
+        if let first = week.first, let last = week.last,
+           let weekEnd = calendar.date(byAdding: .day, value: 1, to: last) {
+            start = min(start, first)
+            end = max(end, weekEnd)
+        }
         return DateInterval(start: start, end: end)
     }
 

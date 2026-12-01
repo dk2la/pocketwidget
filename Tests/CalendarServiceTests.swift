@@ -129,6 +129,28 @@ final class CalendarServiceTests: XCTestCase {
         XCTAssertFalse(service.writableCalendars.contains { $0.id == Self.work })
     }
 
+    func testAWeekAcrossTwoMonthsShowsAllItsEvents() async {
+        // Monday 30 March to Sunday 5 April 2026.
+        let april5 = calendar.date(from: DateComponents(year: 2026, month: 4, day: 5, hour: 10))!
+        system.storedEvents = [
+            event("Planning", day: 30, hour: 9, calendar: "home", source: system.id),
+            .fake(id: "brunch", title: "Brunch", start: april5, end: april5 + 3600, calendar: "home", source: system.id),
+        ]
+        let service = await makeService()
+
+        for day in [march(31), april5] {
+            service.select(day: day)
+            await service.settle()
+
+            let week = WeekGridLayout.week(containing: day, calendar: calendar)
+            let shown = week.flatMap { service.events(forDay: $0).map(\.title) }
+            XCTAssertEqual(shown, ["Planning", "Brunch"])
+            let asked = system.eventRequests.last?.range
+            XCTAssertLessThanOrEqual(asked?.start ?? .distantFuture, week[0])
+            XCTAssertGreaterThanOrEqual(asked?.end ?? .distantPast, week[6] + 86400)
+        }
+    }
+
     // MARK: Access
 
     func testAccessIsGrantedWhenOnlyAnOnlineAccountIsReady() async {
