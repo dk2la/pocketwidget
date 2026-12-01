@@ -128,6 +128,14 @@ struct WeekGridLayout: Equatable {
         }
     }
 
+    /// The shown days' events, each once: an event spanning several days
+    /// appears in each day's list. Keyed by id and start, since every
+    /// occurrence of a repeating event shares one id.
+    static func uniqueEvents(_ perDay: [[CalendarEvent]]) -> [CalendarEvent] {
+        var seen = Set<String>()
+        return perDay.joined().filter { seen.insert("\($0.id)|\($0.start.timeIntervalSince1970)").inserted }
+    }
+
     /// `anchor` moved by `steps` weeks or days.
     static func step(from anchor: Date, by steps: Int, columns: Columns, calendar: Calendar) -> Date {
         let days = columns == .week ? 7 * steps : steps

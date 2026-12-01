@@ -36,6 +36,18 @@ final class WeekGridLayoutTests: XCTestCase {
         }
     }
 
+    // MARK: Repeating events
+
+    /// A repeating run shares one id across its occurrences: the week shows
+    /// every occurrence, and drops only the same occurrence met on two days.
+    func testEveryOccurrenceOfARepeatingEventIsKept() {
+        let run = { (day: Int) in
+            CalendarEvent.fake(id: "run", title: "Run", start: self.march(day, 9), end: self.march(day, 10), calendar: "home", source: "test")
+        }
+        let perDay = [[run(3)], [run(7)], [run(8)], [run(8)]]
+        XCTAssertEqual(WeekGridLayout.uniqueEvents(perDay).map(\.start), [march(3, 9), march(7, 9), march(8, 9)])
+    }
+
     // MARK: Timed blocks
 
     func testABlockIsPlacedByItsTimeOnItsDay() {
