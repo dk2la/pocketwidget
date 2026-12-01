@@ -383,6 +383,11 @@ final class CalendarAccountsTests: XCTestCase {
             XCTAssertFalse(key.row.contains(""), "\(key)")
             XCTAssertFalse(key.row.contains { $0.contains("%@") }, "\(key)")
         }
+        for key in WeekGridKey.allCases {
+            XCTAssertEqual(key.row.count, AppLanguage.allCases.count, "\(key)")
+            XCTAssertFalse(key.row.contains(""), "\(key)")
+            XCTAssertFalse(key.row.contains { $0.contains("%@") }, "\(key)")
+        }
     }
 
     func testEverySettingsTextIsTranslatedIntoEveryLanguage() {
