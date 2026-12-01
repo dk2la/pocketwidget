@@ -42,8 +42,7 @@ struct PanelHeaderView: View {
 
     private var showsCalendarDate: Bool {
         let calendar = services.calendarService
-        return calendar.displayMode == .listOnly && calendar.selectedEvent == nil
-            && !calendar.isCreating && calendar.editingEvent == nil && !calendar.showingPicker
+        return calendar.displayMode == .listOnly && calendar.isOnEventsScreen
     }
 
     private static let dateFormatter = DateFormatter(template: "EEE d MMM")
@@ -127,7 +126,11 @@ struct ModuleBackButton: View {
     /// Form → card → list, one level per chevron.
     private var calendarBackAction: (() -> Void)? {
         let calendar = services.calendarService
-        if calendar.editingEvent != nil {
+        if calendar.addCalendarProvider != nil {
+            return { calendar.showAddCalendarTiles() }
+        } else if calendar.isAddingCalendar {
+            return { calendar.closeAddCalendar() }
+        } else if calendar.editingEvent != nil {
             return { calendar.cancelEditing() }
         } else if calendar.isCreating {
             return { calendar.cancelCreating() }
@@ -244,8 +247,8 @@ struct ModuleAccessoriesView: View {
         let service = services.calendarService
         // The detail card and the form carry their own actions; the header
         // only adds to the list.
-        if service.access == .granted, !service.showingPicker,
-           service.selectedEvent == nil, !service.isCreating, service.editingEvent == nil {
+        if service.access == .granted, service.isOnEventsScreen {
+            CalendarSourceMenu(service: service)
             if !service.writableCalendars.isEmpty {
                 HeaderIconButton("plus", help: L10n.t(.calNewEvent)) {
                     service.startCreating(on: service.selectedDay)
@@ -255,9 +258,6 @@ struct ModuleAccessoriesView: View {
                 HeaderIconButton(mode.icon, active: service.displayMode == mode) {
                     service.setDisplayMode(mode)
                 }
-            }
-            HeaderIconButton("line.3.horizontal.decrease") {
-                service.showingPicker = true
             }
         }
     }

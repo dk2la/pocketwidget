@@ -10,6 +10,9 @@ struct EventEditorView: View {
     var editing: CalendarEvent?
 
     @State private var draft: EventDraft
+    /// A save is on its way to the source; a second tap would create the
+    /// event twice.
+    @State private var saving = false
     @FocusState private var titleFocused: Bool
 
     init(service: CalendarService, editing: CalendarEvent?) {
@@ -44,7 +47,7 @@ struct EventEditorView: View {
                 GlassCapsuleButton(label: L10n.t(.mailCancel)) {
                     cancel()
                 }
-                GlassCapsuleButton(label: L10n.t(.calSave), isPrimary: true, enabled: draft.isValid) {
+                GlassCapsuleButton(label: L10n.t(.calSave), isPrimary: true, enabled: draft.isValid && !saving) {
                     save()
                 }
             }
@@ -233,10 +236,16 @@ struct EventEditorView: View {
     // MARK: - Actions
 
     private func save() {
-        do {
-            try service.save(draft: draft)
-        } catch {
-            service.lastError = error.localizedDescription
+        guard !saving else { return }
+        saving = true
+        let draft = draft
+        Task {
+            defer { saving = false }
+            do {
+                try await service.save(draft: draft)
+            } catch {
+                service.lastError = error.calendarMessage
+            }
         }
     }
 
