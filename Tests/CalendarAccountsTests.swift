@@ -374,6 +374,14 @@ final class CalendarAccountsTests: XCTestCase {
         }
     }
 
+    func testEverySettingsTextIsTranslatedIntoEveryLanguage() {
+        for key in CalSetKey.allCases {
+            XCTAssertEqual(key.row.count, AppLanguage.allCases.count, "\(key)")
+            XCTAssertFalse(key.row.contains(""), "\(key)")
+            XCTAssertFalse(key.row.contains { $0.contains("%@") }, "\(key)")
+        }
+    }
+
     func testOpenInNamesTheProvidersSiteForOnlineEvents() async throws {
         signIn.answers = [.success(result("anna@gmail.com"))]
         let accounts = makeAccounts()
