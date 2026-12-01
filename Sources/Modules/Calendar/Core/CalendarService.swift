@@ -45,7 +45,7 @@ final class CalendarService {
     /// (`showsAddCalendar`).
     private(set) var isAddingCalendar = false
     /// The provider whose steps the page shows; nil shows the tiles.
-    var addCalendarProvider: CalendarProviderGuide.ID?
+    var addCalendarProvider: CalendarProviderGuide.Provider?
     /// A calendar appeared while the page was open: "Done, calendar added"
     /// shows over the calendar until `dismissCalendarAdded()`.
     private(set) var calendarWasAdded = false

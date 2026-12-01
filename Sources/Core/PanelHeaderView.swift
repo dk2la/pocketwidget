@@ -44,6 +44,7 @@ struct PanelHeaderView: View {
         let calendar = services.calendarService
         return calendar.displayMode == .listOnly && calendar.selectedEvent == nil
             && !calendar.isCreating && calendar.editingEvent == nil && !calendar.showingPicker
+            && !calendar.showsAddCalendar
     }
 
     private static let dateFormatter = DateFormatter(template: "EEE d MMM")
@@ -127,7 +128,11 @@ struct ModuleBackButton: View {
     /// Form → card → list, one level per chevron.
     private var calendarBackAction: (() -> Void)? {
         let calendar = services.calendarService
-        if calendar.editingEvent != nil {
+        if calendar.addCalendarProvider != nil {
+            return { calendar.addCalendarProvider = nil }
+        } else if calendar.isAddingCalendar {
+            return { calendar.closeAddCalendar() }
+        } else if calendar.editingEvent != nil {
             return { calendar.cancelEditing() }
         } else if calendar.isCreating {
             return { calendar.cancelCreating() }
@@ -244,7 +249,7 @@ struct ModuleAccessoriesView: View {
         let service = services.calendarService
         // The detail card and the form carry their own actions; the header
         // only adds to the list.
-        if service.access == .granted, !service.showingPicker,
+        if service.access == .granted, !service.showingPicker, !service.showsAddCalendar,
            service.selectedEvent == nil, !service.isCreating, service.editingEvent == nil {
             if !service.writableCalendars.isEmpty {
                 HeaderIconButton("plus", help: L10n.t(.calNewEvent)) {

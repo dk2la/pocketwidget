@@ -5,7 +5,7 @@ import Foundation
 /// macOS signs in and Pocket then reads the calendars through EventKit.
 /// Every provider lives in `all`; `AddCalendarPage` renders any of them.
 struct CalendarProviderGuide: Identifiable {
-    enum ID: String, CaseIterable {
+    enum Provider: String, CaseIterable {
         case iCloud, google, microsoft, yahoo, yandex, other
     }
 
@@ -25,7 +25,7 @@ struct CalendarProviderGuide: Identifiable {
         let url: URL
     }
 
-    let id: ID
+    let id: Provider
     /// The tile's caption: a brand name, or a localized one for "Other".
     let name: String
     /// A smaller second line on the tile ("Exchange", "CalDAV").
@@ -117,7 +117,7 @@ struct CalendarProviderGuide: Identifiable {
         ]
     }
 
-    @MainActor static func guide(_ id: ID) -> CalendarProviderGuide {
+    @MainActor static func guide(_ id: Provider) -> CalendarProviderGuide {
         all.first { $0.id == id } ?? all[0]
     }
 }
