@@ -231,7 +231,7 @@ private struct CalendarAccessButton: View {
         ModuleButton(
             label: L10n.t(refused ? .addCalOpenPrivacy : .addCalAllowButton),
             systemName: refused ? "lock" : "calendar",
-            kind: .ghost,
+            kind: .light,
             height: 26
         ) {
             if refused {
