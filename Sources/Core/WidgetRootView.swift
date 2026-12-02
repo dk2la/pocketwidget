@@ -68,6 +68,7 @@ struct WidgetRootView: View {
 
     private var strip: some View {
         GlassSurface(shape: stripShape, dark: darkGlass)
+            .solidHitArea(stripShape)
             .overlay { stripContent }
             .clipShape(stripShape)
             .contentShape(stripShape)
@@ -193,6 +194,7 @@ struct WidgetRootView: View {
 
     private func panel(for tab: ModuleTab) -> some View {
         GlassSurface(shape: panelShape, dark: darkGlass)
+            .solidHitArea(panelShape)
             .overlay {
                 switch viewModel.panelContent ?? .module(tab) {
                 case .lockScreen:

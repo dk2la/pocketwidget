@@ -57,7 +57,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.dk2la.pocket
-        MARKETING_VERSION: 0.3.7
+        MARKETING_VERSION: 0.3.8
         CURRENT_PROJECT_VERSION: 1
         SWIFT_VERSION: "6.0"
         # Drawn by Support/make-art.swift.
@@ -98,6 +98,7 @@ targets:
       - path: Sources/Modules/LiveEvents/LiveEventGate.swift
       - path: Sources/Core/StripLineup.swift
       - path: Sources/Core/PanelHold.swift
+      - path: Sources/Core/PanelFocus.swift
       - path: Sources/Updates/UpdateWindowYield.swift
       - path: Sources/Updates/EscapeCloses.swift
       - path: Sources/Core/SettingsVisit.swift
