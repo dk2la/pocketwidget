@@ -28,6 +28,14 @@ struct GlassSurface<S: Shape>: View {
     }
 }
 
+extension View {
+    /// Every click on `shape` stays in Pocket, gaps and padding included;
+    /// outside it (rounded corners, shadow) clicks still pass through.
+    func solidHitArea(_ shape: some Shape) -> some View {
+        background(shape.fill(Color.black.opacity(PanelHitArea.backingOpacity)))
+    }
+}
+
 /// Square-ish glass icon button: ghost (raised glass) or solid (acid accent
 /// with a dark glyph).
 struct CircleGlassButton: View {

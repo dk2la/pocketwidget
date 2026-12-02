@@ -45,8 +45,8 @@ final class FloatingPanel: NSPanel {
 
     /// Text input (Notes editor, Email reply, Assistant composer) needs key
     /// status. `.nonactivatingPanel` + key gives Spotlight-style typing: the
-    /// panel becomes key without activating the app. Controllers flip this
-    /// only while a module panel is open.
+    /// panel becomes key without activating the app. `PanelFocusKeeper` sets
+    /// this only while a module window is open.
     var allowsKeyFocus = false
 
     override var canBecomeKey: Bool { allowsKeyFocus }
