@@ -70,11 +70,7 @@ struct HotkeyRecorder: View {
                 .lineLimit(1)
                 .padding(.horizontal, 7)
         } else {
-            HStack(spacing: 3) {
-                ForEach(hotkeys.combo(for: action).keyCaps, id: \.self) { cap in
-                    KeyCap(symbol: cap)
-                }
-            }
+            KeyCaps(symbols: hotkeys.combo(for: action).keyCaps)
         }
     }
 

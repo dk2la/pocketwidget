@@ -4,21 +4,12 @@ import SwiftUI
 /// Words for the licensing states, shared by the lock screen and Settings.
 @MainActor
 enum LicenseText {
-    static func title(_ reason: LockReason) -> String {
+    static func lock(_ reason: LockReason) -> (title: String, detail: String) {
         switch reason {
-        case .trialEnded: L10n.t(.licTrialEndedTitle)
-        case .needsConnectionToStartTrial: L10n.t(.licNeedsConnectionTitle)
-        case .offlineTooLong: L10n.t(.licOfflineTitle)
-        case .licenseInvalid: L10n.t(.licInvalidTitle)
-        }
-    }
-
-    static func detail(_ reason: LockReason) -> String {
-        switch reason {
-        case .trialEnded: L10n.t(.licTrialEndedSub)
-        case .needsConnectionToStartTrial: L10n.t(.licNeedsConnectionSub)
-        case .offlineTooLong: L10n.t(.licOfflineSub)
-        case .licenseInvalid: L10n.t(.licInvalidSub)
+        case .trialEnded: (L10n.t(.licTrialEndedTitle), L10n.t(.licTrialEndedSub))
+        case .needsConnectionToStartTrial: (L10n.t(.licNeedsConnectionTitle), L10n.t(.licNeedsConnectionSub))
+        case .offlineTooLong: (L10n.t(.licOfflineTitle), L10n.t(.licOfflineSub))
+        case .licenseInvalid: (L10n.t(.licInvalidTitle), L10n.t(.licInvalidSub))
         }
     }
 
@@ -35,7 +26,7 @@ enum LicenseText {
         switch state {
         case .trial(let daysLeft): "\(L10n.t(.licTrial)) · \(L10n.f(.licTrialDaysLeft, daysLeft))"
         case .licensed: L10n.t(.licLicensed)
-        case .locked(let reason): title(reason)
+        case .locked(let reason): lock(reason).title
         }
     }
 
@@ -44,13 +35,11 @@ enum LicenseText {
         "••••\(licenseKey.suffix(4))"
     }
 
-    static func openCheckout() {
-        guard let url = LicensingConfig.checkoutURL else { return }
-        NSWorkspace.shared.open(url)
-    }
+    static func openCheckout() { open(LicensingConfig.checkoutURL) }
+    static func openPortal() { open(LicensingConfig.portalURL) }
 
-    static func openPortal() {
-        guard let url = LicensingConfig.portalURL else { return }
+    private static func open(_ url: URL?) {
+        guard let url else { return }
         NSWorkspace.shared.open(url)
     }
 }
@@ -128,11 +117,12 @@ struct LockScreenView: View {
                     .font(Theme.headlineFont)
                     .foregroundStyle(Theme.textSecondary)
             } else if let reason {
+                let text = LicenseText.lock(reason)
                 VStack(spacing: 6) {
-                    Text(LicenseText.title(reason))
+                    Text(text.title)
                         .font(Theme.titleFont)
                         .foregroundStyle(Theme.textPrimary)
-                    Text(LicenseText.detail(reason))
+                    Text(text.detail)
                         .font(Theme.subFont)
                         .foregroundStyle(Theme.textTertiary)
                         .multilineTextAlignment(.center)
@@ -171,18 +161,15 @@ struct LicenseSettingsView: View {
     @State private var deactivationFailed = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            SettingsSectionHeader(L10n.t(.licSection))
-            SettingsCard {
-                if isEnforced {
-                    rows
-                } else {
-                    // Developer-only row, never in a release build.
-                    SettingRow(
-                        title: "Licensing is skipped in debug builds",
-                        subtitle: "Launch with --licensing to exercise the real flow"
-                    ) { EmptyView() }
-                }
+        SettingsCard(title: .licSection) {
+            if isEnforced {
+                rows
+            } else {
+                // Developer-only row, never in a release build.
+                SettingRow(
+                    title: "Licensing is skipped in debug builds",
+                    subtitle: "Launch with --licensing to exercise the real flow"
+                ) { EmptyView() }
             }
         }
         .animation(Theme.stateSpring, value: access.state)
@@ -198,7 +185,7 @@ struct LicenseSettingsView: View {
         }
         Hairline(color: Palette.hairline)
         if let key = access.licenseKey {
-            SettingRow(title: L10n.t(.licKeyLabel)) {
+            SettingRow(.licKeyLabel) {
                 Text(LicenseText.masked(key))
                     .font(Theme.smallValueFont)
                     .foregroundStyle(Palette.ink60)
@@ -221,9 +208,7 @@ struct LicenseSettingsView: View {
             .padding(.vertical, 12)
         }
         Hairline(color: Palette.hairline)
-        SettingRow(title: L10n.t(.licManage), subtitle: L10n.t(.licManageSub)) {
-            PillButton(L10n.t(.licManageOpen), size: .small, action: LicenseText.openPortal)
-        }
+        SettingRow(.licManage, .licManageSub, button: .licManageOpen, action: LicenseText.openPortal)
     }
 
     /// Two steps in place — a sheet would hang out of the panel.

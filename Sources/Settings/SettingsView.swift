@@ -59,11 +59,7 @@ struct SettingsView: View {
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
             : AnyLayout(HStackLayout(spacing: 0))
         stack {
-            if isNarrow {
-                pageStrip
-            } else {
-                sidebar
-            }
+            pageList
             page
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -80,7 +76,7 @@ struct SettingsView: View {
     /// The playbook editor brings its own title row; every other page gets
     /// the big title and a line on what it is for.
     private var showsPageHeader: Bool {
-        !(pageSelection.page == .playbooks && (creatingPlaybook || editingPlaybook != nil))
+        !(pageSelection.page == .playbooks && isEditingPlaybook)
     }
 
     private var page: some View {
@@ -130,46 +126,27 @@ struct SettingsView: View {
         }
     }
 
-    private func section<Content: View>(_ title: String, @ViewBuilder _ rows: @escaping () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            SettingsSectionHeader(title)
-            SettingsCard(content: rows)
-        }
-    }
-
     // MARK: General
 
     private var generalPage: some View {
         sections {
-            section(L10n.t(.setBehavior)) {
-                SettingRow(title: L10n.t(.setLanguage), subtitle: L10n.t(.setLanguageSub)) {
+            SettingsCard(title: .setBehavior) {
+                SettingRow(.setLanguage, .setLanguageSub) {
                     languagePicker
                 }
                 Hairline(color: Palette.hairline)
-                SettingRow(title: L10n.t(.setLaunch), subtitle: L10n.t(.setLaunchSub)) {
-                    InstrumentToggle(
-                        isOn: Binding(
-                            get: { settings.launchAtLogin },
-                            set: { settings.setLaunchAtLogin($0) }
-                        )
-                    )
-                }
+                SettingRow(
+                    .setLaunch, .setLaunchSub,
+                    isOn: Binding(get: { settings.launchAtLogin }, set: { settings.setLaunchAtLogin($0) })
+                )
                 Hairline(color: Palette.hairline)
-                SettingRow(title: L10n.t(.setOutsideClick), subtitle: L10n.t(.setOutsideClickSub)) {
-                    InstrumentToggle(isOn: $settings.closeOnOutsideClick)
-                }
+                SettingRow(.setOutsideClick, .setOutsideClickSub, isOn: $settings.closeOnOutsideClick)
             }
             // The welcome tour: replay it now, or have it greet every launch.
-            section(L10n.t(.obTour)) {
-                SettingRow(title: L10n.t(.obTour), subtitle: L10n.t(.obTourSub)) {
-                    PillButton(L10n.t(.obShow), systemName: "play.fill", size: .small) {
-                        requestOnboarding()
-                    }
-                }
+            SettingsCard(title: .obTour) {
+                SettingRow(.obTour, .obTourSub, button: .obShow, icon: "play.fill", action: requestOnboarding)
                 Hairline(color: Palette.hairline)
-                SettingRow(title: L10n.t(.obShowAtLaunch), subtitle: L10n.t(.obShowAtLaunchSub)) {
-                    InstrumentToggle(isOn: $settings.showOnboardingAtLaunch)
-                }
+                SettingRow(.obShowAtLaunch, .obShowAtLaunchSub, isOn: $settings.showOnboardingAtLaunch)
             }
             demoSection
             // The strip has no room for the sidebar's footer: version and
@@ -189,18 +166,11 @@ struct SettingsView: View {
     /// event — everything a promo recording needs from one page.
     private var demoSection: some View {
         let demo = services.demo
-        return section(L10n.t(.setDemoSection)) {
-            SettingRow(title: L10n.t(.setDemo), subtitle: L10n.t(.setDemoSub)) {
-                InstrumentToggle(
-                    isOn: Binding(
-                        get: { demo.isActive },
-                        set: { demo.setActive($0) }
-                    )
-                )
-            }
+        return SettingsCard(title: .setDemoSection) {
+            SettingRow(.setDemo, .setDemoSub, isOn: Binding(get: { demo.isActive }, set: { demo.setActive($0) }))
             if demo.isActive {
                 Hairline(color: Palette.hairline)
-                SettingRow(title: L10n.t(.setDemoEvents), subtitle: L10n.t(.setDemoEventsSub)) {
+                SettingRow(.setDemoEvents, .setDemoEventsSub) {
                     HStack(spacing: 5) {
                         ForEach(DemoMode.sampleEvents, id: \.label) { sample in
                             PillButton(sample.label, size: .small) {
@@ -259,8 +229,8 @@ struct SettingsView: View {
 
     private var appearancePage: some View {
         sections {
-            section(L10n.t(.setAppearance)) {
-                SettingRow(title: L10n.t(.setWidgetMaterial), subtitle: L10n.t(.setWidgetMaterialSub)) {
+            SettingsCard(title: .setAppearance) {
+                SettingRow(.setWidgetMaterial, .setWidgetMaterialSub) {
                     WindowSegmented(
                         options: [
                             (GlassAppearance.light, L10n.t(.setLight)),
@@ -280,19 +250,15 @@ struct SettingsView: View {
     /// the height the page has.
     private var modulesPage: some View {
         VStack(alignment: .leading, spacing: 22) {
-            VStack(alignment: .leading, spacing: 0) {
-                SettingsSectionHeader(L10n.t(.setModulesHint))
-                SettingsCard {
-                    ModulesOrderList(settings: settings)
-                        .frame(maxHeight: .infinity)
-                }
+            SettingsCard(title: .setModulesHint) {
+                ModulesOrderList(settings: settings)
+                    .frame(maxHeight: .infinity)
             }
             .frame(maxHeight: .infinity)
             SettingsCard {
                 SettingRow(
                     title: L10n.t(.notesFolder),
-                    subtitle: services.notesStore.folderURL.path
-                        .replacingOccurrences(of: NSHomeDirectory(), with: "~")
+                    subtitle: (services.notesStore.folderURL.path as NSString).abbreviatingWithTildeInPath
                 ) {
                     PillButton(L10n.t(.notesChange), size: .small) {
                         services.notesStore.pickFolder(activating: false)
@@ -306,29 +272,20 @@ struct SettingsView: View {
 
     private var accountsPage: some View {
         sections {
-            section(L10n.t(.modEmail)) {
+            SettingsCard(title: .modEmail) {
                 EmailSetupView(service: services.emailService)
                     .padding(.bottom, 12)
                 Hairline(color: Palette.hairline)
-                SettingRow(title: L10n.t(.setSenderPictures), subtitle: L10n.t(.setSenderPicturesSub)) {
-                    InstrumentToggle(
-                        isOn: Binding(
-                            get: { services.senderAvatars.isEnabled },
-                            set: { services.senderAvatars.isEnabled = $0 }
-                        )
-                    )
-                }
+                SettingRow(.setSenderPictures, .setSenderPicturesSub, isOn: Bindable(services.senderAvatars).isEnabled)
             }
-            section(L10n.t(.modChats)) {
+            SettingsCard(title: .modChats) {
                 ChatAccountsRows(service: services.chatsService, onAdd: addChatAccount)
             }
             // macOS manages calendar accounts (Internet Accounts); Pocket
             // reads them through EventKit, so this only points there.
-            section(L10n.t(.modCalendar)) {
+            SettingsCard(title: .modCalendar) {
                 SettingRow(title: L10n.t(.calSetAddCalendar), subtitle: L10n.t(.calSetAddedInSystemSettings)) {
-                    PillButton(L10n.t(.calSetOpenInternetAccounts), size: .small) {
-                        InternetAccounts.open()
-                    }
+                    PillButton(L10n.t(.calSetOpenInternetAccounts), size: .small, action: InternetAccounts.open)
                 }
             }
         }
@@ -347,20 +304,18 @@ struct SettingsView: View {
 
     // MARK: Playbooks
 
+    private var isEditingPlaybook: Bool { creatingPlaybook || editingPlaybook != nil }
+
     /// The editor replaces the page in place: a sheet would hang out of the
     /// panel and close it as a click outside.
     @ViewBuilder
     private var playbooksPage: some View {
-        if creatingPlaybook {
-            PlaybookEditorView(store: playbooks, existing: nil, layout: editorLayout) {
+        if isEditingPlaybook {
+            PlaybookEditorView(store: playbooks, existing: editingPlaybook, layout: editorLayout) {
                 creatingPlaybook = false
-            }
-            .id("new")
-        } else if let playbook = editingPlaybook {
-            PlaybookEditorView(store: playbooks, existing: playbook, layout: editorLayout) {
                 editingPlaybook = nil
             }
-            .id(playbook.id)
+            .id(editingPlaybook?.id)
         } else {
             playbooksList
         }
@@ -378,14 +333,7 @@ struct SettingsView: View {
                     SettingsCard {
                         ForEach(playbooks.playbooks) { playbook in
                             HStack(spacing: 12) {
-                                Image(systemName: playbook.icon)
-                                    .font(.system(size: 13, weight: .medium))
-                                    .foregroundStyle(Palette.ink)
-                                    .frame(width: 30, height: 30)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                            .fill(Palette.raised)
-                                    )
+                                SettingIcon(systemName: playbook.icon)
                                 Text(playbook.name)
                                     .font(Theme.bodyFont)
                                     .fontWeight(.medium)
@@ -413,24 +361,23 @@ struct SettingsView: View {
 
     private var hotkeysPage: some View {
         sections {
-            section(L10n.t(.hkBuiltIn)) {
-                SettingRow(title: L10n.t(.setOpenSettings)) {
-                    keyCaps(["⌘", ","])
+            SettingsCard(title: .hkBuiltIn) {
+                SettingRow(.setOpenSettings) {
+                    KeyCaps(symbols: ["⌘", ","], spacing: 4)
                 }
             }
             // The global ones are the user's to rebind.
             VStack(alignment: .leading, spacing: 0) {
-                SettingsSectionHeader(L10n.t(.hkGlobal))
-                SettingsCard {
-                    SettingRow(title: L10n.t(.setHideWidget), subtitle: L10n.t(.setHideWidgetSub)) {
+                SettingsCard(title: .hkGlobal) {
+                    SettingRow(.setHideWidget, .setHideWidgetSub) {
                         HotkeyRecorder(action: .toggleWidgetHidden, hotkeys: services.hotkeys)
                     }
                     Hairline(color: Palette.hairline)
-                    SettingRow(title: L10n.t(.setPinPanel), subtitle: L10n.t(.setPinPanelSub)) {
+                    SettingRow(.setPinPanel, .setPinPanelSub) {
                         HotkeyRecorder(action: .togglePanelPin, hotkeys: services.hotkeys)
                     }
                     Hairline(color: Palette.hairline)
-                    SettingRow(title: L10n.t(.setModeToggle), subtitle: L10n.t(.setModeToggleSub)) {
+                    SettingRow(.setModeToggle, .setModeToggleSub) {
                         HotkeyRecorder(action: .toggleSettings, hotkeys: services.hotkeys)
                     }
                 }
@@ -439,14 +386,6 @@ struct SettingsView: View {
                     .foregroundStyle(Palette.ink40)
                     .padding(.leading, 4)
                     .padding(.top, 8)
-            }
-        }
-    }
-
-    private func keyCaps(_ symbols: [String]) -> some View {
-        HStack(spacing: 4) {
-            ForEach(symbols, id: \.self) { symbol in
-                KeyCap(symbol: symbol)
             }
         }
     }
@@ -484,6 +423,24 @@ extension SettingsView {
         .accessibilityIdentifier("settings.page.\(item.rawValue)")
     }
 
+    private var pageList: some View {
+        Group {
+            if isNarrow {
+                pageStrip
+            } else {
+                sidebar
+            }
+        }
+        .background(Palette.sidebar)
+        .overlay(alignment: isNarrow ? .bottom : .trailing) {
+            Rectangle()
+                .fill(Palette.hairline)
+                .frame(width: isNarrow ? nil : 1, height: isNarrow ? 1 : nil)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(isNarrow ? "settings.pages.strip" : "settings.pages.sidebar")
+    }
+
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 2) {
             titleRow
@@ -504,14 +461,6 @@ extension SettingsView {
         .padding(.horizontal, 12)
         .frame(width: 200)
         .frame(maxHeight: .infinity)
-        .background(Palette.sidebar)
-        .overlay(alignment: .trailing) {
-            Rectangle()
-                .fill(Palette.hairline)
-                .frame(width: 1)
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("settings.pages.sidebar")
     }
 
     /// The narrow panel's page list: the title row, then every page in one
@@ -545,14 +494,6 @@ extension SettingsView {
         .padding(.top, 16)
         .padding(.bottom, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.sidebar)
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(Palette.hairline)
-                .frame(height: 1)
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("settings.pages.strip")
     }
 
     private var versionLabel: some View {

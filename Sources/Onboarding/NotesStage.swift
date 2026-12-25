@@ -19,7 +19,7 @@ struct NotesStage: View {
     }
 
     var body: some View {
-        StagePanel(title: ModuleTab.notes.title, showsBack: true) {
+        StagePanel(title: ModuleTab.notes.title, showsBack: true) {} content: {
             VStack(alignment: .leading, spacing: 0) {
                 Text(L10n.t(.obMockNoteTitle))
                     .font(Theme.titleFont)
@@ -31,7 +31,7 @@ struct NotesStage: View {
                         .foregroundStyle(Theme.textSecondary)
                         .lineSpacing(5)
                         .fixedSize(horizontal: false, vertical: true)
-                    StageCaret(height: 14)
+                    StageCaret()
                         .alignmentGuide(.lastTextBaseline) { $0[.bottom] - 3 }
                 }
                 Spacer(minLength: 0)
@@ -99,37 +99,27 @@ struct NotesStage: View {
         }
     }
 
-    private func flashSaved() async -> Bool {
-        saved = true
-        guard await beat(1.0) else { return false }
-        saved = false
-        return true
-    }
-
-    private func play() async -> Bool {
-        guard await beat(0.6) else { return false }
-        for count in 1...noteBody.count {
-            typed = count
-            guard await beat(0.032) else { return false }
-        }
-        guard await beat(0.3), await flashSaved() else { return false }
+    private func play() async throws {
+        try await beat(0.6)
+        try await count(to: noteBody.count, every: 0.032) { typed = $0 }
+        try await beat(0.3) { saved = true }
+        try await beat(1.0) { saved = false }
         recordSeconds = 0
         withAnimation(Theme.stateSpring) { listening = true }
-        guard await beat(0.5) else { return false }
+        try await beat(0.5)
         for count in 1...dictation.count {
             withAnimation(.easeOut(duration: 0.15)) { dictated = count }
             if count % 3 == 0 { recordSeconds += 1 }
-            guard await beat(dictation.count > 12 ? 0.08 : 0.24) else { return false }
+            try await beat(dictation.count > 12 ? 0.08 : 0.24)
         }
-        guard await beat(0.5) else { return false }
-        withAnimation(Theme.stateSpring) { listening = false }
-        guard await beat(0.3), await flashSaved() else { return false }
-        guard await beat(2.0) else { return false }
-        withAnimation(.easeIn(duration: 0.3)) {
+        try await beat(0.5, Theme.stateSpring) { listening = false }
+        try await beat(0.3) { saved = true }
+        try await beat(1.0) { saved = false }
+        try await beat(2.0, .easeIn(duration: 0.3)) {
             typed = 0
             dictated = 0
         }
-        return await beat(0.5)
+        try await beat(0.5)
     }
 }
 

@@ -17,9 +17,9 @@ struct AssistantStage: View {
 
     var body: some View {
         StagePanel(title: ModuleTab.assistant.title) {
-            StageGlyph("waveform", active: speaking)
+            StageGlyph(systemName: "waveform", active: speaking)
                 .symbolEffect(.variableColor.iterative, isActive: speaking)
-            StageGlyph("trash")
+            StageGlyph(systemName: "trash")
         } content: {
             VStack(spacing: 8) {
                 if sent {
@@ -109,39 +109,28 @@ struct AssistantStage: View {
         .animation(Theme.stateSpring, value: askTyped == 0)
     }
 
-    private func play() async -> Bool {
-        guard await beat(0.7) else { return false }
-        for count in 1...ask.count {
-            askTyped = count
-            guard await beat(0.05) else { return false }
-        }
-        guard await beat(0.35) else { return false }
-        sendPressed = true
-        guard await beat(0.12) else { return false }
-        sendPressed = false
+    private func play() async throws {
+        try await beat(0.7)
+        try await count(to: ask.count, every: 0.05) { askTyped = $0 }
+        try await beat(0.35) { sendPressed = true }
+        try await beat(0.12) { sendPressed = false }
         withAnimation(Theme.stateSpring) {
             sent = true
             askTyped = 0
         }
-        guard await beat(0.3) else { return false }
-        withAnimation(.easeOut(duration: 0.2)) { thinking = true }
-        guard await beat(0.9) else { return false }
-        withAnimation(.easeOut(duration: 0.2)) { toolShown = true }
-        guard await beat(0.8) else { return false }
-        withAnimation(.easeOut(duration: 0.15)) { thinking = false }
+        try await beat(0.3, .easeOut(duration: 0.2)) { thinking = true }
+        try await beat(0.9, .easeOut(duration: 0.2)) { toolShown = true }
+        try await beat(0.8, .easeOut(duration: 0.15)) { thinking = false }
         speaking = true
-        let step = answer.count > 30 ? 0.03 : 0.08
-        for count in 1...answer.count {
-            withAnimation(.easeOut(duration: 0.12)) { answerShown = count }
-            guard await beat(step) else { return false }
+        try await count(to: answer.count, every: answer.count > 30 ? 0.03 : 0.08, .easeOut(duration: 0.12)) {
+            answerShown = $0
         }
-        guard await beat(2.6) else { return false }
-        speaking = false
+        try await beat(2.6) { speaking = false }
         withAnimation(.easeIn(duration: 0.3)) {
             sent = false
             toolShown = false
             answerShown = 0
         }
-        return await beat(0.5)
+        try await beat(0.5)
     }
 }

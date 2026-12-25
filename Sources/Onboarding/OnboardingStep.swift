@@ -11,49 +11,26 @@ enum OnboardingStep: Int, CaseIterable, Identifiable {
 
     var id: Int { rawValue }
 
-    /// The module the page presents, if any.
-    var tab: ModuleTab? {
+    private var spec: (tab: ModuleTab?, title: L10nKey?, body: L10nKey) {
         switch self {
-        case .calendar: .calendar
-        case .mail: .email
-        case .playbooks: .playbooks
-        case .notes: .notes
-        case .assistant: .assistant
-        case .welcome, .ready: nil
+        case .welcome: (nil, nil, .obWelcomeBody)
+        case .calendar: (.calendar, .obCalendarTitle, .obCalendarBody)
+        case .mail: (.email, .obMailTitle, .obMailBody)
+        case .playbooks: (.playbooks, .obPlaybooksTitle, .obPlaybooksBody)
+        case .notes: (.notes, .obNotesTitle, .obNotesBody)
+        case .assistant: (.assistant, .obAssistantTitle, .obAssistantBody)
+        case .ready: (nil, .obFinishTitle, .obFinishBody)
         }
     }
+
+    /// The module the page presents, if any.
+    var tab: ModuleTab? { spec.tab }
+    @MainActor var title: String { spec.title.map { L10n.t($0) } ?? "Pocket" }
+    @MainActor var body: String { L10n.t(spec.body) }
 
     /// The stage panel's header — the module name, as on the widget.
     @MainActor var panelTitle: String {
-        switch self {
-        case .welcome: L10n.t(.obWelcomeKicker)
-        case .ready: L10n.t(.obReadyKicker)
-        default: tab?.title ?? ""
-        }
-    }
-
-    @MainActor var title: String {
-        switch self {
-        case .welcome: "Pocket"
-        case .calendar: L10n.t(.obCalendarTitle)
-        case .mail: L10n.t(.obMailTitle)
-        case .playbooks: L10n.t(.obPlaybooksTitle)
-        case .notes: L10n.t(.obNotesTitle)
-        case .assistant: L10n.t(.obAssistantTitle)
-        case .ready: L10n.t(.obFinishTitle)
-        }
-    }
-
-    @MainActor var body: String {
-        switch self {
-        case .welcome: L10n.t(.obWelcomeBody)
-        case .calendar: L10n.t(.obCalendarBody)
-        case .mail: L10n.t(.obMailBody)
-        case .playbooks: L10n.t(.obPlaybooksBody)
-        case .notes: L10n.t(.obNotesBody)
-        case .assistant: L10n.t(.obAssistantBody)
-        case .ready: L10n.t(.obFinishBody)
-        }
+        tab?.title ?? L10n.t(self == .ready ? .obReadyKicker : .obWelcomeKicker)
     }
 
     var next: OnboardingStep? { OnboardingStep(rawValue: rawValue + 1) }
