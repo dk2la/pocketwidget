@@ -118,7 +118,7 @@ struct MiniStrip: View {
             ? AnyLayout(VStackLayout(spacing: WidgetMetrics.spacing))
             : AnyLayout(HStackLayout(spacing: WidgetMetrics.spacing))
         return layout {
-            gripDots
+            GripDots(vertical: vertical)
             ForEach(Array(Self.tabs.enumerated()), id: \.element) { index, tab in
                 cell(tab)
                     .scaleEffect(appeared || Theme.reduceMotion ? 1 : 0.4)
@@ -134,23 +134,6 @@ struct MiniStrip: View {
         .background(GlassSurface(shape: shape, dark: true))
         .opacity(appeared ? 1 : 0)
         .animation(.easeOut(duration: 0.2), value: appeared)
-    }
-
-    private var gripDots: some View {
-        let dots = vertical
-            ? AnyLayout(HStackLayout(spacing: 3))
-            : AnyLayout(VStackLayout(spacing: 3))
-        return dots {
-            ForEach(0..<3, id: \.self) { _ in
-                Circle()
-                    .fill(Theme.textPrimary.opacity(0.4))
-                    .frame(width: 3, height: 3)
-            }
-        }
-        .frame(
-            width: vertical ? WidgetMetrics.cell : WidgetMetrics.gripSize,
-            height: vertical ? WidgetMetrics.gripSize : WidgetMetrics.cell
-        )
     }
 
     private func cell(_ tab: ModuleTab) -> some View {

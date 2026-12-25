@@ -267,18 +267,21 @@ private struct HeaderButton<Label: View>: View {
 
     var body: some View {
         Button(action: action) {
-            label(hovered)
-                .frame(height: 28)
-                .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(hovered ? Theme.raisedFill : .clear)
-                )
-                .contentShape(Rectangle())
+            label(hovered).headerTile(hovered)
         }
         .buttonStyle(PressableStyle())
         .onHover { hovered = $0 }
         .animation(.easeOut(duration: 0.15), value: hovered)
         .help(help)
+    }
+}
+
+extension View {
+    /// The 28pt high target of a header action, lit while hovered.
+    func headerTile(_ hovered: Bool) -> some View {
+        frame(height: 28)
+            .background(hovered ? Theme.raisedFill : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .contentShape(Rectangle())
     }
 }
 

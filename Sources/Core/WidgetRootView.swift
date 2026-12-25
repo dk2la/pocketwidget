@@ -104,7 +104,8 @@ struct WidgetRootView: View {
             ? AnyLayout(VStackLayout(spacing: WidgetMetrics.spacing))
             : AnyLayout(HStackLayout(spacing: WidgetMetrics.spacing))
         return layout {
-            gripDots
+            GripDots(vertical: viewModel.edge.isVertical)
+                .contentShape(Rectangle())
             if viewModel.isLocked {
                 lockButton
             }
@@ -139,26 +140,6 @@ struct WidgetRootView: View {
         }
         .buttonStyle(PressableStyle())
         .help(L10n.t(.licLockedTooltip))
-    }
-
-    /// Drag handle at the strip's leading end. Dots run across the strip's
-    /// axis, like a hardware grip.
-    private var gripDots: some View {
-        let layout = viewModel.edge.isVertical
-            ? AnyLayout(HStackLayout(spacing: 3))
-            : AnyLayout(VStackLayout(spacing: 3))
-        return layout {
-            ForEach(0..<3, id: \.self) { _ in
-                Circle()
-                    .fill(Theme.textPrimary.opacity(0.4))
-                    .frame(width: 3, height: 3)
-            }
-        }
-        .frame(
-            width: viewModel.edge.isVertical ? WidgetMetrics.cell : WidgetMetrics.gripSize,
-            height: viewModel.edge.isVertical ? WidgetMetrics.gripSize : WidgetMetrics.cell
-        )
-        .contentShape(Rectangle())
     }
 
     private var dragGesture: some Gesture {
@@ -340,5 +321,26 @@ struct WidgetRootView: View {
             .help(tab.title)
             .accessibilityIdentifier("strip.icon.\(tab.rawValue)")
         }
+    }
+}
+
+/// Drag handle at the strip's leading end. Dots run across the strip's axis,
+/// like a hardware grip.
+struct GripDots: View {
+    let vertical: Bool
+
+    var body: some View {
+        let dots = vertical ? AnyLayout(HStackLayout(spacing: 3)) : AnyLayout(VStackLayout(spacing: 3))
+        dots {
+            ForEach(0..<3, id: \.self) { _ in
+                Circle()
+                    .fill(Theme.textPrimary.opacity(0.4))
+                    .frame(width: 3, height: 3)
+            }
+        }
+        .frame(
+            width: vertical ? WidgetMetrics.cell : WidgetMetrics.gripSize,
+            height: vertical ? WidgetMetrics.gripSize : WidgetMetrics.cell
+        )
     }
 }

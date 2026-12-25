@@ -10,18 +10,5 @@ typealias MailSignInTransport = @Sendable (URLRequest) async throws -> (Data, HT
 
 enum MailSignInHTTP {
     /// An ephemeral session, so no key is cached on disk.
-    static let urlSession: MailSignInTransport = { request in
-        let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse else {
-            throw URLError(.badServerResponse)
-        }
-        return (data, http)
-    }
-
-    private static let session: URLSession = {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 20
-        configuration.timeoutIntervalForResource = 30
-        return URLSession(configuration: configuration)
-    }()
+    static let urlSession: MailSignInTransport = URLSession.ephemeral(timeout: 20, total: 30).roundTrip
 }

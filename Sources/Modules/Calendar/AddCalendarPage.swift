@@ -53,21 +53,11 @@ struct AddCalendarPage: View {
     }
 
     private func tile(_ guide: CalendarProviderGuide) -> some View {
-        let shape = RoundedRectangle(cornerRadius: Theme.groupRadius, style: .continuous)
-        return Button {
+        PickerTile(icon: guide.icon, spacing: 8) {
             service.pickProvider(guide.id)
         } label: {
-            VStack(spacing: 8) {
-                IconTile(systemName: guide.icon, size: 36)
-                VStack(spacing: 1) { CalendarProviderName(guide: guide) }
-            }
-            .frame(maxWidth: .infinity)
-            .frame(height: 96)
-            .background(Theme.cardFill, in: shape)
-            .overlay(shape.stroke(Theme.hairlineSoft, lineWidth: 1))
-            .contentShape(shape)
+            VStack(spacing: 1) { CalendarProviderName(guide: guide) }
         }
-        .buttonStyle(PressableStyle())
     }
 }
 

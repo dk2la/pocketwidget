@@ -31,20 +31,7 @@ struct PolarLicenseAPI: LicenseAPI {
     }
 
     /// Default transport: an ephemeral session, so nothing is cached on disk.
-    static let urlSession: Transport = { request in
-        let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse else {
-            throw URLError(.badServerResponse)
-        }
-        return (data, http)
-    }
-
-    private static let session: URLSession = {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 15
-        configuration.timeoutIntervalForResource = 15
-        return URLSession(configuration: configuration)
-    }()
+    static let urlSession: Transport = URLSession.ephemeral(timeout: 15, total: 15).roundTrip
 
     // MARK: - LicenseAPI
 

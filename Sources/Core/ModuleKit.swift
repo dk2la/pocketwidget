@@ -303,6 +303,30 @@ struct AvatarStack: View {
     }
 }
 
+/// One choice of a provider grid: an icon over its name.
+struct PickerTile<Label: View>: View {
+    let icon: String
+    let spacing: CGFloat
+    let action: () -> Void
+    @ViewBuilder let label: Label
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.groupRadius, style: .continuous)
+        Button(action: action) {
+            VStack(spacing: spacing) {
+                IconTile(systemName: icon, size: 36)
+                label
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 96)
+            .background(Theme.cardFill, in: shape)
+            .overlay(shape.stroke(Theme.hairlineSoft, lineWidth: 1))
+            .contentShape(shape)
+        }
+        .buttonStyle(PressableStyle())
+    }
+}
+
 // MARK: - Delete asks first
 
 extension Binding {

@@ -99,12 +99,7 @@ struct HeaderDropdownMenu<Items: View>: View {
             }
             .foregroundStyle(hovered ? Theme.textSecondary : Theme.textTertiary)
             .padding(.horizontal, 8)
-            .frame(height: 28)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(hovered ? Theme.raisedFill : .clear)
-            )
-            .contentShape(Rectangle())
+            .headerTile(hovered)
         }
         // Plain button style: the borderless menu style flattens a custom
         // label to "image, then title" and would put the chevron first.
