@@ -128,6 +128,7 @@ final class PlayHistory {
         guard !isDemo else { return }
         for entry in dropped {
             covers[entry.id] = nil
+            accents[entry.id] = nil
             if let file = entry.artworkFile {
                 try? FileManager.default.removeItem(at: Self.folder.appending(component: file))
             }
