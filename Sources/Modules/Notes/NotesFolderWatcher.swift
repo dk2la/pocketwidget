@@ -59,14 +59,17 @@ final class NotesFolderWatcher {
             copyDescription: nil
         )
         // Context-free: everything it needs travels through `info`.
-        let callback: FSEventStreamCallback = { _, info, _, _, _, _ in
-            guard let info else { return }
+        let callback: FSEventStreamCallback = { _, info, count, _, flags, _ in
+            // The store rescans after Pocket's own changes by itself.
+            let ownEvent = FSEventStreamEventFlags(kFSEventStreamEventFlagOwnEvent)
+            guard let info, (0..<count).contains(where: { flags[$0] & ownEvent == 0 }) else { return }
             Unmanaged<Relay>.fromOpaque(info).takeUnretainedValue().fire()
         }
         let flags = FSEventStreamCreateFlags(
             kFSEventStreamCreateFlagFileEvents
                 | kFSEventStreamCreateFlagUseCFTypes
                 | kFSEventStreamCreateFlagNoDefer
+                | kFSEventStreamCreateFlagMarkSelf
         )
         guard let stream = FSEventStreamCreate(
             kCFAllocatorDefault,

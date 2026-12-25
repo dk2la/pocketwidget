@@ -7,7 +7,8 @@ struct TrashedNote: Identifiable, Equatable, Sendable {
     let url: URL
     /// Where it was deleted from, and goes back to on restore.
     let origin: URL
-    /// The origin relative to the notes folder it came from ("Work/Plan.md").
+    /// The origin relative to the notes folder scanned for ("Work/Plan.md");
+    /// relative to the trash when the scan was for every folder.
     let originPath: String
     /// When it was trashed: the date it was added to its trash folder,
     /// else its modification date.
@@ -71,39 +72,28 @@ struct NotesTrash: Sendable {
     /// The `.pocketNotesTrash` folder itself.
     let root: URL
 
-    /// `url`'s path below `root`, or nil when it is not inside it. Symlinks
-    /// are resolved on both sides (`/var` vs `/private/var`).
-    static func relativePath(of url: URL, in root: URL) -> String? {
-        let rootParts = root.resolvingSymlinksInPath().standardizedFileURL.pathComponents
-        let parts = url.resolvingSymlinksInPath().standardizedFileURL.pathComponents
-        guard parts.count > rootParts.count, Array(parts.prefix(rootParts.count)) == rootParts else {
-            return nil
-        }
-        return parts.dropFirst(rootParts.count).joined(separator: "/")
+    /// `url`'s path components with symlinks resolved, so `/var` and
+    /// `/private/var` compare equal. Costs a stat per component.
+    static func resolvedParts(of url: URL) -> [String] {
+        url.resolvingSymlinksInPath().standardizedFileURL.pathComponents
+    }
+
+    /// `url`'s path below the folder whose `resolvedParts` are `root`, or
+    /// nil when it is not inside it.
+    static func relativePath(of url: URL, in root: [String]) -> String? {
+        let parts = resolvedParts(of: url)
+        guard parts.count > root.count, parts.starts(with: root) else { return nil }
+        return parts.dropFirst(root.count).joined(separator: "/")
     }
 
     /// Where a note from `url` lies in the trash: its full path mirrored
     /// below `root`.
     func location(for url: URL) -> URL {
-        let path = url.resolvingSymlinksInPath().standardizedFileURL.pathComponents.dropFirst()
-        return root.appendingPathComponent(path.joined(separator: "/"))
+        root.appendingPathComponent(Self.resolvedParts(of: url).dropFirst().joined(separator: "/"))
     }
 
-    /// Moves a note into the trash at its mirrored path; a clash there gets
-    /// a free name. Returns where it landed.
-    func moveIn(_ note: URL) throws -> URL {
-        try Self.move(note, to: location(for: note))
-    }
-
-    /// Moves a trashed note back to its origin, recreating its folder; a
-    /// taken name gets a free one. Returns where it landed.
-    @discardableResult
-    func restore(_ item: TrashedNote) throws -> URL {
-        try Self.move(item.url, to: item.origin)
-    }
-
-    /// Moves `source` to `target`, or to the first free name next to it.
-    /// The moved file is never left hidden: iCloud Drive flags files inside
+    /// Moves `source` to `target`, or to the first free name next to it,
+    /// creating the folder if missing. Returns where it landed. The moved file is never left hidden: iCloud Drive flags files inside
     /// a hidden folder (a trash in a synced notes folder) as hidden, the
     /// flag travels with the file, and a hidden note is invisible to
     /// Pocket, Finder and Obsidian alike.
@@ -133,6 +123,8 @@ struct NotesTrash: Sendable {
             at: root,
             includingPropertiesForKeys: keys
         ) else { return [] }
+        let rootParts = Self.resolvedParts(of: root)
+        let folderParts = notesFolder.map(Self.resolvedParts)
         var items: [TrashedNote] = []
         for case let url as URL in enumerator {
             if url.lastPathComponent.hasPrefix(".") {
@@ -142,16 +134,11 @@ struct NotesTrash: Sendable {
             guard url.pathExtension.lowercased() == "md",
                   let values = try? url.resourceValues(forKeys: Set(keys)),
                   values.isDirectory != true,
-                  let mirrored = Self.relativePath(of: url, in: root)
+                  let mirrored = Self.relativePath(of: url, in: rootParts)
             else { continue }
             let origin = URL(fileURLWithPath: "/" + mirrored)
-            let originPath: String
-            if let notesFolder {
-                guard let inFolder = Self.relativePath(of: origin, in: notesFolder) else { continue }
-                originPath = inFolder
-            } else {
-                originPath = origin.path
-            }
+            guard let originPath = folderParts.map({ Self.relativePath(of: origin, in: $0) }) ?? mirrored
+            else { continue }
             let trashedAt = values.addedToDirectoryDate ?? values.contentModificationDate ?? .distantPast
             items.append(TrashedNote(url: url, origin: origin, originPath: originPath, trashedAt: trashedAt))
         }
@@ -165,22 +152,19 @@ struct NotesTrash: Sendable {
     /// What cannot move stays where it is.
     func adoptLegacyTrash(in notesFolder: URL) {
         adopt(from: notesFolder.appendingPathComponent(Self.legacyFolderName, isDirectory: true)) {
-            notesFolder.appendingPathComponent($0)
+            notesFolder.appendingPathComponent($0.originPath)
         }
-        adopt(from: root.deletingLastPathComponent().appendingPathComponent(Self.legacyFolderName, isDirectory: true)) {
-            URL(fileURLWithPath: "/" + $0)
-        }
+        adopt(from: root.deletingLastPathComponent().appendingPathComponent(Self.legacyFolderName, isDirectory: true), origin: \.origin)
     }
 
-    /// `origin` turns a note's path inside `legacy` into where it came from.
-    private func adopt(from legacy: URL, origin: (String) -> URL) {
+    /// `origin` tells where a note found inside `legacy` came from.
+    private func adopt(from legacy: URL, origin: (TrashedNote) -> URL) {
         guard legacy.standardizedFileURL != root.standardizedFileURL,
               FileManager.default.fileExists(atPath: legacy.path)
         else { return }
         let old = NotesTrash(root: legacy)
         for item in old.scan(notesFolder: nil) {
-            guard let inLegacy = Self.relativePath(of: item.url, in: legacy) else { continue }
-            _ = try? Self.move(item.url, to: location(for: origin(inLegacy)))
+            _ = try? Self.move(item.url, to: location(for: origin(item)))
         }
         old.pruneEmptyFolders()
     }
@@ -191,10 +175,11 @@ struct NotesTrash: Sendable {
         Self.removeEmptyFolders(at: root)
     }
 
+    /// Removes `url` and the folders in it, if nothing else is left there.
     /// Depth first: a folder whose subfolders all went is empty too.
     /// Finder's `.DS_Store` does not count as content.
     @discardableResult
-    private static func removeEmptyFolders(at url: URL) -> Bool {
+    static func removeEmptyFolders(at url: URL) -> Bool {
         let fileManager = FileManager.default
         guard let children = try? fileManager.contentsOfDirectory(
             at: url,
@@ -209,10 +194,5 @@ struct NotesTrash: Sendable {
         }
         guard remaining == 0 else { return false }
         return (try? fileManager.removeItem(at: url)) != nil
-    }
-
-    /// Removes a folder a group move created, once nothing is left in it.
-    static func removeIfEmpty(_ url: URL) {
-        removeEmptyFolders(at: url)
     }
 }
