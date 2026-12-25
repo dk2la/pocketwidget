@@ -1,5 +1,13 @@
 import XCTest
 
+private extension IMAPClient {
+    /// IDLE start to finish, as `MailSession` runs it.
+    func idle(onEvent: @escaping @Sendable (IdleEvent) -> Void) async throws {
+        try await beginIdle()
+        try await awaitIdle(onEvent: onEvent)
+    }
+}
+
 /// Wire-level behaviour of `IMAPClient` against a scripted transport: the
 /// commands it writes, tag matching, literal inlining and dropped sockets.
 final class IMAPClientTests: XCTestCase {
@@ -413,19 +421,16 @@ final class IMAPClientTests: XCTestCase {
         await waitUntil { events.events.count == 3 }
         let seen = await events.events
         XCTAssertEqual(seen, [.exists(5), .expunge(3), .flags(2)], "RECENT is not a change worth a refresh")
-        let stillIdling = await client.isIdling
-        XCTAssertTrue(stillIdling)
 
-        // DONE goes out first; only then does the server end the command.
+        // Still idling: DONE goes out first; only then does the server end
+        // the command.
         try await client.stopIdle()
         let written = await transport.written
         XCTAssertEqual(written, ["A1 IDLE", "DONE"])
         await transport.enqueueLine("A1 OK IDLE terminated")
         try await idle.value
 
-        let idling = await client.isIdling
-        XCTAssertFalse(idling)
-        // Second DONE has nothing to end.
+        // No longer idling: a second DONE has nothing to end.
         try await client.stopIdle()
         let after = await transport.written
         XCTAssertEqual(after, ["A1 IDLE", "DONE"])
@@ -460,8 +465,10 @@ final class IMAPClientTests: XCTestCase {
         } catch MailError.connectionClosed {
             // expected
         }
-        let idling = await client.isIdling
-        XCTAssertFalse(idling)
+        // No longer idling: DONE has nothing to end.
+        try await client.stopIdle()
+        let written = await transport.written
+        XCTAssertEqual(written, ["A1 IDLE"])
     }
 
     func testIdleRefusedByServerIsBadResponse() async throws {

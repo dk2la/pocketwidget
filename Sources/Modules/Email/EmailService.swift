@@ -3,15 +3,6 @@ import Foundation
 import Observation
 import OSLog
 
-/// What one refresh brings back from the poll connection.
-private struct RefreshResult: Sendable {
-    var folders: IMAPClient.SpecialFolders
-    var isGmail: Bool
-    var inboxExists: Int
-    var unread: Int
-    var messages: [EmailMessage]
-}
-
 /// "Email" module service: single IMAP account on two long-lived sessions.
 /// New mail arrives by IMAP IDLE when the server offers it; the 90s poll
 /// is the fallback (and the only refresh source while not idling). Errors
@@ -49,14 +40,17 @@ final class EmailService {
     private(set) var unreadCount = 0
     /// The section on screen; remembered across launches.
     private(set) var selectedMailbox: Mailbox
-    /// Sections the server can serve, in display order. Primary and
-    /// Starred always; the rest once the first refresh has listed the
-    /// folders.
-    private(set) var availableMailboxes: [Mailbox] = [.primary, .starred]
-    /// One list per section. The messages carry their fetched bodies, so
-    /// this doubles as the body cache — keyed by section, each message by
-    /// its (folder, UID).
+    /// Sections the server can serve, in display order. Primary and Starred
+    /// always; the rest once the first refresh has listed the folders.
+    var availableMailboxes: [Mailbox] {
+        let folders = specialFolders ?? IMAPClient.SpecialFolders()
+        return Mailbox.allCases.filter { Self.folder(for: $0, in: folders) != nil }
+    }
+    /// One list per section, headers only. Written when a list really
+    /// changed: every write redraws the inbox.
     private var messagesByMailbox: [Mailbox: [EmailMessage]] = [:]
+    /// The fetched bodies of the listed messages.
+    @ObservationIgnored private var bodies: [MessageKey: PackedBody] = [:]
     /// When each section's list was last fetched; missing = never.
     @ObservationIgnored private var refreshedAt: [Mailbox: Date] = [:]
     /// The selected section's list.
@@ -66,23 +60,14 @@ final class EmailService {
     /// once — what the assistant searches without touching the server.
     var cachedMessages: [EmailMessage] {
         var seen = Set<MessageKey>()
-        return messagesByMailbox.values
-            .flatMap { $0 }
+        return messagesByMailbox.values.joined()
             .filter { seen.insert($0.key).inserted }
             .sorted { $0.date > $1.date }
     }
 
-    /// Opens the search row with a query and runs it — the assistant's
-    /// way of handing a search to the user.
-    func search(_ query: String) {
-        if !isSearchOpen { isSearchOpen = true }
-        searchQuery = query
-        runSearch()
-    }
     /// Folder roles as the server reported them; nil until the first
     /// refresh asked.
-    @ObservationIgnored private var specialFolders: IMAPClient.SpecialFolders?
-    @ObservationIgnored private var isGmail = false
+    private var specialFolders: IMAPClient.SpecialFolders?
     private(set) var openMessage: EmailMessage?
     private(set) var isLoadingBody = false
 
@@ -97,13 +82,17 @@ final class EmailService {
     var draft = ""
     /// How the form was seeded; nil for new mail.
     private(set) var composeMode: ReplyMode?
-    /// The message the draft was seeded from, so re-opening it keeps the
-    /// draft and opening another one clears it.
-    @ObservationIgnored private var composeSourceKey: MessageKey?
-    @ObservationIgnored private var composeInReplyTo: String?
-    @ObservationIgnored private var composeReferences: [String] = []
-    /// The forwarded block currently at the end of the draft, if any.
-    @ObservationIgnored private var composeQuote: String?
+    /// What a reply or forward draft was seeded from; nil for new mail.
+    private struct ReplySource {
+        /// Re-opening this message keeps the draft, opening another one
+        /// clears it.
+        let key: MessageKey
+        var inReplyTo: String?
+        var references: [String] = []
+        /// The forwarded block currently at the end of the draft, if any.
+        var quote: String?
+    }
+    @ObservationIgnored private var replySource: ReplySource?
     private(set) var isSending = false
     private(set) var didSend = false
     private(set) var sendError: String?
@@ -117,21 +106,9 @@ final class EmailService {
 
     /// Demo mode: scripted lists, no server. Every action that would touch
     /// IMAP/SMTP does its optimistic local part and stops there.
-    private(set) var isDemo = false
-    /// The real account's state, parked while the demo runs.
-    private struct ParkedState {
-        var config: EmailAccountConfig?
-        var connection: MailConnectionState
-        var unreadCount: Int
-        var selectedMailbox: Mailbox
-        var availableMailboxes: [Mailbox]
-        var messagesByMailbox: [Mailbox: [EmailMessage]]
-        var refreshedAt: [Mailbox: Date]
-        var specialFolders: IMAPClient.SpecialFolders?
-        var isGmail: Bool
-        var openMessage: EmailMessage?
-    }
-    @ObservationIgnored private var parked: ParkedState?
+    private var isDemo: Bool { restoreAccount != nil }
+    /// Brings the real account back; set while the demo runs.
+    private var restoreAccount: (() -> Void)?
 
     @ObservationIgnored private let log = Logger(subsystem: "com.dk2la.pocket", category: "email")
     @ObservationIgnored private let defaults = UserDefaults.app
@@ -147,15 +124,17 @@ final class EmailService {
     /// the user just clicked. Reconnecting per action made opening a message
     /// take seconds; sharing a single connection would queue the click
     /// behind a poll that is streaming 30 message headers.
-    @ObservationIgnored private var pollSession: MailSession?
-    @ObservationIgnored private var userSession: MailSession?
+    private enum SessionRole { case poll, user }
+    @ObservationIgnored private var sessions: [SessionRole: MailSession] = [:]
     /// The IDLE loop on the poll session; nil while polling.
     @ObservationIgnored private var idleTask: Task<Void, Never>?
     /// Bumped whenever the loop is (re)started so a finished loop only
     /// clears its own handle, never a successor's.
     @ObservationIgnored private var idleGeneration = 0
-    /// nil until the server has answered CAPABILITY; false pins the poll.
-    @ObservationIgnored private var idleSupported: Bool?
+    /// The server has said it does not offer IDLE; the poll does it all.
+    @ObservationIgnored private var isIdleUnsupported = false
+    /// The lists as last written to the header cache.
+    @ObservationIgnored private var savedLists: [Mailbox: [EmailMessage]] = [:]
     /// An idle event landed while a refresh was in flight — run one more.
     @ObservationIgnored private var refreshAgain = false
     private static let messageLimit = 30
@@ -190,19 +169,19 @@ final class EmailService {
         setup = MailSetupFlow(pasteboard: SystemMailSetupPasteboard(), signIn: port) { config, credential in
             await EmailService.testConnection(config, credential: credential)
         }
-        if let data = defaults.data(forKey: EmailAccountConfig.defaultsKey),
-           let stored = try? JSONDecoder().decode(EmailAccountConfig.self, from: data) {
-            config = stored
-        }
+        config = defaults.data(forKey: EmailAccountConfig.defaultsKey)
+            .flatMap { try? JSONDecoder().decode(EmailAccountConfig.self, from: $0) }
         selectedMailbox = defaults.string(forKey: Mailbox.defaultsKey).flatMap(Mailbox.init) ?? .primary
         if config != nil {
             loadCachedLists()
         }
         setup.onConnected = { [weak self] config, password in
-            self?.saveAccount(config, password: password) ?? false
+            self?.save(config, auth: .password) { try $0.keychain.setPassword(password, for: config.email) } ?? false
         }
         setup.onSignedIn = { [weak self] config, result in
-            self?.saveSignedInAccount(config, result: result) ?? false
+            // The refresh key goes to the Keychain, the first access key
+            // stays in memory.
+            self?.save(config, auth: .signIn) { try $0.accessKeys.store(result, for: config.email) } ?? false
         }
         startPolling()
         log.info("configured=\(self.config != nil, privacy: .public)")
@@ -210,46 +189,26 @@ final class EmailService {
 
     // MARK: - Account
 
-    /// False when the password could not be stored; nothing changes then.
-    @discardableResult
-    func saveAccount(_ newConfig: EmailAccountConfig, password: String) -> Bool {
+    /// Makes `newConfig` the account. False when its secret could not be
+    /// stored; nothing changes then.
+    private func save(
+        _ newConfig: EmailAccountConfig, auth: EmailAuthKind, storeSecret: (EmailService) throws -> Void
+    ) -> Bool {
         guard !isDemo else { return false }
-        var newConfig = newConfig
-        newConfig.auth = .password
         do {
-            try keychain.setPassword(password, for: newConfig.email)
+            try storeSecret(self)
         } catch {
             log.error("keychain write failed: \(error.localizedDescription, privacy: .public)")
             return false
         }
-        adopt(newConfig)
-        return true
-    }
-
-    /// A signed-in account: the refresh key goes to the Keychain, the first
-    /// access key stays in memory. False when the key could not be stored.
-    @discardableResult
-    func saveSignedInAccount(_ newConfig: EmailAccountConfig, result: MailSignInResult) -> Bool {
-        guard !isDemo else { return false }
         var newConfig = newConfig
-        newConfig.auth = .signIn
-        do {
-            try accessKeys.store(result, for: newConfig.email)
-        } catch {
-            log.error("keychain write failed: \(error.localizedDescription, privacy: .public)")
-            return false
-        }
-        adopt(newConfig)
-        return true
-    }
-
-    private func adopt(_ newConfig: EmailAccountConfig) {
+        newConfig.auth = auth
         // Signing in again to the same mailbox: the letters on screen stay.
         let keepsLetters = newConfig.keepsLetters(replacing: config)
         // However the account was added, setup in the module is over.
         setup.cancel()
         dropSessions()
-        idleSupported = nil
+        isIdleUnsupported = false
         config = newConfig
         isPasswordMissing = false
         isSignedOut = false
@@ -262,6 +221,7 @@ final class EmailService {
         log.info("account saved host=\(newConfig.imapHost, privacy: .public) auth=\(newConfig.auth.rawValue, privacy: .public)")
         startPolling()
         refresh()
+        return true
     }
 
     /// "Add mail" in the module. An account that only lost its password
@@ -308,11 +268,11 @@ final class EmailService {
     /// included — another server names its folders differently.
     private func resetLists() {
         messagesByMailbox = [:]
+        savedLists = [:]
+        bodies = [:]
         try? FileManager.default.removeItem(at: Self.cacheURL)
         refreshedAt = [:]
         specialFolders = nil
-        isGmail = false
-        availableMailboxes = [.primary, .starred]
         unreadCount = 0
     }
 
@@ -346,7 +306,7 @@ final class EmailService {
                 if self?.idleTask == nil {
                     self?.refresh()
                 }
-                try? await Task.sleep(for: Self.pollInterval)
+                try? await Task.sleep(for: Self.pollInterval, tolerance: Self.pollInterval / 10)
             }
         }
     }
@@ -358,7 +318,7 @@ final class EmailService {
     /// returns when a command (refresh, markRead, prefetch) took the
     /// connection; the loop simply re-enters, queued behind that command.
     private func startIdling() {
-        guard idleTask == nil, idleSupported != false, let session = activePollSession() else { return }
+        guard idleTask == nil, !isIdleUnsupported, let session = session(.poll) else { return }
         idleGeneration += 1
         let generation = idleGeneration
         // Built here, not inside the loop task: a weak `self` captured
@@ -379,7 +339,6 @@ final class EmailService {
                 do {
                     try await session.idle(onEvent: onEvent)
                     guard !Task.isCancelled else { return }
-                    self?.idleSupported = true
                     // A body prefetch is a burst of commands on this very
                     // session; re-entering IDLE between them would DONE/IDLE
                     // once per message. Let the burst finish first.
@@ -388,7 +347,7 @@ final class EmailService {
                     }
                     try? await Task.sleep(for: Self.idleReenterDelay)
                 } catch MailSessionError.idleUnsupported {
-                    self?.idleSupported = false
+                    self?.isIdleUnsupported = true
                     self?.log.info("idle unsupported, polling every \(Self.pollInterval.milliseconds / 1000, privacy: .public)s")
                     return
                 } catch {
@@ -486,9 +445,12 @@ final class EmailService {
         connection = .failed(L10n.t(.mailSignedOut))
     }
 
-    private func makeSession() -> MailSession? {
+    /// `.poll` is the background connection; `.user` is for taps: opening a
+    /// message, searching, archiving.
+    private func session(_ role: SessionRole) -> MailSession? {
+        if let open = sessions[role] { return open }
         guard !isDemo, !isSignedOut, let config, hasSecret else { return nil }
-        return MailSession(
+        let session = MailSession(
             host: config.imapHost,
             port: config.imapPort,
             user: config.email,
@@ -497,20 +459,8 @@ final class EmailService {
                 return try await self.currentCredential(rejected: rejected)
             }
         )
-    }
-
-    /// Background polling connection.
-    private func activePollSession() -> MailSession? {
-        if let pollSession { return pollSession }
-        pollSession = makeSession()
-        return pollSession
-    }
-
-    /// Foreground connection for taps: opening a message, marking it read.
-    private func activeUserSession() -> MailSession? {
-        if let userSession { return userSession }
-        userSession = makeSession()
-        return userSession
+        sessions[role] = session
+        return session
     }
 
     private func dropSessions() {
@@ -519,10 +469,8 @@ final class EmailService {
         idleTask?.cancel()
         idleTask = nil
         idleGeneration += 1
-        let open = [pollSession, userSession].compactMap { $0 }
-        pollSession = nil
-        userSession = nil
-        guard !open.isEmpty else { return }
+        let open = sessions.values
+        sessions = [:]
         Task {
             for session in open {
                 await session.close()
@@ -531,7 +479,7 @@ final class EmailService {
     }
 
     func refresh() {
-        guard !isDemo, refreshTask == nil, let config else { return }
+        guard !isDemo, refreshTask == nil, config != nil else { return }
         // Asking again would only be refused again: wait for "Sign in again".
         guard !isSignedOut else { return }
         guard hasSecret else {
@@ -539,8 +487,8 @@ final class EmailService {
             return
         }
         isPasswordMissing = false
-        guard let session = activePollSession() else { return }
-        connection = messages.isEmpty ? .connecting : connection
+        guard let session = session(.poll) else { return }
+        if messages.isEmpty { connection = .connecting }
         let limit = Self.messageLimit
         let mailbox = selectedMailbox
         let knownFolders = specialFolders
@@ -553,30 +501,34 @@ final class EmailService {
                 }
             }
             do {
-                let result = try await session.run { client -> RefreshResult in
+                let result = try await session.run { client in
+                    let isGmail = await client.isGmail
                     // Folder roles are asked once per account; every
                     // connection to the same server answers the same.
-                    let folders: IMAPClient.SpecialFolders
+                    var folders: IMAPClient.SpecialFolders
                     if let knownFolders {
                         folders = knownFolders
                     } else {
                         folders = try await client.listSpecialUse()
+                        // A Gmail label with no equivalent elsewhere.
+                        if !isGmail { folders.important = nil }
                     }
-                    let gmail = await client.isGmail
                     // INBOX first, whatever section is showing: the unread
                     // badge is about the inbox. SELECT again: EXISTS moves
                     // as mail arrives on a connection kept open across polls.
                     let exists = try await client.selectInbox()
                     let unread = try await client.searchUnseenCount()
                     let fetched = try await Self.fetchList(
-                        mailbox, on: client, folders: folders, isGmail: gmail, inboxExists: exists, limit: limit
+                        mailbox, on: client, folders: folders, isGmail: isGmail, inboxExists: exists, limit: limit
                     )
-                    return RefreshResult(
-                        folders: folders, isGmail: gmail, inboxExists: exists, unread: unread, messages: fetched
-                    )
+                    return (folders: folders, inboxExists: exists, unread: unread, messages: fetched)
                 }
                 guard let self, !Task.isCancelled else { return }
-                self.adoptFolders(result.folders, isGmail: result.isGmail)
+                self.specialFolders = result.folders
+                // A remembered section this account cannot serve.
+                if !self.availableMailboxes.contains(self.selectedMailbox) {
+                    self.select(.primary)
+                }
                 self.unreadCount = result.unread
                 self.store(list: result.messages, for: mailbox)
                 self.refreshedAt[mailbox] = Date()
@@ -639,28 +591,6 @@ final class EmailService {
         }
     }
 
-    /// Settles which sections the server can serve. Important is a Gmail
-    /// label with no equivalent elsewhere; Sent and Spam need a folder.
-    private func adoptFolders(_ folders: IMAPClient.SpecialFolders, isGmail: Bool) {
-        specialFolders = folders
-        self.isGmail = isGmail
-        var available: [Mailbox] = [.primary, .starred]
-        if isGmail, folders.important != nil {
-            available.append(.important)
-        }
-        if folders.sent != nil {
-            available.append(.sent)
-        }
-        if folders.junk != nil {
-            available.append(.spam)
-        }
-        availableMailboxes = available
-        // A remembered section this account cannot serve.
-        if !available.contains(selectedMailbox) {
-            select(.primary)
-        }
-    }
-
     /// Switches the section on screen. Its list is fetched again when it
     /// was never fetched, came back empty, or has gone stale.
     func select(_ mailbox: Mailbox) {
@@ -684,22 +614,20 @@ final class EmailService {
         return Date().timeIntervalSince(fetchedAt) > Self.staleAfter
     }
 
-    /// Puts a freshly fetched list in place. A poll must not throw away
-    /// bodies that are already in memory — that made a message lag again
-    /// after every 90s. The same message shows up in several sections
-    /// (a starred inbox mail is in Primary and Starred), so bodies are
-    /// looked up across all of them by folder + UID.
+    /// Puts a freshly fetched list in place and lets go of the bodies no
+    /// list holds any more. The same message shows up in several sections (a
+    /// starred inbox mail is in Primary and Starred) and shares one body.
     private func store(list: [EmailMessage], for mailbox: Mailbox) {
-        var merged = list
-        let known = bodiesInMemory()
-        for index in merged.indices {
-            if let cached = known[merged[index].key] {
-                merged[index].bodyPlain = cached.bodyPlain
-                merged[index].bodyHTML = cached.bodyHTML
-                merged[index].references = cached.references
-            }
+        var list = list
+        for index in list.indices {
+            // The body brought the whole chain; headers only name the parent.
+            if let body = bodies[list[index].key] { list[index].references = body.references }
         }
-        messagesByMailbox[mailbox] = merged
+        if messagesByMailbox[mailbox] != list {
+            messagesByMailbox[mailbox] = list
+        }
+        let listed = Set(messagesByMailbox.values.joined().map(\.key))
+        bodies = bodies.filter { listed.contains($0.key) }
         saveCachedLists()
     }
 
@@ -708,7 +636,7 @@ final class EmailService {
     /// The last fetched headers of every section, so a launch shows mail
     /// at once and "Checking" only ever replaces a list, never an empty
     /// panel. Headers only — bodies are re-fetched — so the file stays at
-    /// a few tens of kilobytes; one read at launch, one write per refresh.
+    /// a few tens of kilobytes; one read at launch, one write per change.
     private static let cacheURL: URL = {
         let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
         let dir = base.appendingPathComponent("com.dk2la.pocket", isDirectory: true)
@@ -721,58 +649,19 @@ final class EmailService {
               let lists = try? JSONDecoder().decode([Mailbox: [EmailMessage]].self, from: data)
         else { return }
         messagesByMailbox = lists
+        savedLists = lists
         log.info("header cache loaded sections=\(lists.count, privacy: .public)")
     }
 
     private func saveCachedLists() {
         // Demo lists must never land in the cache the real account reads.
-        guard !isDemo else { return }
-        let headersOnly = messagesByMailbox.mapValues { list in
-            list.map { message in
-                var copy = message
-                copy.bodyPlain = nil
-                copy.bodyHTML = nil
-                return copy
-            }
-        }
+        guard !isDemo, messagesByMailbox != savedLists else { return }
+        savedLists = messagesByMailbox
+        let lists = messagesByMailbox
         let url = Self.cacheURL
         Task.detached(priority: .utility) {
-            guard let data = try? JSONEncoder().encode(headersOnly) else { return }
+            guard let data = try? JSONEncoder().encode(lists) else { return }
             try? data.write(to: url, options: .atomic)
-        }
-    }
-
-    /// Every message in memory whose body is loaded, by folder + UID.
-    private func bodiesInMemory() -> [MessageKey: EmailMessage] {
-        var known: [MessageKey: EmailMessage] = [:]
-        for list in messagesByMailbox.values {
-            for message in list where message.bodyPlain != nil {
-                known[message.key] = message
-            }
-        }
-        return known
-    }
-
-    /// The in-memory copy of a message, from whichever section holds it.
-    private func messageInMemory(_ key: MessageKey) -> EmailMessage? {
-        for list in messagesByMailbox.values {
-            if let found = list.first(where: { $0.key == key }) { return found }
-        }
-        return nil
-    }
-
-    /// Applies an edit to every in-memory copy of a message.
-    private func updateEverywhere(_ key: MessageKey, _ edit: (inout EmailMessage) -> Void) {
-        for mailbox in messagesByMailbox.keys {
-            guard let index = messagesByMailbox[mailbox]?.firstIndex(where: { $0.key == key }) else { continue }
-            if var message = messagesByMailbox[mailbox]?[index] {
-                edit(&message)
-                messagesByMailbox[mailbox]?[index] = message
-            }
-        }
-        if var open = openMessage, open.key == key {
-            edit(&open)
-            openMessage = open
         }
     }
 
@@ -790,6 +679,14 @@ final class EmailService {
     }
 
     // MARK: - Search
+
+    /// Opens the search row with a query and runs it — the assistant's
+    /// way of handing a search to the user.
+    func search(_ query: String) {
+        isSearchOpen = true
+        searchQuery = query
+        runSearch()
+    }
 
     func toggleSearch() {
         isSearchOpen.toggle()
@@ -811,7 +708,7 @@ final class EmailService {
             runDemoSearch(query)
             return
         }
-        guard let session = activeUserSession() else { return }
+        guard let session = session(.user) else { return }
         isSearching = true
         let limit = Self.messageLimit
         Task { [weak self] in
@@ -849,7 +746,7 @@ final class EmailService {
     /// once; a failed move logs, surfaces, and the next poll resyncs.
     func archive(_ message: EmailMessage) {
         guard canArchive(message) else { return }
-        let session = activeUserSession()
+        let session = session(.user)
         guard isDemo || session != nil else { return }
         if message.isUnread, message.mailbox == "INBOX" {
             unreadCount = max(0, unreadCount - 1)
@@ -912,12 +809,11 @@ final class EmailService {
     /// Deep link into Mail.app by Message-ID, with a bare mailto: fallback.
     func openInMailApp() {
         guard let message = openMessage else { return }
-        if let raw = message.messageID?
+        let link = message.messageID?
             .trimmingCharacters(in: CharacterSet(charactersIn: "<>"))
-            .addingPercentEncoding(withAllowedCharacters: .urlHostAllowed),
-            let url = URL(string: "message://%3C\(raw)%3E") {
-            NSWorkspace.shared.open(url)
-        } else if let url = URL(string: "mailto:") {
+            .addingPercentEncoding(withAllowedCharacters: .urlHostAllowed)
+            .flatMap { URL(string: "message://%3C\($0)%3E") }
+        if let url = link ?? URL(string: "mailto:") {
             NSWorkspace.shared.open(url)
         }
     }
@@ -926,8 +822,12 @@ final class EmailService {
         if openMessage?.key != message.key {
             resetComposer()
         }
-        openMessage = message
-        if message.bodyPlain == nil {
+        var opened = message
+        if opened.bodyPlain == nil, let body = bodies[message.key]?.body {
+            opened.fill(with: body)
+        }
+        openMessage = opened
+        if opened.bodyPlain == nil {
             loadBody(for: message)
         }
         if message.isUnread {
@@ -943,7 +843,7 @@ final class EmailService {
     private func resetComposer() {
         // A reply draft belongs to the previous message; a new-mail draft
         // survives navigation.
-        if composeSourceKey != nil {
+        if replySource != nil {
             clearDraft()
         }
         sendError = nil
@@ -956,26 +856,21 @@ final class EmailService {
         composeSubject = ""
         draft = ""
         composeMode = nil
-        composeSourceKey = nil
-        composeInReplyTo = nil
-        composeReferences = []
-        composeQuote = nil
+        replySource = nil
     }
 
     private func loadBody(for message: EmailMessage) {
-        guard !isDemo, let session = activeUserSession() else { return }
+        guard !isDemo, let session = session(.user) else { return }
         isLoadingBody = true
-        let key = message.key
-        let part = message.textPart
         let startedAt = ContinuousClock.now
         Task { [weak self] in
             do {
-                let body = try await session.run(in: key.mailbox) { try await $0.fetchBody(uid: key.uid, part: part) }
+                let body = try await Self.fetchBody(of: message, on: session)
                 let elapsed = ContinuousClock.now - startedAt
                 self?.log.info("body ready in \(elapsed.milliseconds, privacy: .public) ms")
-                self?.store(body, key: key)
+                self?.store(body, key: message.key)
             } catch {
-                // Leave bodyPlain nil so the next open (or prefetch) retries.
+                // Nothing is stored, so the next open (or prefetch) retries.
                 self?.log.error("body load failed: \(error.localizedDescription, privacy: .public)")
                 self?.noteSignedOut(by: error)
             }
@@ -983,42 +878,37 @@ final class EmailService {
         }
     }
 
-    /// Puts a fetched body into every list holding the message and, when
-    /// relevant, the open view.
-    private func store(_ body: MessageBody, key: MessageKey) {
-        // An empty string still marks the body as fetched (nil means "not
-        // loaded yet"); HTML-only mail is read through the web view, so no
-        // second flattening pass — that one used AppKit's WebKit-backed
-        // importer, which fetches remote resources with no network block.
-        let text = body.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        updateEverywhere(key) { message in
-            message.bodyPlain = text
-            message.bodyHTML = body.html
-            message.references = body.references
+    /// Fetched, decoded and packed off the main actor.
+    nonisolated private static func fetchBody(of message: EmailMessage, on session: MailSession) async throws -> PackedBody {
+        try await session.run(in: message.mailbox) { client in
+            PackedBody(try await client.fetchBody(uid: message.uid, part: message.textPart))
         }
     }
 
-    /// Downloads bodies the list does not have yet, newest first, on the
-    /// background connection. Opening a message then shows it instantly from
-    /// memory instead of paying network round trips while the user stares
-    /// at a placeholder.
+    private func store(_ body: PackedBody, key: MessageKey) {
+        bodies[key] = body
+        if openMessage?.key == key {
+            openMessage?.fill(with: body.body)
+        }
+    }
+
+    /// Downloads bodies not in memory yet, newest first, on the background
+    /// connection. Opening a message then shows it instantly instead of
+    /// paying network round trips while the user stares at a placeholder.
     private func prefetchBodies() {
-        guard prefetchTask == nil, let session = activePollSession() else { return }
-        let pending = messages
-            .filter { $0.bodyPlain == nil }
-            .map { (key: $0.key, part: $0.textPart) }
+        guard prefetchTask == nil, let session = session(.poll) else { return }
+        let pending = messages.filter { bodies[$0.key] == nil }
         guard !pending.isEmpty else { return }
         prefetchTask = Task { [weak self] in
             defer { self?.prefetchTask = nil }
             var fetched = 0
-            for item in pending {
+            for message in pending {
                 guard !Task.isCancelled else { return }
                 // A message may have been opened (and loaded) meanwhile.
-                guard self?.messageInMemory(item.key)?.bodyPlain == nil else { continue }
-                guard let body = try? await session.run(in: item.key.mailbox, {
-                    try await $0.fetchBody(uid: item.key.uid, part: item.part)
-                }) else { continue }
-                self?.store(body, key: item.key)
+                guard self?.bodies[message.key] == nil,
+                      let body = try? await Self.fetchBody(of: message, on: session)
+                else { continue }
+                self?.store(body, key: message.key)
                 fetched += 1
             }
             if fetched > 0 {
@@ -1034,9 +924,9 @@ final class EmailService {
     /// recipients, subject and threading but keeps the typed text.
     func startReply(_ mode: ReplyMode = .reply) {
         guard let message = openMessage else { return }
-        if composeSourceKey != message.key {
+        if replySource?.key != message.key {
             clearDraft()
-            composeSourceKey = message.key
+            replySource = ReplySource(key: message.key)
         }
         if composeMode != mode {
             seedCompose(mode, from: message)
@@ -1049,63 +939,44 @@ final class EmailService {
     private func seedCompose(_ mode: ReplyMode, from message: EmailMessage) {
         // Leaving Forward takes its quoted block back out of the draft; the
         // user's own words above it stay.
-        if let quote = composeQuote, draft.hasSuffix(quote) {
+        if let quote = replySource?.quote, draft.hasSuffix(quote) {
             draft = String(draft.dropLast(quote.count))
-            composeQuote = nil
+            replySource?.quote = nil
         }
+        replySource?.inReplyTo = mode == .forward ? nil : message.messageID
+        replySource?.references = mode == .forward ? [] : message.references
         switch mode {
         case .reply, .replyAll:
             composeTo = message.replyTo ?? message.fromAddress
             composeCc = mode == .reply ? "" : replyAllRecipients(for: message).joined(separator: ", ")
             composeSubject = MailComposer.replySubject(message.subject)
-            composeInReplyTo = message.messageID
-            composeReferences = message.references
         case .forward:
             composeTo = ""
             composeCc = ""
             composeSubject = MailComposer.forwardSubject(message.subject)
-            composeInReplyTo = nil
-            composeReferences = []
             let quote = MailComposer.forwardQuote(
                 of: message,
-                text: forwardText(of: message),
+                // The plain part, else the HTML flattened.
+                text: MessageBody(text: message.bodyPlain ?? "", html: message.bodyHTML).readableText,
                 headerLabel: L10n.t(.mailForwardedHeader)
             )
             draft = draft.trimmingCharacters(in: .whitespacesAndNewlines) + quote
-            composeQuote = quote
+            replySource?.quote = quote
         }
         composeMode = mode
-    }
-
-    /// The readable text of a message for quoting: the plain part, else
-    /// the HTML flattened.
-    private func forwardText(of message: EmailMessage) -> String {
-        let current = messageInMemory(message.key) ?? message
-        if let plain = current.bodyPlain, !plain.isEmpty { return plain }
-        if let html = current.bodyHTML {
-            return MIMEDecode.htmlToPlainText(html).trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        return ""
     }
 
     /// Everyone on the message besides its sender and this account,
     /// first occurrence wins.
     func replyAllRecipients(for message: EmailMessage) -> [String] {
-        var excluded = Set([message.fromAddress, message.replyTo ?? "", config?.email ?? ""].map { $0.lowercased() })
-        var result: [String] = []
-        for address in message.to + message.cc {
-            let key = address.lowercased()
-            guard !key.isEmpty, !excluded.contains(key) else { continue }
-            excluded.insert(key)
-            result.append(address)
-        }
-        return result
+        var seen = Set([message.fromAddress, message.replyTo ?? "", config?.email ?? "", ""].map { $0.lowercased() })
+        return (message.to + message.cc).filter { seen.insert($0.lowercased()).inserted }
     }
 
     /// Blank message. An unsent new-mail draft survives closing the form;
     /// only leftovers of a reply are cleared.
     func startNewMail() {
-        if composeSourceKey != nil {
+        if replySource != nil {
             clearDraft()
         }
         sendError = nil
@@ -1146,8 +1017,8 @@ final class EmailService {
             cc: Self.addressList(composeCc),
             subject: composeSubject.trimmingCharacters(in: .whitespacesAndNewlines),
             body: draft.trimmingCharacters(in: .whitespacesAndNewlines),
-            inReplyTo: composeInReplyTo,
-            references: composeReferences
+            inReplyTo: replySource?.inReplyTo,
+            references: replySource?.references ?? []
         )
     }
 
@@ -1205,15 +1076,23 @@ final class EmailService {
 
     /// Optimistic local flip, then the server call.
     func markRead(_ message: EmailMessage) {
-        let session = activePollSession()
+        let session = session(.poll)
         guard isDemo || session != nil else { return }
         let key = message.key
         // The badge counts INBOX; a message read in another folder is not
         // in it (or, on Gmail, the next poll settles it).
-        if key.mailbox == "INBOX", messageInMemory(key)?.isUnread ?? message.isUnread {
+        let listed = messagesByMailbox.values.joined().first { $0.key == key }
+        if key.mailbox == "INBOX", listed?.isUnread ?? message.isUnread {
             unreadCount = max(0, unreadCount - 1)
         }
-        updateEverywhere(key) { $0.isUnread = false }
+        for mailbox in messagesByMailbox.keys {
+            if let index = messagesByMailbox[mailbox]?.firstIndex(where: { $0.key == key && $0.isUnread }) {
+                messagesByMailbox[mailbox]?[index].isUnread = false
+            }
+        }
+        if openMessage?.key == key {
+            openMessage?.isUnread = false
+        }
         guard let session else { return }
         Task {
             // Failure is fine: the next poll reconciles the flag.
@@ -1230,25 +1109,19 @@ final class EmailService {
         refreshTask?.cancel()
         refreshTask = nil
         dropSessions()
-        parked = ParkedState(
-            config: config,
-            connection: connection,
-            unreadCount: unreadCount,
-            selectedMailbox: selectedMailbox,
-            availableMailboxes: availableMailboxes,
-            messagesByMailbox: messagesByMailbox,
-            refreshedAt: refreshedAt,
-            specialFolders: specialFolders,
-            isGmail: isGmail,
-            openMessage: openMessage
-        )
-        isDemo = true
+        restoreAccount = {
+            [weak self, config, connection, unreadCount, selectedMailbox, messagesByMailbox, specialFolders, openMessage] in
+            self?.config = config
+            self?.connection = connection
+            self?.unreadCount = unreadCount
+            self?.selectedMailbox = selectedMailbox
+            self?.messagesByMailbox = messagesByMailbox
+            self?.specialFolders = specialFolders
+            self?.openMessage = openMessage
+        }
         config = account
         specialFolders = folders
-        isGmail = true
         messagesByMailbox = lists
-        refreshedAt = [:]
-        availableMailboxes = Mailbox.allCases
         selectedMailbox = .primary
         unreadCount = (lists[.primary] ?? []).filter(\.isUnread).count
         openMessage = nil
@@ -1262,23 +1135,13 @@ final class EmailService {
 
     /// Brings the real account back exactly as it was, then refreshes it.
     func exitDemo() {
-        guard isDemo, let parked else { return }
-        isDemo = false
-        self.parked = nil
-        config = parked.config
-        specialFolders = parked.specialFolders
-        isGmail = parked.isGmail
-        messagesByMailbox = parked.messagesByMailbox
-        refreshedAt = parked.refreshedAt
-        availableMailboxes = parked.availableMailboxes
-        selectedMailbox = parked.selectedMailbox
-        unreadCount = parked.unreadCount
-        openMessage = parked.openMessage
+        guard let restoreAccount else { return }
+        self.restoreAccount = nil
+        restoreAccount()
         isSearchOpen = false
         clearSearch()
         // `sendError` is always nil here: a demo send cannot fail.
         discardCompose()
-        connection = parked.connection
         log.info("demo off")
         if config != nil {
             refresh()
@@ -1291,10 +1154,8 @@ final class EmailService {
         isSearching = true
         let needle = query.lowercased()
         let hits = cachedMessages.filter { message in
-            message.subject.lowercased().contains(needle)
-                || message.fromName.lowercased().contains(needle)
-                || message.fromAddress.lowercased().contains(needle)
-                || (message.bodyPlain?.lowercased().contains(needle) ?? false)
+            [message.subject, message.fromName, message.fromAddress, message.bodyPlain ?? ""]
+                .contains { $0.lowercased().contains(needle) }
         }
         Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(350))
