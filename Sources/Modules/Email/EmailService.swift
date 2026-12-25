@@ -886,7 +886,9 @@ final class EmailService {
     }
 
     private func store(_ body: PackedBody, key: MessageKey) {
-        bodies[key] = body
+        // A letter of an account replaced meanwhile is in no list, and its
+        // key may come back as another letter's.
+        if messagesByMailbox.values.joined().contains(where: { $0.key == key }) { bodies[key] = body }
         if openMessage?.key == key {
             openMessage?.fill(with: body.body)
         }

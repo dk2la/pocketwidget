@@ -389,6 +389,7 @@ struct MetricStatCard: View {
                     .contentTransition(.numericText())
                     .foregroundStyle(Theme.textPrimary)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.6)
                 MetricCurve(
                     series: gauge.series(history)[0], top: gauge.chartTop(history: history, now: now),
                     fade: (0.3, 0), line: StrokeStyle(lineWidth: 1.4)

@@ -38,6 +38,9 @@ struct EmailModuleView: View {
     var speech: SpeechCaptureService
     var avatars: SenderAvatarStore
 
+    /// Letters of this day show their time, older ones their date.
+    @State private var today = Date.now
+
     var body: some View {
         if service.needsSetup {
             if service.setup.isActive {
@@ -113,6 +116,10 @@ struct EmailModuleView: View {
             }
             statusFooter
         }
+        .onAppear { today = .now }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in
+            today = .now
+        }
     }
 
     /// Gmail-like sections as a row of equal tiles, icon over the name.
@@ -173,7 +180,7 @@ struct EmailModuleView: View {
                 MailRow(
                     message: message,
                     isSent: service.isSentMessage(message),
-                    time: MailTime.string(from: message.date),
+                    time: MailTime.string(from: message.date, today: today),
                     isLast: message.id == messages.last?.id,
                     service: service,
                     avatars: avatars
@@ -293,8 +300,8 @@ private enum MailTime {
     private static let timeOfDay = formatter("HH:mm")
     private static let day = formatter("d MMM")
 
-    static func string(from date: Date) -> String {
-        (Calendar.current.isDateInToday(date) ? timeOfDay : day).string(from: date)
+    static func string(from date: Date, today: Date = .now) -> String {
+        (Calendar.current.isDate(date, inSameDayAs: today) ? timeOfDay : day).string(from: date)
     }
 
     /// Kept for the app's life, so it follows a change of region or time
