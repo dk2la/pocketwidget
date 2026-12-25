@@ -302,3 +302,25 @@ struct AvatarStack: View {
             .overlay(Circle().stroke(Color.black.opacity(0.5), lineWidth: 2))
     }
 }
+
+// MARK: - Delete asks first
+
+extension Binding {
+    /// One click on Delete: the first arms it, the second runs `delete`.
+    @MainActor
+    func confirmDelete<ID: Equatable>(of id: ID, _ delete: () -> Void) where Value == ID? {
+        let confirmed = wrappedValue == id
+        wrappedValue = confirmed ? nil : id
+        if confirmed { delete() }
+    }
+}
+
+extension View {
+    /// Takes back a Delete that got no second click for three seconds.
+    func disarmsDelete(_ armedID: Binding<(some Equatable & Sendable)?>) -> some View {
+        task(id: armedID.wrappedValue) {
+            guard armedID.wrappedValue != nil, (try? await Task.sleep(for: .seconds(3))) != nil else { return }
+            armedID.wrappedValue = nil
+        }
+    }
+}

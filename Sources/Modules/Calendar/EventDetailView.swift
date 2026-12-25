@@ -10,8 +10,7 @@ struct EventDetailView: View {
     let event: CalendarEvent
 
     /// Delete asks twice: the first click arms the button for 3 s.
-    @State private var confirmingDelete = false
-    @State private var confirmTask: Task<Void, Never>?
+    @State private var armedID: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -42,7 +41,7 @@ struct EventDetailView: View {
             actions
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .onDisappear { confirmTask?.cancel() }
+        .disarmsDelete($armedID)
     }
 
     // MARK: - Sections
@@ -172,7 +171,8 @@ struct EventDetailView: View {
     )
 
     private var actions: some View {
-        HStack(spacing: 8) {
+        let confirming = armedID == event.id
+        return HStack(spacing: 8) {
             if event.isEditable {
                 GlassCapsuleButton(label: L10n.t(.calEdit), systemName: "pencil") {
                     service.startEditing(event)
@@ -184,14 +184,17 @@ struct EventDetailView: View {
             Spacer(minLength: 0)
             if event.isEditable {
                 GlassCapsuleButton(
-                    label: confirmingDelete ? L10n.t(.calConfirmDelete) : L10n.t(.calDelete),
+                    label: L10n.t(confirming ? .calConfirmDelete : .calDelete),
                     systemName: "trash",
-                    tint: Theme.critical,
-                    action: deleteTapped
-                )
+                    tint: Theme.critical
+                ) {
+                    $armedID.confirmDelete(of: event.id) {
+                        Task { await service.attempt { try await service.delete(event) } }
+                    }
+                }
             }
         }
-        .animation(Theme.stateSpring, value: confirmingDelete)
+        .animation(Theme.stateSpring, value: confirming)
     }
 
     // MARK: - Helpers
@@ -224,25 +227,6 @@ struct EventDetailView: View {
         let query = location.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? location
         guard let url = URL(string: "maps://?q=\(query)") else { return }
         NSWorkspace.shared.open(url)
-    }
-
-    private func deleteTapped() {
-        guard confirmingDelete else {
-            confirmingDelete = true
-            confirmTask?.cancel()
-            confirmTask = Task {
-                try? await Task.sleep(for: .seconds(3))
-                guard !Task.isCancelled else { return }
-                confirmingDelete = false
-            }
-            return
-        }
-        confirmTask?.cancel()
-        confirmingDelete = false
-        let event = event
-        Task {
-            await service.attempt { try await service.delete(event) }
-        }
     }
 
     private static let timeFormatter = DateFormatter(template: "jmm")

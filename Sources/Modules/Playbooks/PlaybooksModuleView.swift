@@ -450,23 +450,3 @@ struct PlaybookTrashButton: View {
         .accessibilityLabel(L10n.t(confirming ? .calConfirmDelete : .calDelete))
     }
 }
-
-extension Binding where Value == UUID? {
-    /// One click on Delete: the first arms it, the second runs `delete`.
-    @MainActor
-    func confirmDelete(of id: UUID, _ delete: () -> Void) {
-        let confirmed = wrappedValue == id
-        wrappedValue = confirmed ? nil : id
-        if confirmed { delete() }
-    }
-}
-
-extension View {
-    /// Takes back a Delete that got no second click for three seconds.
-    func disarmsDelete(_ armedID: Binding<UUID?>) -> some View {
-        task(id: armedID.wrappedValue) {
-            guard armedID.wrappedValue != nil, (try? await Task.sleep(for: .seconds(3))) != nil else { return }
-            armedID.wrappedValue = nil
-        }
-    }
-}

@@ -504,34 +504,6 @@ private extension View {
     }
 }
 
-extension View {
-    /// Keeps the open panel from closing by itself while `active`, for as
-    /// long as this view is on screen.
-    func holdsPanel(while active: Bool) -> some View {
-        modifier(PanelHolder(active: active))
-    }
-}
-
-private struct PanelHolder: ViewModifier {
-    let active: Bool
-    /// Begin and end must pair up even when the view goes away in the same
-    /// update that ends `active`.
-    @State private var isHolding = false
-
-    func body(content: Content) -> some View {
-        content
-            .onAppear { hold(active) }
-            .onChange(of: active) { _, active in hold(active) }
-            .onDisappear { hold(false) }
-    }
-
-    private func hold(_ hold: Bool) {
-        guard hold != isHolding else { return }
-        isHolding = hold
-        if hold { PanelHold.shared.begin() } else { PanelHold.shared.end() }
-    }
-}
-
 /// Multi-select app picker: search, source filter chips, the list with
 /// chosen apps floated to the top, and a bundle-ID escape hatch for
 /// anything Spotlight cannot see.

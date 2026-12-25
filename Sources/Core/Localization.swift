@@ -344,7 +344,6 @@ struct L10nKey: Sendable {
     static let mailChangeAccount = L10nKey(row: ["Change", "Изменить", "Modifier", "Cambiar", "更改", "Alterar", "Ändern", "Modifica", "変更", "변경"])
 
     // Playbooks
-    static let playNew = L10nKey(row: ["+ new", "+ новый", "+ nouveau", "+ nuevo", "+ 新建", "+ novo", "+ neu", "+ nuovo", "+ 新規", "+ 새로 만들기"])
     static let playEmpty = L10nKey(row: ["empty", "пустой", "vide", "vacío", "空", "vazio", "leer", "vuoto", "空", "비어 있음"])
     static let playApps = L10nKey(row: ["%d apps", "%d прил.", "%d apps", "%d apps", "%d 个应用", "%d apps", "%d Apps", "%d app", "%d個のApp", "앱 %d개"])
     static let playCloseRest = L10nKey(row: ["closes others", "закрывает прочие", "ferme le reste", "cierra el resto", "关闭其他", "fecha o resto", "schließt andere", "chiude il resto", "他を閉じる", "다른 앱 닫기"])
