@@ -56,7 +56,7 @@ struct ClipboardModuleView: View {
                         .lineLimit(1)
                         .foregroundStyle(Theme.textTertiary)
                 }
-                Text(entry.text.trimmingCharacters(in: .whitespacesAndNewlines))
+                Text(Self.start(of: entry))
                     .font(Theme.bodyFont)
                     .lineSpacing(3)
                     .lineLimit(3)
@@ -94,7 +94,7 @@ struct ClipboardModuleView: View {
             HStack(alignment: .center, spacing: 12) {
                 IconTile(systemName: Self.isLink(entry) ? "link" : "text.alignleft")
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(entry.text.replacingOccurrences(of: "\n", with: " "))
+                    Text(Self.start(of: entry).replacingOccurrences(of: "\n", with: " "))
                         .font(Theme.bodyFont)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -131,6 +131,12 @@ struct ClipboardModuleView: View {
             try? await Task.sleep(for: .seconds(1))
             if copiedID == entry.id { copiedID = nil }
         }
+    }
+
+    /// More than the lines shown can hold; an entry runs to 10 000 characters
+    /// and all of them would be laid out.
+    private static func start(of entry: ClipboardStore.Entry) -> String {
+        String(entry.text.prefix(1_000))
     }
 
     private static func age(of entry: ClipboardStore.Entry) -> String {

@@ -1,44 +1,29 @@
 import SwiftUI
 
-/// The cloth color of one parked file, from its name — stable between
+/// The cloth color of each parked file, from its name — stable between
 /// launches. It marks the file's row in the list.
-struct ShelfBook {
-    let red: Double, green: Double, blue: Double
-
-    /// Index into the cloth palette.
-    let cloth: Int
-
-    /// `avoiding` is the cloth of the row above: neighbours never share a
-    /// color.
-    init(url: URL, avoiding neighbour: Int? = nil) {
-        var index = Self.stableHash(url.lastPathComponent) / 7 % Self.cloths.count
-        if index == neighbour { index = (index + 3) % Self.cloths.count }
-        cloth = index
-        (red, green, blue) = Self.cloths[index]
-    }
-
-    var color: Color { Color(red: red, green: green, blue: blue) }
-
-    private static let cloths: [(Double, Double, Double)] = [
-        (0.80, 0.31, 0.28), // red
-        (0.90, 0.62, 0.22), // amber
-        (0.33, 0.62, 0.42), // green
-        (0.30, 0.50, 0.85), // blue
-        (0.56, 0.42, 0.80), // violet
-        (0.25, 0.62, 0.66), // teal
-        (0.84, 0.79, 0.67), // cream
+enum ShelfBook {
+    private static let cloths = [
+        Color(red: 0.80, green: 0.31, blue: 0.28), // red
+        Color(red: 0.90, green: 0.62, blue: 0.22), // amber
+        Color(red: 0.33, green: 0.62, blue: 0.42), // green
+        Color(red: 0.30, green: 0.50, blue: 0.85), // blue
+        Color(red: 0.56, green: 0.42, blue: 0.80), // violet
+        Color(red: 0.25, green: 0.62, blue: 0.66), // teal
+        Color(red: 0.84, green: 0.79, blue: 0.67), // cream
     ]
 
-    /// The colors of a shelf in order, keyed by item.
-    static func row(for items: [ShelfStore.Item]) -> [UUID: ShelfBook] {
-        var books: [UUID: ShelfBook] = [:]
+    /// Keyed by item; neighbours never share a color.
+    static func colors(for items: [ShelfStore.Item]) -> [UUID: Color] {
+        var colors: [UUID: Color] = [:]
         var previous: Int?
         for item in items {
-            let book = ShelfBook(url: item.url, avoiding: previous)
-            books[item.id] = book
-            previous = book.cloth
+            var index = stableHash(item.name) / 7 % cloths.count
+            if index == previous { index = (index + 3) % cloths.count }
+            colors[item.id] = cloths[index]
+            previous = index
         }
-        return books
+        return colors
     }
 
     /// `hashValue` is seeded per launch; rows must keep their color.

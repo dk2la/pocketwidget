@@ -109,12 +109,12 @@ struct ShelfModuleView: View {
 
     /// Every file, and "Add file" as the last row of the same card.
     private var list: some View {
-        let books = ShelfBook.row(for: shelf.items)
+        let colors = ShelfBook.colors(for: shelf.items)
         return VStack(alignment: .leading, spacing: 8) {
             SectionHeader(title: L10n.t(.shelfSection), trailing: "\(shelf.items.count)")
             GroupedCard {
                 ForEach(shelf.items) { item in
-                    itemRow(item, book: books[item.id])
+                    itemRow(item, color: colors[item.id])
                 }
                 ShelfAddFileRow(shelf: shelf) { showNewest() }
             }
@@ -126,12 +126,12 @@ struct ShelfModuleView: View {
         }
     }
 
-    private func itemRow(_ item: ShelfStore.Item, book: ShelfBook?) -> some View {
+    private func itemRow(_ item: ShelfStore.Item, color: Color?) -> some View {
         let isPicked = item.id == focus?.id
         return HStack(spacing: 12) {
             // The file's own color, so a row is easy to find again.
             RoundedRectangle(cornerRadius: 1.5)
-                .fill(book?.color ?? Theme.segmentOn)
+                .fill(color ?? Theme.segmentOn)
                 .frame(width: 3, height: 30)
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.name)

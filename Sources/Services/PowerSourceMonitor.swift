@@ -12,23 +12,17 @@ final class PowerSourceMonitor {
 
     @ObservationIgnored var onEvent: ((LiveEvent) -> Void)?
 
-    @ObservationIgnored private var runLoopSource: CFRunLoopSource?
     @ObservationIgnored private var wasOnAC: Bool?
 
     init() {
-        PowerSourceMonitorRegistry.shared = self
-
-        // IOKit takes a plain C function pointer, so the callback reaches the
-        // instance through the MainActor registry.
-        let callback: IOPowerSourceCallbackType = { _ in
-            MainActor.assumeIsolated {
-                PowerSourceMonitorRegistry.shared?.powerSourcesDidChange()
-            }
-        }
-        if let source = IOPSNotificationCreateRunLoopSource(callback, nil)?.takeRetainedValue() {
-            CFRunLoopAddSource(CFRunLoopGetMain(), source, .defaultMode)
-            runLoopSource = source
-        }
+        // IOKit takes a plain C function pointer, so the callback gets the
+        // instance back from its context. The monitor lives as long as the app.
+        let source = IOPSNotificationCreateRunLoopSource({ context in
+            guard let context else { return }
+            let monitor = Unmanaged<PowerSourceMonitor>.fromOpaque(context).takeUnretainedValue()
+            MainActor.assumeIsolated { monitor.powerSourcesDidChange() }
+        }, Unmanaged.passUnretained(self).toOpaque())?.takeRetainedValue()
+        if let source { CFRunLoopAddSource(CFRunLoopGetMain(), source, .defaultMode) }
 
         if let (onAC, percent) = currentPowerState() {
             wasOnAC = onAC
@@ -83,10 +77,4 @@ final class PowerSourceMonitor {
         }
         return nil
     }
-}
-
-/// Bridge between the C callback and the MainActor monitor instance.
-@MainActor
-enum PowerSourceMonitorRegistry {
-    static weak var shared: PowerSourceMonitor?
 }

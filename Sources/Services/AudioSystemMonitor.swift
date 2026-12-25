@@ -36,25 +36,16 @@ final class AudioSystemMonitor {
 
     /// Stored so the exact same block can be detached from the previous
     /// device when the default output changes.
-    @ObservationIgnored private let volumeListener: AudioObjectPropertyListenerBlock = { _, _ in
-        MainActor.assumeIsolated {
-            AudioSystemMonitorRegistry.shared?.volumeDidChange()
-        }
-    }
-    @ObservationIgnored private let deviceListener: AudioObjectPropertyListenerBlock = { _, _ in
-        MainActor.assumeIsolated {
-            AudioSystemMonitorRegistry.shared?.defaultDeviceDidChange()
-        }
+    @ObservationIgnored private lazy var volumeListener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+        MainActor.assumeIsolated { self?.volumeDidChange() }
     }
 
     init() {
-        AudioSystemMonitorRegistry.shared = self
         AudioObjectAddPropertyListenerBlock(
-            AudioObjectID(kAudioObjectSystemObject),
-            &defaultOutputAddress,
-            .main,
-            deviceListener
-        )
+            AudioObjectID(kAudioObjectSystemObject), &defaultOutputAddress, .main
+        ) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.defaultDeviceDidChange() }
+        }
         defaultDeviceDidChange()
     }
 
@@ -120,7 +111,7 @@ final class AudioSystemMonitor {
         var size = UInt32(MemoryLayout<Float32>.size)
         guard AudioObjectGetPropertyData(deviceID, &volumeAddress, 0, nil, &size, &level) == noErr
         else { return }
-        volume = Double(level)
+        if volume != Double(level) { volume = Double(level) }
     }
 
     /// Sets the system output volume (0...1). The property listener fires
@@ -160,10 +151,4 @@ final class AudioSystemMonitor {
         guard AudioObjectGetPropertyData(id, &address, 0, nil, &size, &name) == noErr else { return nil }
         return name?.takeRetainedValue() as String?
     }
-}
-
-/// Bridge between non-isolated CoreAudio callbacks and the MainActor monitor.
-@MainActor
-enum AudioSystemMonitorRegistry {
-    static weak var shared: AudioSystemMonitor?
 }
