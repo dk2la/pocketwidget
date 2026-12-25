@@ -287,7 +287,8 @@ final class WidgetWindowController: NSObject {
 
     /// One look at the cursor, and when to look next: often only while it
     /// is on its way out. Crossings report themselves; the slow look finds
-    /// one macOS did not report (another window lay over the edge).
+    /// one macOS did not report (another window lay over the edge, or a
+    /// button was held).
     private func checkMouse() {
         guard var watch = mouseWatch else { return }
         var next = Self.mouseRestingPoll
@@ -320,7 +321,7 @@ final class WidgetWindowController: NSObject {
         }
     }
 
-    private static let mouseRestingPoll: Duration = .seconds(1)
+    private static let mouseRestingPoll: Duration = .milliseconds(300)
     private static let mouseLeavePoll: Duration = .milliseconds(100)
     private static let mouseLeaveGrace: Duration = .milliseconds(400)
     /// Slack around the window, so the cursor riding its edge still counts.

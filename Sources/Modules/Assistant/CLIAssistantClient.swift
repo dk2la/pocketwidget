@@ -322,7 +322,10 @@ struct CLIAssistantClient: Sendable {
         finished.enter()
         let isLate = OSAllocatedUnfairLock(initialState: false)
         let queue = DispatchQueue.global(qos: .userInitiated)
-        let stop = DispatchWorkItem {
+        // Wall time: a Mac that slept through the limit has waited it out.
+        let stop = DispatchSource.makeTimerSource(queue: queue)
+        stop.schedule(wallDeadline: .now() + timeLimit)
+        stop.setEventHandler {
             isLate.withLock { $0 = true }
             process.terminate()
             // A child that ignores SIGTERM keeps its pipes open and this
@@ -331,7 +334,7 @@ struct CLIAssistantClient: Sendable {
                 kill(process.processIdentifier, SIGKILL)
             }
         }
-        queue.asyncAfter(deadline: .now() + timeLimit, execute: stop)
+        stop.resume()
         // Drain both pipes before waiting, and drain them at the same time:
         // a full pipe buffer (64 KB) blocks the child, and reading stdout to
         // EOF first would never return for a child stuck writing to stderr.

@@ -103,13 +103,13 @@ final class AppSettings {
 
     /// Size of the widget's module panel, each axis dragged by its own grip.
     private(set) var modulePanelSize: CGSize {
-        didSet { persist(modulePanelSize, Self.modulePanelKeys) }
+        didSet { persist(modulePanelSize, over: oldValue, Self.modulePanelKeys) }
     }
 
     /// Size of the Settings module's panel, dragged by the same grips as
     /// the module panel but stored apart from it (720×520 at first).
     private(set) var settingsPanelSize: CGSize {
-        didSet { persist(settingsPanelSize, Self.settingsPanelKeys) }
+        didSet { persist(settingsPanelSize, over: oldValue, Self.settingsPanelKeys) }
     }
 
     private(set) var enabledTabs: Set<ModuleTab> {
@@ -146,9 +146,12 @@ final class AppSettings {
         notifyChange()
     }
 
-    private func persist(_ size: CGSize, _ keys: SizeKeys) {
-        defaults.set(Double(size.width), forKey: keys.width)
-        persist(Double(size.height), keys.height)
+    /// Writes only the side that changed: the other may be stored larger than
+    /// this display has room for, and comes back on one that has.
+    private func persist(_ size: CGSize, over old: CGSize, _ keys: SizeKeys) {
+        if size.width != old.width { defaults.set(Double(size.width), forKey: keys.width) }
+        if size.height != old.height { defaults.set(Double(size.height), forKey: keys.height) }
+        notifyChange()
     }
 
     private typealias SizeKeys = (width: String, height: String)
