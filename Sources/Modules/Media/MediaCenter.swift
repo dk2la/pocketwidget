@@ -1,5 +1,4 @@
 import AppKit
-import CoreImage
 import Observation
 import OSLog
 import SwiftUI
@@ -649,31 +648,24 @@ extension MediaCenter {
 }
 
 extension NSImage {
-    /// 1x1 CIAreaAverage reduction — cheap enough to run on artwork changes.
+    /// Mean of the raw pixel values. Core Image has a filter for it, but
+    /// then keeps a Metal device and its caches in memory for good.
     var averageColor: Color? {
-        guard let tiff = tiffRepresentation,
-              let ciImage = CIImage(data: tiff),
-              let filter = CIFilter(name: "CIAreaAverage", parameters: [
-                  kCIInputImageKey: ciImage,
-                  kCIInputExtentKey: CIVector(cgRect: ciImage.extent),
-              ]),
-              let output = filter.outputImage
-        else { return nil }
-
-        var bitmap = [UInt8](repeating: 0, count: 4)
-        let context = CIContext(options: [.workingColorSpace: NSNull()])
-        context.render(
-            output,
-            toBitmap: &bitmap,
-            rowBytes: 4,
-            bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
-            format: .RGBA8,
-            colorSpace: nil
-        )
-        return Color(
-            red: Double(bitmap[0]) / 255,
-            green: Double(bitmap[1]) / 255,
-            blue: Double(bitmap[2]) / 255
-        )
+        guard let image = cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        let side = 64
+        let own = image.colorSpace.flatMap { $0.model == .rgb ? $0 : nil }
+        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        guard let context = CGContext(
+            data: &pixels, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+            space: own ?? CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+        let mean = (0..<3).map { channel in
+            let sum = stride(from: channel, to: pixels.count, by: 4).reduce(0) { $0 + Int(pixels[$1]) }
+            return Double(sum) / Double(side * side * 255)
+        }
+        return Color(red: mean[0], green: mean[1], blue: mean[2])
     }
 }
