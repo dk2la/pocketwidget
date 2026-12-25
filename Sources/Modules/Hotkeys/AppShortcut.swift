@@ -12,13 +12,8 @@ struct KeyStroke: Codable, Hashable, Sendable {
 
     /// Key caps in the system's order: ⌃ ⌥ ⇧ ⌘, then the key.
     @MainActor var keyCaps: [String] {
-        // KeyCombo already knows the modifier order and the layout lookup;
-        // a named key just replaces the looked-up one.
-        var caps = KeyCombo(keyCode: keyCode ?? 0, modifiers: modifiers).keyCaps
-        if let label {
-            caps[caps.count - 1] = label
-        }
-        return caps
+        guard let label else { return KeyCombo(keyCode: keyCode ?? 0, modifiers: modifiers).keyCaps }
+        return KeyCombo.modifierCaps(modifiers) + [label]
     }
 }
 

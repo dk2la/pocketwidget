@@ -11,13 +11,11 @@ enum WebClientBridge {
 
     static let maxTitleLength = 120
     static let maxBodyLength = 400
-    static let maxTagLength = 120
 
     /// A notification the page raised.
     struct Notification: Equatable, Sendable {
         var title: String
         var body: String
-        var tag: String
     }
 
     /// Reads a message body as the script posts it. The page is third-party
@@ -25,15 +23,10 @@ enum WebClientBridge {
     /// some text is dropped, and the text is capped.
     static func decode(_ message: Any) -> Notification? {
         guard let fields = message as? [String: Any], fields["kind"] as? String == "notification" else { return nil }
-        guard let title = text(fields["title"]), let body = text(fields["body"]), let tag = text(fields["tag"]) else {
+        guard let title = text(fields["title"]), let body = text(fields["body"]), !title.isEmpty || !body.isEmpty else {
             return nil
         }
-        guard !title.isEmpty || !body.isEmpty else { return nil }
-        return Notification(
-            title: String(title.prefix(maxTitleLength)),
-            body: String(body.prefix(maxBodyLength)),
-            tag: String(tag.prefix(maxTagLength))
-        )
+        return Notification(title: String(title.prefix(maxTitleLength)), body: String(body.prefix(maxBodyLength)))
     }
 
     /// Reads an app badge the page set (Telegram's unread count). Nil for
@@ -73,8 +66,7 @@ enum WebClientBridge {
           window.webkit.messageHandlers.HANDLER.postMessage({
             kind: 'notification',
             title: text(title),
-            body: text(options.body),
-            tag: text(options.tag)
+            body: text(options.body)
           });
         } catch (error) {}
       };

@@ -42,11 +42,7 @@ enum WebClientNavigation {
 enum WebClientUserAgent {
     /// Appended to WebKit's own user agent (`applicationNameForUserAgent`),
     /// so the platform and engine parts stay what the system really runs.
-    static var applicationName: String {
-        applicationName(macOSMajor: ProcessInfo.processInfo.operatingSystemVersion.majorVersion)
-    }
-
-    /// The name `profile`'s page gets, raised to the Safari it requires.
+    /// Raised to the Safari `profile`'s page requires.
     static func applicationName(for profile: WebClientProfile) -> String {
         let major = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
         return applicationName(macOSMajor: major, minimumSafari: profile.minimumSafari)

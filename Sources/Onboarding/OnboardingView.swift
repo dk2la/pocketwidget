@@ -78,9 +78,7 @@ struct OnboardingView: View {
         .clipShape(shape)
         .overlay(shape.strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
         .overlay(alignment: .topTrailing) {
-            GlassCloseButton {
-                onClose()
-            }
+            GlassCloseButton(action: onClose)
             .keyboardShortcut(.cancelAction)
             .padding(12)
         }
@@ -109,21 +107,11 @@ struct OnboardingView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .id(step)
-            .transition(Self.copySwap)
+            .transition(.tourSwap(.offset(y: 6), .easeOut(duration: 0.3).delay(0.1)))
         }
         .opacity(appeared ? 1 : 0)
         .offset(y: appeared || Theme.reduceMotion ? 0 : 8)
         .animation(Theme.stateSpring.delay(0.3), value: appeared)
-    }
-
-    private static var copySwap: AnyTransition {
-        Theme.reduceMotion
-            ? .opacity
-            : .asymmetric(
-                insertion: .opacity.combined(with: .offset(y: 6))
-                    .animation(.easeOut(duration: 0.3).delay(0.1)),
-                removal: .opacity.animation(.easeOut(duration: 0.12))
-            )
     }
 
     // MARK: - Footer
@@ -233,30 +221,18 @@ private struct OnboardingAction: View {
         case .calendar:
             calendarAction
         case .mail:
-            if let config = services.emailService.config {
-                StatusChip(text: config.email)
-            } else {
-                PillButton(L10n.t(.obConnect), systemName: "at", size: .small) {
-                    // Setup lives in the module: open it on the sign-in
-                    // choice, the same setup Settings shows.
-                    services.emailService.beginSetup()
-                    NotificationCenter.default.post(
-                        name: .pocketShowModule,
-                        object: nil,
-                        userInfo: ["tab": ModuleTab.email.rawValue]
-                    )
-                }
+            status(services.emailService.config?.email, or: L10n.t(.obConnect), icon: "at") {
+                // Setup lives in the module: open it on the sign-in
+                // choice, the same setup Settings shows.
+                services.emailService.beginSetup()
+                requestModule(.email)
             }
         case .playbooks:
             HStack(spacing: 8) {
                 // Playbooks arrange windows, which takes Accessibility.
-                if accessibilityTrusted {
-                    StatusChip(text: L10n.t(.obAccessGranted))
-                } else {
-                    PillButton(L10n.t(.obAllowAccess), systemName: "macwindow", size: .small) {
-                        WindowLayoutService.requestAccess {
-                            accessibilityTrusted = true
-                        }
+                status(accessibilityTrusted ? L10n.t(.obAccessGranted) : nil, or: L10n.t(.obAllowAccess), icon: "macwindow") {
+                    WindowLayoutService.requestAccess {
+                        accessibilityTrusted = true
                     }
                 }
                 PillButton(L10n.t(.playAdd), systemName: "plus", size: .small) {
@@ -266,17 +242,9 @@ private struct OnboardingAction: View {
         case .notes:
             notesFolder
         case .assistant:
-            if let config = services.assistantService.config {
-                StatusChip(text: config.provider.title)
-            } else {
-                PillButton(L10n.t(.obConnect), systemName: "sparkles", size: .small) {
-                    // Setup lives in the module: open it on the chooser.
-                    NotificationCenter.default.post(
-                        name: .pocketShowModule,
-                        object: nil,
-                        userInfo: ["tab": ModuleTab.assistant.rawValue]
-                    )
-                }
+            status(services.assistantService.config?.provider.title, or: L10n.t(.obConnect), icon: "sparkles") {
+                // Setup lives in the module: open it on the chooser.
+                requestModule(.assistant)
             }
         case .welcome, .ready:
             EmptyView()
@@ -297,35 +265,46 @@ private struct OnboardingAction: View {
     }
 
     /// The system permission's state or button.
-    @ViewBuilder
     private var calendarStatus: some View {
         let calendar = services.calendarService
-        if calendar.systemCalendarsNeedPermission {
-            if calendar.systemPermissionRefused {
-                PillButton(L10n.t(.obOpenPrivacy), systemName: "lock", size: .small) {
-                    PermissionGuide.shared.show(.calendars) {
-                        Task { await calendar.requestAccess() }
-                    }
-                }
-            } else {
-                PillButton(L10n.t(.calSetAllowAccess), systemName: "calendar", size: .small) {
+        let refused = calendar.systemPermissionRefused
+        return status(
+            calendar.systemCalendarsNeedPermission ? nil : L10n.t(.obAccessGranted),
+            or: refused ? L10n.t(.obOpenPrivacy) : L10n.t(.calSetAllowAccess),
+            icon: refused ? "lock" : "calendar"
+        ) {
+            if refused {
+                PermissionGuide.shared.show(.calendars) {
                     Task { await calendar.requestAccess() }
                 }
+            } else {
+                Task { await calendar.requestAccess() }
             }
+        }
+    }
+
+    /// What is already connected, or the button that gets there.
+    @ViewBuilder
+    private func status(
+        _ done: String?,
+        or title: String,
+        icon: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        if let done {
+            StatusChip(text: done)
         } else {
-            StatusChip(text: L10n.t(.obAccessGranted))
+            PillButton(title, systemName: icon, size: .small, action: action)
         }
     }
 
     private var notesFolder: some View {
-        let path = services.notesStore.folderURL.path
-            .replacingOccurrences(of: NSHomeDirectory(), with: "~")
-        return HStack(spacing: 10) {
+        HStack(spacing: 10) {
             HStack(spacing: 7) {
                 Image(systemName: "folder.fill")
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(Theme.textTertiary)
-                Text(path)
+                Text((services.notesStore.folderURL.path as NSString).abbreviatingWithTildeInPath)
                     .font(Theme.readoutSFont)
                     .foregroundStyle(Theme.textSecondary)
                     .lineLimit(1)

@@ -22,12 +22,6 @@ struct WebClientWebContent: View {
             }
             backgroundRow
         }
-        .onAppear {
-            wireActivity()
-        }
-        // The connection appears (and is replaced by a fresh page after an
-        // unload) with state changes.
-        .onChange(of: state) { wireActivity() }
     }
 
     private var state: ChatConnectionState { service.connectionState(of: account.id) }
@@ -39,13 +33,6 @@ struct WebClientWebContent: View {
     /// The account as it is now — the switch changes it.
     private var current: ChatAccount {
         service.accounts.first { $0.id == account.id } ?? account
-    }
-
-    /// Clicks and keys in the page count as activity, so a page the user
-    /// works in is never taken for idle.
-    private func wireActivity() {
-        let id = account.id
-        connection?.onUserActivity = { [weak service] in service?.noteWebActivity(accountID: id) }
     }
 
     // MARK: Page
@@ -70,7 +57,7 @@ struct WebClientWebContent: View {
     private var placeholder: some View {
         if case .failed(let message) = state {
             ModuleEmptyScreen(label: WebClientStrings.loadFailed(account.messenger), sublabel: message.isEmpty ? nil : message) {
-                PillButton(WebClientStrings.tryAgain, systemName: "arrow.clockwise", size: .small) {
+                PillButton(L10n.t(.licTryAgain), systemName: "arrow.clockwise", size: .small) {
                     connection?.retry()
                 }
             }

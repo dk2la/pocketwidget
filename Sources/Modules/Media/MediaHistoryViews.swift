@@ -83,15 +83,9 @@ private struct OnRepeatCard: View {
             Button {
                 media.replay(entry)
             } label: {
-                Image(systemName: "play.fill")
-                    .font(Theme.iconSmallFont)
-                    .foregroundStyle(Theme.inkOnAccent)
-                    .offset(x: 1)
-                    .frame(width: 38, height: 38)
-                    .background(Circle().fill(tint))
+                PlayDisc(size: 38, color: tint)
                     .shadow(color: tint.opacity(0.5), radius: isHovered ? 10 : 4)
                     .scaleEffect(isHovered ? 1.06 : 1)
-                    .contentShape(Circle())
             }
             .buttonStyle(PressableStyle())
             .help(L10n.t(.mediaPlay))
@@ -129,12 +123,7 @@ private struct RecentCover: View {
                 ZStack {
                     HistoryCover(image: media.history.cover(for: entry), size: Self.side)
                         .scaleEffect(isHovered ? 1.03 : 1)
-                    Image(systemName: "play.fill")
-                        .font(Theme.iconSmallFont)
-                        .foregroundStyle(Theme.inkOnAccent)
-                        .offset(x: 1)
-                        .frame(width: 32, height: 32)
-                        .background(Circle().fill(Color.white))
+                    PlayDisc(size: 32, color: .white)
                         .shadow(color: .black.opacity(0.35), radius: 6)
                         .opacity(isHovered ? 1 : 0)
                         .scaleEffect(isHovered ? 1 : 0.6)
@@ -163,29 +152,15 @@ private struct RecentCover: View {
     }
 }
 
-/// A square cover, or a note on a raised tile when none was saved.
 private struct HistoryCover: View {
     let image: NSImage?
     let size: CGFloat
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Theme.cardRadius * 0.8, style: .continuous)
-        Group {
-            if let image {
-                Image(nsImage: image)
-                    .resizable()
-                    .scaledToFill()
-            } else {
-                ZStack {
-                    Theme.raisedFill
-                    Image(systemName: "music.note")
-                        .font(Theme.iconLargeFont)
-                        .foregroundStyle(Theme.textTertiary)
-                }
-            }
-        }
-        .frame(width: size, height: size)
-        .clipShape(shape)
-        .overlay(shape.stroke(Color.white.opacity(0.08), lineWidth: 1))
+        CoverImage(image: image)
+            .frame(width: size, height: size)
+            .clipShape(shape)
+            .overlay(shape.stroke(Color.white.opacity(0.08), lineWidth: 1))
     }
 }

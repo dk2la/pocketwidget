@@ -31,6 +31,7 @@ final class ChatsService {
     /// Where `back()` returns from the picker or a sign-in opened by "Add…".
     @ObservationIgnored private var screenBeforeAdding: Screen?
 
+    /// Every page in memory, or about to be: the others have no state.
     private var states: [String: ChatConnectionState] = [:]
     private var unread: [String: Int] = [:]
 
@@ -39,7 +40,7 @@ final class ChatsService {
     var isPanelVisible = false {
         didSet {
             guard oldValue != isPanelVisible else { return }
-            noteActivityIfShown()
+            if let account = selectedAccount, screen == .web { lastShown[account.id] = now() }
             if isPanelVisible { loadSelectedIfNeeded() }
         }
     }
@@ -50,10 +51,10 @@ final class ChatsService {
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let makeConnection: ConnectionFactory
     @ObservationIgnored private let now: () -> Date
-    @ObservationIgnored private var connections: [String: any ChatConnection] = [:]
-    @ObservationIgnored private var loaded: Set<String> = []
+    private var connections: [String: any ChatConnection] = [:]
     @ObservationIgnored private var lastShown: [String: Date] = [:]
-    @ObservationIgnored private var inFlight: [UUID: Task<Void, Never>] = [:]
+    /// The last load started. Tests wait for it.
+    @ObservationIgnored private(set) var loadTask: Task<Void, Never>?
     @ObservationIgnored private let log = Logger(subsystem: "com.dk2la.pocket", category: "chats")
 
     private enum Keys {
@@ -87,8 +88,7 @@ final class ChatsService {
 
     /// The second header dropdown: accounts of the messenger on screen.
     var accountsOfSelectedMessenger: [ChatAccount] {
-        guard let messenger = selectedMessenger else { return [] }
-        return accounts.filter { $0.messenger == messenger }
+        accounts.filter { $0.messenger == selectedMessenger }
     }
 
     /// The first header dropdown: messengers with at least one account.
@@ -106,9 +106,6 @@ final class ChatsService {
         connections[accountID]
     }
 
-    /// Whether the account's page is in memory now.
-    func isLoaded(_ accountID: String) -> Bool { loaded.contains(accountID) }
-
     /// What every page last reported in its title. Drives the strip badge.
     var totalUnread: Int { unread.values.reduce(0, +) }
 
@@ -122,48 +119,26 @@ final class ChatsService {
     /// Loads the pages kept for background notifications; called once at
     /// launch. The rest load when they come on screen.
     func start() async {
-        await withTaskGroup(of: Void.self) { group in
-            for account in accounts where account.backgroundNotifications && !loaded.contains(account.id) {
-                loaded.insert(account.id)
-                lastShown[account.id] = now()
-                group.addTask { await self.connect(account) }
-            }
-        }
+        for account in accounts where account.backgroundNotifications { load(account) }
+        await loadTask?.value
     }
 
     /// Applies `WebClientLifecycle` to every loaded page.
     func reviewWebClients() {
-        for id in loaded {
-            guard let account = accounts.first(where: { $0.id == id }) else { continue }
-            if !lifecycle(of: account).keepsLoaded(now: now()) {
-                log.info("unloading idle web client")
-                connections[id]?.disconnect()
-                loaded.remove(id)
-                states[id] = .offline
-            }
+        for account in accounts where states[account.id] != nil && !lifecycle(of: account).keepsLoaded(now: now()) {
+            log.info("unloading idle web client")
+            connections[account.id]?.disconnect()
+            states[account.id] = nil
         }
     }
 
-    func lifecycle(of account: ChatAccount) -> WebClientLifecycle {
+    private func lifecycle(of account: ChatAccount) -> WebClientLifecycle {
         WebClientLifecycle(
             isOnScreen: isShown(account.id),
             isSelected: selectedAccountID == account.id && screen == .web,
             lastShown: lastShown[account.id],
             backgroundNotifications: account.backgroundNotifications
         )
-    }
-
-    /// The user clicked or typed in the page, so it is on screen now.
-    func noteWebActivity(accountID: String) {
-        lastShown[accountID] = now()
-    }
-
-    /// Waits for background work the service started. Tests use it; the app
-    /// never needs to.
-    func settle() async {
-        while let task = inFlight.values.first {
-            await task.value
-        }
     }
 
     // MARK: - Accounts and navigation
@@ -206,11 +181,7 @@ final class ChatsService {
 
     /// Saves a new account and shows its page.
     func add(_ account: ChatAccount) {
-        if let index = accounts.firstIndex(where: { $0.id == account.id }) {
-            accounts[index] = account
-        } else {
-            accounts.append(account)
-        }
+        accounts.append(account)
         saveAccounts()
         show(account.id)
         load(account)
@@ -227,7 +198,6 @@ final class ChatsService {
             await connection.signOut()
         }
         connections[id] = nil
-        loaded.remove(id)
         lastShown[id] = nil
         accounts.removeAll { $0.id == id }
         unread[id] = nil
@@ -246,36 +216,25 @@ final class ChatsService {
         guard let index = accounts.firstIndex(where: { $0.id == accountID }) else { return }
         accounts[index].backgroundNotifications = enabled
         saveAccounts()
-        if enabled, !loaded.contains(accountID) {
+        if enabled {
             load(accounts[index])
-        } else if !enabled {
+        } else {
             reviewWebClients()
         }
     }
 
     /// One level up: an aborted add returns to where it started.
     func back() {
-        switch screen {
-        case .signIn, .picker:
-            guard !accounts.isEmpty else {
-                screen = .picker
-                return
-            }
+        if screen != .web {
             screen = screenBeforeAdding ?? rootScreen
             screenBeforeAdding = nil
-        case .web:
-            break
         }
         // Back from "Add…" onto a page the review freed meanwhile.
         loadSelectedIfNeeded()
     }
 
     var canGoBack: Bool {
-        switch screen {
-        case .signIn: true
-        case .picker: !accounts.isEmpty
-        case .web: false
-        }
+        screen == .picker ? !accounts.isEmpty : screen != .web
     }
 
     /// A notification was clicked: switch messenger and account if needed.
@@ -288,22 +247,20 @@ final class ChatsService {
     /// Marks the page loaded at once, so a second request before the load
     /// starts does not queue another one, and loads it.
     private func load(_ account: ChatAccount) {
-        guard !loaded.contains(account.id) else { return }
-        loaded.insert(account.id)
+        guard states[account.id] == nil else { return }
+        states[account.id] = .connecting
         // Loading counts as shown: the review must not take the page for
         // idle before it even started.
         lastShown[account.id] = now()
-        track { await self.connect(account) }
+        loadTask = Task { await connect(account) }
     }
 
     private func connect(_ account: ChatAccount) async {
         // Unloaded or removed while the load was queued: nothing to load.
-        guard loaded.contains(account.id) else { return }
+        guard states[account.id] != nil else { return }
         let connection = connections[account.id] ?? makeConnection(account)
         connections[account.id] = connection
         connection.onEvent = { [weak self] event in self?.handle(event, accountID: account.id) }
-        lastShown[account.id] = now()
-        states[account.id] = .connecting
         await connection.connect()
     }
 
@@ -337,13 +294,8 @@ final class ChatsService {
         isPanelVisible && selectedAccountID == accountID && screen == .web
     }
 
-    private func noteActivityIfShown() {
-        guard let account = selectedAccount, screen == .web else { return }
-        lastShown[account.id] = now()
-    }
-
     private func loadSelectedIfNeeded() {
-        guard let account = selectedAccount, screen == .web, !loaded.contains(account.id),
+        guard let account = selectedAccount, screen == .web,
               connections[account.id] != nil || isPanelVisible
         else { return }
         load(account)
@@ -362,14 +314,6 @@ final class ChatsService {
     private func saveAccounts() {
         if let data = try? JSONEncoder().encode(accounts) {
             defaults.set(data, forKey: Keys.accounts)
-        }
-    }
-
-    private func track(_ work: @escaping @MainActor () async -> Void) {
-        let id = UUID()
-        inFlight[id] = Task { @MainActor [weak self] in
-            await work()
-            self?.inFlight[id] = nil
         }
     }
 }

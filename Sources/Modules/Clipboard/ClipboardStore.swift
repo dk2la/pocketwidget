@@ -25,7 +25,7 @@ final class ClipboardStore {
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
                 self?.poll()
-                try? await Task.sleep(for: .seconds(1))
+                try? await Task.sleep(for: .seconds(1), tolerance: .milliseconds(100))
             }
         }
     }

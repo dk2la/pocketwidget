@@ -26,7 +26,7 @@ struct TimerModuleView: View {
                             .transition(.opacity)
                     }
                     if !timer.isIdle {
-                        hero
+                        CountdownCard(timer: timer)
                             .transition(.opacity)
                     }
                 }
@@ -41,70 +41,6 @@ struct TimerModuleView: View {
                 ModuleFootnote(systemName: "bell", text: L10n.t(.timerDoneNote))
             }
         }
-    }
-
-    // MARK: - Hero
-
-    private var hero: some View {
-        let isPartway = timer.remaining < timer.duration
-        let state = L10n.t(timer.isRunning ? .focusRunning : .focusReady)
-        return HeroCard {
-            HStack(spacing: 7) {
-                StatusDot(color: timer.isRunning ? Theme.accent : Theme.segmentOff)
-                // Stored lower case ("focus · running"); reads as a sentence.
-                Text(state.prefix(1).uppercased() + state.dropFirst())
-                    .heroCaption()
-                Spacer(minLength: 0)
-                if let endsAt {
-                    Text(endsAt)
-                        .font(Theme.subFont)
-                        .monospacedDigit()
-                        .lineLimit(1)
-                        .foregroundStyle(Theme.textTertiary)
-                }
-            }
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(TimeFormat.mmss(timer.remaining))
-                    .font(Theme.timerFont)
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.5)
-                    .foregroundStyle(Theme.textPrimary)
-                if isPartway {
-                    Text(L10n.f(.timerLeftOf, Int(timer.duration / 60)))
-                        .font(Theme.subFont)
-                        .lineLimit(1)
-                        .foregroundStyle(Theme.textTertiary)
-                }
-            }
-            // The bar holds what is LEFT and drains — values jump per tick.
-            GlassProgressBar(
-                fraction: timer.duration > 0 ? timer.remaining / timer.duration : 0,
-                fillColor: Theme.segmentOn
-            )
-            HStack(spacing: 8) {
-                Spacer(minLength: 0)
-                ModuleButton(label: L10n.t(.timerReset)) {
-                    timer.reset()
-                }
-                if timer.isRunning {
-                    ModuleButton(label: L10n.t(.timerPause), systemName: "pause.fill", kind: .light) {
-                        timer.pause()
-                    }
-                } else {
-                    ModuleButton(label: L10n.t(.timerStart), systemName: "play.fill", kind: .accent) {
-                        timer.start()
-                    }
-                }
-            }
-        }
-    }
-
-    /// "Ends at 17:42" while the countdown runs.
-    private var endsAt: String? {
-        guard timer.isRunning else { return nil }
-        let end = Date().addingTimeInterval(timer.remaining)
-        return L10n.f(.timerEndsAt, end.formatted(date: .omitted, time: .shortened))
     }
 
     // MARK: - Alarm
@@ -125,11 +61,7 @@ struct TimerModuleView: View {
     /// The usual morning hours, as one-click cells under the dial.
     private static let alarmPresetHours = [6, 7, 8, 9]
 
-    /// The picked time the way the system shows clock times.
-    private var alarmLabel: String {
-        Self.clockLabel(hour: alarmHour, minute: alarmMinute)
-    }
-
+    /// The way the system shows clock times.
     private static func clockLabel(hour: Int, minute: Int) -> String {
         let date = Calendar.current.date(
             bySettingHour: hour, minute: minute, second: 0, of: Date()
@@ -186,8 +118,8 @@ struct TimerModuleView: View {
         let shape = RoundedRectangle(cornerRadius: Theme.groupRadius, style: .continuous)
         return VStack(spacing: 4) {
             HStack(spacing: 4) {
-                modeCell(.timer, label: L10n.t(.modTimer))
-                modeCell(.alarm, label: L10n.t(.timerAlarm))
+                cell(L10n.t(.modTimer), isActive: mode == .timer) { mode = .timer }
+                cell(L10n.t(.timerAlarm), isActive: mode == .alarm) { mode = .alarm }
             }
             switch mode {
             case .timer: timerPicker
@@ -199,12 +131,21 @@ struct TimerModuleView: View {
         .overlay(shape.stroke(Theme.hairlineSoft, lineWidth: 1))
     }
 
-    private func modeCell(_ cell: Mode, label: String) -> some View {
-        Button {
-            mode = cell
-        } label: {
+    /// One cell of the switch or of a row of usual values.
+    private func cell(_ label: String, isActive: Bool, action: @escaping () -> Void) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        return Button(action: action) {
             Text(label)
-                .lengthCell(isActive: mode == cell)
+                .font(Theme.subFont)
+                .fontWeight(.medium)
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .foregroundStyle(isActive ? Theme.textPrimary : Theme.textTertiary)
+                .frame(maxWidth: .infinity)
+                .frame(height: 32)
+                .background(shape.fill(isActive ? Theme.raisedFill : .clear))
+                .contentShape(shape)
         }
         .buttonStyle(PressableStyle())
     }
@@ -223,16 +164,9 @@ struct TimerModuleView: View {
             )
             HStack(spacing: 4) {
                 ForEach(TimerService.presets, id: \.self) { preset in
-                    Button {
-                        withAnimation(.snappy(duration: 0.3)) {
-                            timer.setDuration(preset)
-                        }
-                    } label: {
-                        Text("\(Int(preset / 60))")
-                            .monospacedDigit()
-                            .lengthCell(isActive: timer.duration == preset)
+                    cell("\(Int(preset / 60))", isActive: timer.duration == preset) {
+                        withAnimation(.snappy(duration: 0.3)) { timer.setDuration(preset) }
                     }
-                    .buttonStyle(PressableStyle())
                 }
             }
             actionRow(value: TimeFormat.mmss(timer.duration)) {
@@ -245,8 +179,8 @@ struct TimerModuleView: View {
         .disabled(timer.isRunning)
     }
 
-    /// The day's ruler in five-minute steps, the usual hours, and Set. Setting again moves
-    /// the alarm.
+    /// The day's ruler in five-minute steps, the usual hours, and Set.
+    /// Setting again moves the alarm.
     private var alarmPicker: some View {
         VStack(spacing: 4) {
             RulerDial(
@@ -259,21 +193,12 @@ struct TimerModuleView: View {
             HStack(spacing: 4) {
                 ForEach(Self.alarmPresetHours, id: \.self) { hour in
                     let step = hour * 60 / Self.minutesPerStep
-                    Button {
-                        withAnimation(.snappy(duration: 0.3)) {
-                            alarmStep = step
-                        }
-                    } label: {
-                        Text(Self.clockLabel(hour: hour, minute: 0))
-                            .monospacedDigit()
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                            .lengthCell(isActive: alarmStep == step)
+                    cell(Self.clockLabel(hour: hour, minute: 0), isActive: alarmStep == step) {
+                        withAnimation(.snappy(duration: 0.3)) { alarmStep = step }
                     }
-                    .buttonStyle(PressableStyle())
                 }
             }
-            actionRow(value: alarmLabel) {
+            actionRow(value: Self.clockLabel(hour: alarmHour, minute: alarmMinute)) {
                 ModuleButton(label: L10n.t(.timerSet), systemName: "alarm", kind: .light, height: 30) {
                     timer.setAlarm(hour: alarmHour, minute: alarmMinute)
                 }
@@ -295,6 +220,74 @@ struct TimerModuleView: View {
         .padding(.leading, 10)
         .padding(.trailing, 2)
         .padding(.vertical, 2)
+    }
+}
+
+/// A countdown, running or paused partway. Its own view, and the parts that
+/// move another one inside it, so a tick redraws only those.
+private struct CountdownCard: View {
+    var timer: TimerService
+
+    var body: some View {
+        let state = L10n.t(timer.isRunning ? .focusRunning : .focusReady)
+        HeroCard {
+            HStack(spacing: 7) {
+                StatusDot(color: timer.isRunning ? Theme.accent : Theme.segmentOff)
+                // Stored lower case ("focus · running"); reads as a sentence.
+                Text(state.prefix(1).uppercased() + state.dropFirst())
+                    .heroCaption()
+                Spacer(minLength: 0)
+                if let endDate = timer.endDate {
+                    Text(L10n.f(.timerEndsAt, endDate.formatted(date: .omitted, time: .shortened)))
+                        .font(Theme.subFont)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .foregroundStyle(Theme.textTertiary)
+                }
+            }
+            TimeLeft(timer: timer)
+            HStack(spacing: 8) {
+                Spacer(minLength: 0)
+                ModuleButton(label: L10n.t(.timerReset)) {
+                    timer.reset()
+                }
+                if timer.isRunning {
+                    ModuleButton(label: L10n.t(.timerPause), systemName: "pause.fill", kind: .light) {
+                        timer.pause()
+                    }
+                } else {
+                    ModuleButton(label: L10n.t(.timerStart), systemName: "play.fill", kind: .accent) {
+                        timer.start()
+                    }
+                }
+            }
+        }
+    }
+
+    private struct TimeLeft: View {
+        var timer: TimerService
+
+        var body: some View {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(TimeFormat.mmss(timer.remaining))
+                    .font(Theme.timerFont)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+                    .foregroundStyle(Theme.textPrimary)
+                if timer.remaining < timer.duration {
+                    Text(L10n.f(.timerLeftOf, Int(timer.duration / 60)))
+                        .font(Theme.subFont)
+                        .lineLimit(1)
+                        .foregroundStyle(Theme.textTertiary)
+                }
+            }
+            // The bar holds what is LEFT and drains — values jump per tick.
+            GlassProgressBar(
+                fraction: timer.duration > 0 ? timer.remaining / timer.duration : 0,
+                fillColor: Theme.segmentOn
+            )
+        }
     }
 }
 
@@ -395,19 +388,5 @@ private struct RulerDial: View {
             width: Self.inset * 2 + CGFloat(range.upperBound) * Self.spacing,
             height: Self.height
         )
-    }
-}
-
-private extension View {
-    /// One cell of the length row.
-    func lengthCell(isActive: Bool) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-        return font(Theme.subFont)
-            .fontWeight(.medium)
-            .foregroundStyle(isActive ? Theme.textPrimary : Theme.textTertiary)
-            .frame(maxWidth: .infinity)
-            .frame(height: 32)
-            .background(shape.fill(isActive ? Theme.raisedFill : .clear))
-            .contentShape(shape)
     }
 }

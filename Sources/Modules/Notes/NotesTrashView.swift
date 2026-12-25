@@ -36,10 +36,10 @@ struct NotesTrashView: View {
             VStack(alignment: .leading, spacing: 8) {
                 SectionHeader(title: L10n.t(.notesTrash), trailing: "\(store.trashedNotes.count)")
                 GroupedCard {
-                    ForEach(Array(store.trashedNotes.enumerated()), id: \.element.id) { index, item in
+                    ForEach(store.trashedNotes) { item in
                         TrashedNoteRow(
                             item: item,
-                            isLast: index == store.trashedNotes.count - 1,
+                            isLast: item.id == store.trashedNotes.last?.id,
                             onRestore: { withAnimation(.snappy(duration: 0.3)) { store.restore(item) } },
                             onDelete: { withAnimation(.snappy(duration: 0.3)) { store.deleteForever(item) } }
                         )

@@ -90,23 +90,23 @@ final class CalendarSwitcherAndGridTests: XCTestCase {
     func testAllCalendarsShowsEveryAccount() async {
         let service = await makeService()
 
-        XCTAssertEqual(service.sourceFilter, .all)
+        XCTAssertNil(service.sourceFilter)
         XCTAssertEqual(shown(service), ["Standup", "Review", "Dentist", "Dinner"])
     }
 
     func testTheAccountsAreListedByTitle() async {
         let service = await makeService()
 
-        XCTAssertEqual(service.sourceAccounts.map(\.title), ["anna@gmail.com", "anna@work.com", "iCloud"])
+        XCTAssertEqual(service.sourceAccounts, ["anna@gmail.com", "anna@work.com", "iCloud"])
     }
 
     func testOneAccountShowsOnlyItsEventsInTheModule() async {
         let service = await makeService()
 
-        service.setSourceFilter(.account("iCloud"))
+        service.setSourceFilter("iCloud")
         XCTAssertEqual(shown(service), ["Dentist", "Dinner"])
 
-        service.setSourceFilter(.account("anna@work.com"))
+        service.setSourceFilter("anna@work.com")
         XCTAssertEqual(shown(service), ["Standup"])
     }
 
@@ -115,14 +115,14 @@ final class CalendarSwitcherAndGridTests: XCTestCase {
         service.toggleCalendar("family")
         await service.settle()
 
-        service.setSourceFilter(.account("anna@work.com"))
+        service.setSourceFilter("anna@work.com")
 
         XCTAssertEqual(unfiltered(service), ["Standup", "Review", "Dentist"])
     }
 
     func testHiddenCalendarsOfTheChosenAccountStayHidden() async {
         let service = await makeService()
-        service.setSourceFilter(.account("iCloud"))
+        service.setSourceFilter("iCloud")
 
         service.toggleCalendar("family")
         await service.settle()
@@ -132,38 +132,38 @@ final class CalendarSwitcherAndGridTests: XCTestCase {
 
     func testTheChoiceSurvivesARestart() async {
         let first = await makeService()
-        first.setSourceFilter(.account("anna@gmail.com"))
+        first.setSourceFilter("anna@gmail.com")
 
         let reopened = await makeService()
 
-        XCTAssertEqual(reopened.sourceFilter, .account("anna@gmail.com"))
+        XCTAssertEqual(reopened.sourceFilter, "anna@gmail.com")
         XCTAssertEqual(shown(reopened), ["Review"])
     }
 
     func testAnAccountThatIsGoneFallsBackToAllCalendars() async {
         let first = await makeService()
-        first.setSourceFilter(.account("anna@work.com"))
+        first.setSourceFilter("anna@work.com")
 
         let reopened = await makeService([system])
 
-        XCTAssertEqual(reopened.sourceFilter, .all)
+        XCTAssertNil(reopened.sourceFilter)
         XCTAssertEqual(shown(reopened), ["Review", "Dentist", "Dinner"])
     }
 
     func testRemovingTheChosenAccountFallsBackToAllCalendars() async {
         let service = await makeService()
-        service.setSourceFilter(.account("anna@work.com"))
+        service.setSourceFilter("anna@work.com")
 
         service.removeSource(id: "acc1")
         await service.settle()
 
-        XCTAssertEqual(service.sourceFilter, .all)
+        XCTAssertNil(service.sourceFilter)
         XCTAssertEqual(shown(service), ["Review", "Dentist", "Dinner"])
     }
 
     func testDemoModeFiltersTheDemoCalendarsAndKeepsTheRealChoice() async {
         let service = await makeService()
-        service.setSourceFilter(.account("anna@work.com"))
+        service.setSourceFilter("anna@work.com")
         let demoCalendars = [
             CalendarInfo(id: "demo.work", title: "Work", sourceTitle: "Work", color: .blue, sourceID: CalendarSourceID.demo),
             CalendarInfo(id: "demo.home", title: "Home", sourceTitle: "Personal", color: .green, sourceID: CalendarSourceID.demo),
@@ -175,15 +175,15 @@ final class CalendarSwitcherAndGridTests: XCTestCase {
 
         service.enterDemo(calendars: demoCalendars, events: demoEvents)
         await service.settle()
-        XCTAssertEqual(service.sourceFilter, .all)
-        XCTAssertEqual(service.sourceAccounts.map(\.title), ["Personal", "Work"])
-        service.setSourceFilter(.account("Personal"))
+        XCTAssertNil(service.sourceFilter)
+        XCTAssertEqual(service.sourceAccounts, ["Personal", "Work"])
+        service.setSourceFilter("Personal")
         XCTAssertEqual(shown(service), ["Yoga"])
         XCTAssertEqual(unfiltered(service), ["Pitch", "Yoga"])
 
         service.exitDemo()
         await service.settle()
-        XCTAssertEqual(service.sourceFilter, .account("anna@work.com"))
+        XCTAssertEqual(service.sourceFilter, "anna@work.com")
         XCTAssertEqual(shown(service), ["Standup"])
     }
 
@@ -191,7 +191,7 @@ final class CalendarSwitcherAndGridTests: XCTestCase {
     /// switcher goes back to "All calendars" and keeps it.
     func testACalendarAddedInAnotherAccountSwitchesToAllCalendars() async {
         let service = await makeService()
-        service.setSourceFilter(.account("iCloud"))
+        service.setSourceFilter("iCloud")
         service.openAddCalendar()
 
         system.scriptedCalendars.append(Self.systemCalendar("outlook", account: "anna@outlook.com"))
@@ -200,10 +200,10 @@ final class CalendarSwitcherAndGridTests: XCTestCase {
         await service.settle()
 
         XCTAssertTrue(service.calendarWasAdded)
-        XCTAssertEqual(service.sourceFilter, .all)
+        XCTAssertNil(service.sourceFilter)
         XCTAssertTrue(shown(service).contains("Yoga"))
         let reopened = await makeService()
-        XCTAssertEqual(reopened.sourceFilter, .all)
+        XCTAssertNil(reopened.sourceFilter)
     }
 
     // MARK: Creating from the week grid

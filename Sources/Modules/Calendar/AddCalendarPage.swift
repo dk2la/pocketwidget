@@ -2,18 +2,16 @@ import SwiftUI
 
 /// "Add calendar": the empty module, and the page opened on demand. One
 /// tile per provider, in the look of the Chats messenger picker; a tile
-/// opens that provider's steps (`CalendarProviderSteps`). Without access
-/// to the Mac's calendars, the button granting it sits above the tiles
-/// too, so the empty module always offers it. Accounts are
-/// added in System Settings ▸ Internet Accounts, and the service notices
-/// the new calendar by itself. Back goes through the panel header.
+/// opens that provider's steps. Accounts are added in System Settings ▸
+/// Internet Accounts, and the service notices the new calendar by itself.
+/// Back goes through the panel header.
 struct AddCalendarPage: View {
     var service: CalendarService
 
     var body: some View {
         Group {
-            if let id = service.addCalendarProvider {
-                CalendarProviderSteps(service: service, guide: .guide(id))
+            if let guide = CalendarProviderGuide.all.first(where: { $0.id == service.addCalendarProvider }) {
+                CalendarProviderSteps(service: service, guide: guide)
                     .transition(.opacity)
             } else {
                 tiles
@@ -42,12 +40,8 @@ struct AddCalendarPage: View {
                     if service.systemCalendarsNeedPermission {
                         CalendarAccessButton(service: service)
                     }
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-                        ForEach(CalendarProviderGuide.all) { guide in
-                            CalendarProviderTile(guide: guide) {
-                                service.pickProvider(guide.id)
-                            }
-                        }
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 2), spacing: 8) {
+                        ForEach(CalendarProviderGuide.all, content: tile)
                     }
                     .frame(maxWidth: 360)
                 }
@@ -57,36 +51,31 @@ struct AddCalendarPage: View {
         }
         .animation(Theme.stateSpring, value: service.systemCalendarsNeedPermission)
     }
+
+    private func tile(_ guide: CalendarProviderGuide) -> some View {
+        PickerTile(icon: guide.icon, spacing: 8) {
+            service.pickProvider(guide.id)
+        } label: {
+            VStack(spacing: 1) { CalendarProviderName(guide: guide) }
+        }
+    }
 }
 
-private struct CalendarProviderTile: View {
+/// The provider's name over its smaller second line, when it has one.
+private struct CalendarProviderName: View {
     let guide: CalendarProviderGuide
-    let action: () -> Void
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Theme.groupRadius, style: .continuous)
-        Button(action: action) {
-            VStack(spacing: 8) {
-                IconTile(systemName: guide.icon, size: 36)
-                VStack(spacing: 1) {
-                    Text(guide.name)
-                        .font(Theme.headlineFont)
-                        .foregroundStyle(Theme.textPrimary)
-                    if let detail = guide.detail {
-                        Text(detail)
-                            .font(Theme.captionFont)
-                            .foregroundStyle(Theme.textTertiary)
-                    }
-                }
+        Text(guide.name)
+            .font(Theme.headlineFont)
+            .foregroundStyle(Theme.textPrimary)
+            .lineLimit(1)
+        if let detail = guide.detail {
+            Text(detail)
+                .font(Theme.captionFont)
+                .foregroundStyle(Theme.textTertiary)
                 .lineLimit(1)
-            }
-            .frame(maxWidth: .infinity)
-            .frame(height: 96)
-            .background(Theme.cardFill, in: shape)
-            .overlay(shape.stroke(Theme.hairlineSoft, lineWidth: 1))
-            .contentShape(shape)
         }
-        .buttonStyle(PressableStyle())
     }
 }
 
@@ -94,49 +83,38 @@ private struct CalendarProviderTile: View {
 /// to calendars" first while the system calendars wait for the permission,
 /// then the steps in System Settings, the note and link, and "Open
 /// Settings". Nothing opens Settings except that click.
-struct CalendarProviderSteps: View {
+private struct CalendarProviderSteps: View {
     var service: CalendarService
     let guide: CalendarProviderGuide
 
     var body: some View {
+        let needsAccess = service.systemCalendarsNeedPermission
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 10) {
                     IconTile(systemName: guide.icon, size: 30)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(guide.name)
-                            .font(Theme.headlineFont)
-                            .foregroundStyle(Theme.textPrimary)
-                        if let detail = guide.detail {
-                            Text(detail)
-                                .font(Theme.captionFont)
-                                .foregroundStyle(Theme.textTertiary)
-                        }
-                    }
+                    VStack(alignment: .leading, spacing: 1) { CalendarProviderName(guide: guide) }
                 }
                 VStack(alignment: .leading, spacing: 10) {
-                    let needsAccess = service.systemCalendarsNeedPermission
                     if needsAccess {
-                        step(1) {
-                            accessStep
+                        // Once refused, the step says where to turn it on.
+                        step(1, L10n.t(service.systemPermissionRefused ? .addCalStepRefused : .addCalStepAllow)) {
+                            CalendarAccessButton(service: service)
                         }
                     }
-                    let offset = needsAccess ? 2 : 1
-                    ForEach(Array(guide.steps.enumerated()), id: \.offset) { index, step in
-                        self.step(index + offset) {
-                            stepText(step.text)
-                        }
+                    ForEach(Array(guide.steps.enumerated()), id: \.offset) { index, text in
+                        step(index + (needsAccess ? 2 : 1), text) {}
                     }
                 }
                 if let note = guide.note {
-                    Label(L10n.t(note), systemImage: "exclamationmark.triangle")
+                    Label(note, systemImage: "exclamationmark.triangle")
                         .font(Theme.subFont)
                         .foregroundStyle(Theme.textTertiary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                if let link = guide.link {
-                    Link(destination: link.url) {
-                        Label(L10n.t(link.title), systemImage: "arrow.up.right.square")
+                if let link = guide.passwordLink {
+                    Link(destination: link) {
+                        Label(L10n.t(.addCalYandexPasswordLink), systemImage: "arrow.up.right.square")
                             .font(Theme.subFont)
                     }
                     .foregroundStyle(Theme.accent)
@@ -158,18 +136,7 @@ struct CalendarProviderSteps: View {
         }
     }
 
-    /// Step one without access: the question while unanswered; once
-    /// refused, where to turn it on and a button to that Privacy pane.
-    @ViewBuilder
-    private var accessStep: some View {
-        let refused = service.systemPermissionRefused
-        VStack(alignment: .leading, spacing: 6) {
-            stepText(L10n.t(refused ? .addCalStepRefused : .addCalStepAllow))
-            CalendarAccessButton(service: service)
-        }
-    }
-
-    private func step(_ number: Int, @ViewBuilder content: () -> some View) -> some View {
+    private func step(_ number: Int, _ text: String, @ViewBuilder extra: () -> some View) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text("\(number)")
                 .font(Theme.captionFont.weight(.semibold))
@@ -177,16 +144,15 @@ struct CalendarProviderSteps: View {
                 .foregroundStyle(Theme.textSecondary)
                 .frame(width: 18, height: 18)
                 .background(Circle().fill(Theme.raisedFill))
-            content()
+            VStack(alignment: .leading, spacing: 6) {
+                Text(text)
+                    .font(Theme.subFont)
+                    .foregroundStyle(Theme.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                extra()
+            }
         }
-    }
-
-    private func stepText(_ text: String) -> some View {
-        Text(text)
-            .font(Theme.subFont)
-            .foregroundStyle(Theme.textPrimary)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

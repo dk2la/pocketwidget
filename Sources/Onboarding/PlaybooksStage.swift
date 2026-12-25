@@ -19,7 +19,7 @@ struct PlaybooksStage: View {
 
     var body: some View {
         StagePanel(title: ModuleTab.playbooks.title) {
-            StageGlyph("plus")
+            StageGlyph(systemName: "plus")
         } content: {
             VStack(spacing: 6) {
                 card(
@@ -62,18 +62,7 @@ struct PlaybooksStage: View {
                 .foregroundStyle(Theme.textPrimary)
                 .frame(width: 30, height: 30)
                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.raisedFill))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(name)
-                    .font(Theme.bodyFont)
-                    .fontWeight(.medium)
-                    .lineLimit(1)
-                    .foregroundStyle(Theme.textPrimary)
-                Text(summary)
-                    .font(Theme.subFont)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .foregroundStyle(Theme.textTertiary)
-            }
+            StageRowText(title: name, detail: summary)
             Spacer(minLength: 0)
             if live, done {
                 Image(systemName: "checkmark")
@@ -84,12 +73,7 @@ struct PlaybooksStage: View {
             StageButton(systemName: "play.fill", solid: live && running, pressed: live && pressed)
                 .opacity(running && !live ? 0.5 : 1)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(
-            live && running ? Theme.raisedFill.opacity(0.7) : Theme.cardFill,
-            in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous)
-        )
+        .cardRow(raised: live && running)
         .animation(.easeOut(duration: 0.15), value: running)
         .animation(.easeOut(duration: 0.2), value: done)
     }
@@ -189,48 +173,40 @@ struct PlaybooksStage: View {
         }
     }
 
-    private func play() async -> Bool {
-        guard await beat(0.9) else { return false }
-        pressed = true
-        guard await beat(0.12) else { return false }
-        pressed = false
-        running = true
-        guard await beat(0.3) else { return false }
-        for index in 1...3 {
-            withAnimation(.spring(response: 0.32, dampingFraction: 0.7)) { appsShown = index }
-            guard await beat(0.16) else { return false }
+    private func play() async throws {
+        try await beat(0.9) { pressed = true }
+        try await beat(0.12) {
+            pressed = false
+            running = true
         }
-        guard await beat(0.25) else { return false }
-        stepsDone = 1
-        guard await beat(0.35) else { return false }
-        withAnimation(.spring(response: 0.5, dampingFraction: 0.78)) { arranged = true }
-        guard await beat(0.6) else { return false }
-        stepsDone = 2
+        try await beat(0.3)
+        try await count(to: 3, every: 0.16, .spring(response: 0.32, dampingFraction: 0.7)) { appsShown = $0 }
+        try await beat(0.25) { stepsDone = 1 }
+        try await beat(0.35, .spring(response: 0.5, dampingFraction: 0.78)) { arranged = true }
+        try await beat(0.6) { stepsDone = 2 }
         withAnimation(.spring(response: 0.3, dampingFraction: 0.6)) { focusOn = true }
-        guard await beat(0.5) else { return false }
-        stepsDone = 3
+        try await beat(0.5) { stepsDone = 3 }
         withAnimation(.easeOut(duration: 0.2)) { timerShown = true }
-        guard await beat(0.4) else { return false }
-        stepsDone = 4
-        running = false
-        done = true
-        // The timer readout jumps, as instruments do.
-        for _ in 0..<2 {
-            guard await beat(1.0) else { return false }
-            seconds -= 1
+        try await beat(0.4) {
+            stepsDone = 4
+            running = false
+            done = true
         }
-        guard await beat(1.4) else { return false }
-        withAnimation(.easeIn(duration: 0.3)) {
+        // The timer readout jumps, as instruments do.
+        try await beat(1.0) { seconds -= 1 }
+        try await beat(1.0) { seconds -= 1 }
+        try await beat(1.4, .easeIn(duration: 0.3)) {
             appsShown = 0
             focusOn = false
             timerShown = false
             done = false
         }
-        guard await beat(0.35) else { return false }
-        arranged = false
-        stepsDone = 0
-        seconds = 25 * 60
-        return await beat(0.4)
+        try await beat(0.35) {
+            arranged = false
+            stepsDone = 0
+            seconds = 25 * 60
+        }
+        try await beat(0.4)
     }
 }
 

@@ -27,30 +27,19 @@ struct EmailAccountConfig: Codable, Equatable {
 }
 
 extension EmailAccountConfig {
-    private enum CodingKeys: String, CodingKey {
-        case email, imapHost, imapPort, smtpHost, smtpPort, smtpUsesSTARTTLS, presetID, auth
-    }
-
-    /// Written by hand only for `auth`: a synthesized decoder would refuse
-    /// the accounts saved before the field existed.
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        email = try container.decode(String.self, forKey: .email)
-        imapHost = try container.decode(String.self, forKey: .imapHost)
-        imapPort = try container.decode(UInt16.self, forKey: .imapPort)
-        smtpHost = try container.decode(String.self, forKey: .smtpHost)
-        smtpPort = try container.decode(UInt16.self, forKey: .smtpPort)
-        smtpUsesSTARTTLS = try container.decode(Bool.self, forKey: .smtpUsesSTARTTLS)
-        presetID = try container.decode(String.self, forKey: .presetID)
-        auth = try container.decodeIfPresent(EmailAuthKind.self, forKey: .auth) ?? .password
-    }
-
     /// Saving this account over `old` keeps the letters already loaded:
     /// signing in again to the same mailbox. A password save starts the
     /// lists over, as it always did.
     func keepsLetters(replacing old: EmailAccountConfig?) -> Bool {
-        guard auth == .signIn, let old else { return false }
-        return old.email == email && old.imapHost == imapHost
+        auth == .signIn && old?.email == email && old?.imapHost == imapHost
+    }
+}
+
+extension KeyedDecodingContainer {
+    /// `EmailAccountConfig`'s synthesized decoder picks this overload for
+    /// `auth`: accounts saved before the field existed read as `.password`.
+    func decode(_ type: EmailAuthKind.Type, forKey key: Key) throws -> EmailAuthKind {
+        try decodeIfPresent(type, forKey: key) ?? .password
     }
 }
 
@@ -161,31 +150,14 @@ enum EmailProvider: String, CaseIterable, Identifiable {
     /// - Yandex: 16 lowercase letters.
     func appPassword(in copied: String) -> String? {
         let text = copied.trimmingCharacters(in: .whitespacesAndNewlines)
-        switch self {
-        case .gmail:
-            let groups = text.split(omittingEmptySubsequences: false) { $0 == " " || $0 == "\u{00A0}" }
-            if groups.count == 1 {
-                return Self.isLowercaseLetters(text, count: 16) ? text : nil
-            }
-            guard groups.count == 4, groups.allSatisfy({ Self.isLowercaseLetters($0, count: 4) }) else {
-                return nil
-            }
-            return groups.joined()
-        case .icloud:
-            let groups = text.split(separator: "-", omittingEmptySubsequences: false)
-            guard groups.count == 4, groups.allSatisfy({ Self.isLowercaseLetters($0, count: 4) }) else {
-                return nil
-            }
-            return text
-        case .yandex:
-            return Self.isLowercaseLetters(text, count: 16) ? text : nil
-        case .outlook, .custom:
-            return nil
+        let shape = switch self {
+        case .gmail: /[a-z]{16}|[a-z]{4}(?:[ \u{A0}][a-z]{4}){3}/
+        case .icloud: /[a-z]{4}(?:-[a-z]{4}){3}/
+        case .yandex: /[a-z]{16}/
+        case .outlook, .custom: /(?!)/
         }
-    }
-
-    private static func isLowercaseLetters(_ text: some StringProtocol, count: Int) -> Bool {
-        text.count == count && text.allSatisfy { $0.isASCII && $0.isLowercase }
+        guard text.wholeMatch(of: shape) != nil else { return nil }
+        return text.filter { !$0.isWhitespace }
     }
 }
 
@@ -278,18 +250,57 @@ struct EmailMessage: Identifiable, Equatable, Sendable, Codable {
         var section: String
         var encoding: String
         var charset: String
-        /// text/html parts are flattened to text after decoding.
         var isHTML: Bool = false
+    }
+
+    /// Puts a fetched body in. An empty `bodyPlain` still marks it as
+    /// fetched; nil means "not loaded yet".
+    mutating func fill(with body: MessageBody) {
+        bodyPlain = body.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        bodyHTML = body.html
+        references = body.references
     }
 }
 
 /// What one body fetch brings back: the readable text plus the threading
 /// chain, which ENVELOPE does not carry.
 struct MessageBody: Sendable {
-    var text: String
-    var references: [String]
+    /// The plain text; empty for an HTML part that nobody asked to flatten.
+    var text = ""
+    var references: [String] = []
     /// Present when the readable part was HTML.
     var html: String?
+
+    /// The text to quote: the plain part, else the HTML flattened.
+    var readableText: String {
+        text.isEmpty ? html.map(MIMEDecode.htmlToPlainText) ?? "" : text
+    }
+}
+
+/// A fetched body at rest. Mail HTML is mostly repeated markup, so it is
+/// kept compressed; only the open message needs it readable.
+struct PackedBody: Sendable {
+    private var unpacked: MessageBody
+    private var packedHTML: Data?
+
+    var references: [String] { unpacked.references }
+
+    init(_ body: MessageBody) {
+        unpacked = body
+        guard let html = body.html,
+              let packed = try? (Data(html.utf8) as NSData).compressed(using: .lzfse)
+        else { return }
+        packedHTML = packed as Data
+        unpacked.html = nil
+    }
+
+    var body: MessageBody {
+        var body = unpacked
+        if let packedHTML, let html = try? (packedHTML as NSData).decompressed(using: .lzfse) {
+            body.html = String(data: html as Data, encoding: .utf8)
+        }
+        return body
+    }
 }
 
 /// How a compose form was seeded from an open message; nil means new mail.

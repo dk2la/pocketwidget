@@ -3,13 +3,13 @@ import Foundation
 /// Builds the RFC 5322 message an SMTP DATA command carries. Pure — the
 /// message id and date are injected so the output is testable.
 enum MailComposer {
-    private static func messageID() -> String {
-        "<\(UUID().uuidString.lowercased())@pocket>"
-    }
-
     /// The body goes out base64: it keeps UTF-8 intact and no encoded line
     /// can begin with a dot, so SMTP dot-stuffing never comes into play.
-    static func rfc5322(_ mail: OutgoingMail, messageID: String, date: Date) -> String {
+    static func rfc5322(
+        _ mail: OutgoingMail,
+        messageID: String = "<\(UUID().uuidString.lowercased())@pocket>",
+        date: Date = Date()
+    ) -> String {
         var headers: [(String, String)] = [
             ("From", mail.from),
             ("To", mail.to),
@@ -44,10 +44,6 @@ enum MailComposer {
             options: [.lineLength76Characters, .endLineWithCarriageReturn, .endLineWithLineFeed]
         )
         return head + "\r\n\r\n" + body + (body.hasSuffix("\r\n") ? "" : "\r\n")
-    }
-
-    static func rfc5322(_ mail: OutgoingMail) -> String {
-        rfc5322(mail, messageID: messageID(), date: Date())
     }
 
     /// "Re: " added once, whatever case the original used.

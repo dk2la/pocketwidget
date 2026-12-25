@@ -11,8 +11,6 @@ struct WelcomeStage: View {
     /// The tour's modules, then "+N" for the rest of the strip.
     private static let cells: [ModuleTab?] = [.calendar, .email, .playbooks, .notes, .assistant, nil]
 
-    private var count: Int { Self.cells.count }
-
     var body: some View {
         StagePanel(title: OnboardingStep.welcome.panelTitle) {
             BlinkingDot(color: Theme.accent, size: 5)
@@ -25,7 +23,7 @@ struct WelcomeStage: View {
                 Spacer(minLength: 0)
             }
         }
-        .storyboard(finalFrame: { lit = count }, loop: play)
+        .storyboard(finalFrame: { lit = Self.cells.count }, loop: play)
     }
 
     private var grid: some View {
@@ -92,25 +90,23 @@ struct WelcomeStage: View {
             HStack {
                 InstrumentLabel("pwr", color: Theme.textQuaternary)
                 Spacer(minLength: 0)
-                Text(String(format: "%02d/%02d", lit, count))
+                Text(String(format: "%02d/%02d", lit, Self.cells.count))
                     .font(Theme.readoutSFont)
-                    .foregroundStyle(lit == count ? Theme.accent : Theme.textTertiary)
+                    .foregroundStyle(lit == Self.cells.count ? Theme.accent : Theme.textTertiary)
             }
-            SegmentBar(fraction: Double(lit) / Double(count), segments: 18, height: 3, fillColor: Theme.accent)
+            SegmentBar(fraction: Double(lit) / Double(Self.cells.count), segments: 18, height: 3, fillColor: Theme.accent)
         }
         .padding(.horizontal, 2)
     }
 
-    private func play() async -> Bool {
-        guard await beat(0.5) else { return false }
-        for index in 0..<count {
-            lit = index + 1
-            flash = index
-            guard await beat(0.3) else { return false }
+    private func play() async throws {
+        try await beat(0.5)
+        try await count(to: Self.cells.count, every: 0.3) {
+            lit = $0
+            flash = $0 - 1
         }
         flash = nil
-        guard await beat(3.4) else { return false }
-        withAnimation(.easeIn(duration: 0.35)) { lit = 0 }
-        return await beat(0.6)
+        try await beat(3.4, .easeIn(duration: 0.35)) { lit = 0 }
+        try await beat(0.6)
     }
 }

@@ -46,26 +46,15 @@ struct MailSetupDraft: Equatable {
     }
 
     var config: EmailAccountConfig {
-        let address = email.trimmingCharacters(in: .whitespaces)
-        if let preset = provider.preset {
-            return EmailAccountConfig(
-                email: address,
-                imapHost: preset.0,
-                imapPort: preset.1,
-                smtpHost: preset.2,
-                smtpPort: preset.3,
-                smtpUsesSTARTTLS: preset.4,
-                presetID: provider.rawValue
-            )
-        }
-        let smtp = UInt16(smtpPort) ?? 465
+        let preset = provider.preset
+        let smtp = preset?.3 ?? UInt16(smtpPort) ?? 465
         return EmailAccountConfig(
-            email: address,
-            imapHost: imapHost.trimmingCharacters(in: .whitespaces),
-            imapPort: UInt16(imapPort) ?? 993,
-            smtpHost: smtpHost.trimmingCharacters(in: .whitespaces),
+            email: email.trimmingCharacters(in: .whitespaces),
+            imapHost: preset?.0 ?? imapHost.trimmingCharacters(in: .whitespaces),
+            imapPort: preset?.1 ?? UInt16(imapPort) ?? 993,
+            smtpHost: preset?.2 ?? smtpHost.trimmingCharacters(in: .whitespaces),
             smtpPort: smtp,
-            smtpUsesSTARTTLS: smtp == 587,
+            smtpUsesSTARTTLS: preset?.4 ?? (smtp == 587),
             presetID: provider.rawValue
         )
     }
@@ -198,13 +187,6 @@ struct MailSetupSignIn {
     var start: @MainActor (EmailProvider, _ loginHint: String?) async throws -> MailSignInResult
     /// Stops the wait; the pending `start` throws `MailSignInError.cancelled`.
     var cancel: @MainActor () -> Void
-
-    /// A build with no sign-in at all.
-    static let unavailable = MailSetupSignIn(
-        isAvailable: { _ in false },
-        start: { _, _ in throw MailSignInError.notSignInCapable },
-        cancel: {}
-    )
 }
 
 /// Mail setup inside the Mail module, from "Add mail" to a connected
@@ -302,7 +284,7 @@ final class MailSetupFlow {
     init(
         pasteboard: MailSetupPasteboard,
         pollInterval: Duration? = .milliseconds(500),
-        signIn: MailSetupSignIn = .unavailable,
+        signIn: MailSetupSignIn,
         probe: @escaping Probe
     ) {
         self.pasteboard = pasteboard
@@ -335,20 +317,20 @@ final class MailSetupFlow {
     /// sign-in is not available in this build.
     private var firstRoute: Route { routes.first ?? .signIn }
 
-    var canConnect: Bool {
-        guard route == .password else { return false }
+    /// Setup is open and nothing is under way.
+    private var isEditable: Bool {
         switch phase {
-        case .editing, .failed: return draft.isComplete && !draft.password.isEmpty
-        case .idle, .connecting, .waitingForBrowser: return false
+        case .editing, .failed: true
+        case .idle, .connecting, .waitingForBrowser: false
         }
     }
 
+    var canConnect: Bool {
+        route == .password && isEditable && draft.isComplete && !draft.password.isEmpty
+    }
+
     var canSignIn: Bool {
-        guard route == .signIn, routes.contains(.signIn) else { return false }
-        switch phase {
-        case .editing, .failed: return true
-        case .idle, .connecting, .waitingForBrowser: return false
-        }
+        route == .signIn && isEditable && routes.contains(.signIn)
     }
 
     /// The password in the field came from the clipboard, not from typing.
@@ -383,9 +365,8 @@ final class MailSetupFlow {
         guard routes.contains(newRoute), newRoute != route else { return }
         if phase == .waitingForBrowser { stopWaiting() }
         route = newRoute
-        // The reason belongs to the other route.
-        if case .failed = phase { phase = .editing }
-        if phase == .waitingForBrowser { phase = .editing }
+        // The reason and the wait belong to the other route.
+        if phase == .waitingForBrowser || isEditable { phase = .editing }
     }
 
     /// Closes setup and forgets everything typed, the password included.
@@ -411,13 +392,18 @@ final class MailSetupFlow {
         guard phase == .connecting else { return }
         switch result {
         case .success:
-            if onConnected?(config, password) ?? false {
-                cancel()
-            } else {
-                phase = .failed(.notSaved)
-            }
+            finish(stored: onConnected?(config, password))
         case .failure(let error):
             phase = .failed(MailSetupFailure(error))
+        }
+    }
+
+    /// The account checked out: setup is over once it is stored.
+    private func finish(stored: Bool?) {
+        if stored ?? false {
+            cancel()
+        } else {
+            phase = .failed(.notSaved)
         }
     }
 
@@ -457,11 +443,7 @@ final class MailSetupFlow {
         guard attempt == signInAttempt, phase == .connecting else { return }
         switch check {
         case .success:
-            if onSignedIn?(config, result) ?? false {
-                cancel()
-            } else {
-                phase = .failed(.notSaved)
-            }
+            finish(stored: onSignedIn?(config, result))
         case .failure(let error):
             let failure = MailSetupFailure(error)
             guard failure == .rejected else {
@@ -500,14 +482,10 @@ final class MailSetupFlow {
     // MARK: - Clipboard watch
 
     private var isWaitingForPassword: Bool {
-        guard route == .password else { return false }
-        switch phase {
+        guard route == .password, isEditable, draft.provider.appPasswordURL != nil else { return false }
         // A filled field is not waiting: a later copy must not replace it.
-        case .editing: return draft.provider.appPasswordURL != nil && draft.password.isEmpty
-        // The password that was just refused may be replaced by a new one.
-        case .failed: return draft.provider.appPasswordURL != nil
-        case .idle, .connecting, .waitingForBrowser: return false
-        }
+        // Only a password that was just refused may be replaced by a new one.
+        return phase != .editing || draft.password.isEmpty
     }
 
     private func syncWatch() {
@@ -522,7 +500,7 @@ final class MailSetupFlow {
         guard let pollInterval else { return }
         watchTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: pollInterval)
+                try? await Task.sleep(for: pollInterval, tolerance: pollInterval / 5)
                 guard !Task.isCancelled else { return }
                 self?.checkClipboard()
             }

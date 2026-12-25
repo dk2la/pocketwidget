@@ -2,12 +2,19 @@
 // swiftlint:disable line_length
 import Foundation
 
-/// Strings of the "Add calendar" page: the tiles, each provider's steps in
-/// System Settings, and "Done, calendar added". Kept in their own table,
-/// as `CalErrKey` is; read with `L10n.t(.addCal…)`. Row order matches
-/// `L10nKey`: en, ru, fr, es, zh, pt, de, it, ja, ko. Menu names quote
-/// what System Settings shows in that language.
-enum AddCalKey: CaseIterable {
+/// Strings of the Calendar module that joined after `L10nKey` had grown to
+/// its file's limit; read with `L10n.t(.addCal…)` like any other key. Row
+/// order matches `L10nKey`: en, ru, fr, es, zh, pt, de, it, ja, ko.
+enum CalendarKey: CaseIterable {
+    // The header's source switcher.
+    case calSrcAll, calSrcAddCalendar, calSrcChooseCalendars, calSrcHelp
+
+    // The week-by-hours grid.
+    case weekGridPreviousWeek, weekGridNextWeek, weekGridPreviousDay, weekGridNextDay, weekGridBackToToday
+
+    // The "Add calendar" page: the tiles, each provider's steps, "Done,
+    // calendar added". Menu names quote what System Settings shows in that
+    // language.
     case addCalTitle, addCalSub, addCalOther, addCalYandex
     case addCalOpenSettings, addCalStepAllow, addCalAllowButton, addCalStepRefused, addCalOpenPrivacy
     case addCalStepOpenSettings, addCalStepAddAccount, addCalStepAddCalDAV, addCalStepAppleAccount
@@ -15,15 +22,31 @@ enum AddCalKey: CaseIterable {
     case addCalStepYandexServer, addCalStepYandexPassword, addCalYandexPasswordLink, addCalStepOtherServer
     case addCalMicrosoftNote, addCalWatching, addCalAdded
 
+    // Settings ▸ Calendar and the onboarding calendar step.
+    case calSetAddCalendar, calSetOpenInternetAccounts, calSetAllowAccess, calSetAddedInSystemSettings
+
+    // Why a save or delete failed, in the form and on the detail card.
+    case calErrEventGone, calErrNoWritableCalendar, calErrCalendarUnreachable
+    case calErrRefused, calErrChangedElsewhere
+
     var row: [String] {
         switch self {
-        case .addCalTitle: return ["Add calendar", "Добавить календарь", "Ajouter un calendrier", "Añadir calendario", "添加日历", "Adicionar calendário", "Kalender hinzufügen", "Aggiungi calendario", "カレンダーを追加", "캘린더 추가"]
+        case .calSrcAll: return ["All calendars", "Все календари", "Tous les calendriers", "Todos los calendarios", "所有日历", "Todos os calendários", "Alle Kalender", "Tutti i calendari", "すべてのカレンダー", "모든 캘린더"]
+        case .calSrcAddCalendar: return ["Add calendar…", "Добавить календарь…", "Ajouter un calendrier…", "Añadir calendario…", "添加日历…", "Adicionar calendário…", "Kalender hinzufügen…", "Aggiungi calendario…", "カレンダーを追加…", "캘린더 추가…"]
+        case .calSrcChooseCalendars: return ["Choose calendars…", "Выбрать календари…", "Choisir les calendriers…", "Elegir calendarios…", "选择日历…", "Escolher calendários…", "Kalender auswählen…", "Scegli calendari…", "カレンダーを選択…", "캘린더 선택…"]
+        case .calSrcHelp: return ["Show calendars of one account", "Показывать календари одного аккаунта", "Afficher les calendriers d'un compte", "Mostrar los calendarios de una cuenta", "显示某个账户的日历", "Mostrar os calendários de uma conta", "Kalender eines Accounts anzeigen", "Mostra i calendari di un account", "1つのアカウントのカレンダーを表示", "한 계정의 캘린더 표시"]
+        case .weekGridPreviousWeek: return ["Previous week", "Предыдущая неделя", "Semaine précédente", "Semana anterior", "上一周", "Semana anterior", "Vorherige Woche", "Settimana precedente", "前の週", "이전 주"]
+        case .weekGridNextWeek: return ["Next week", "Следующая неделя", "Semaine suivante", "Semana siguiente", "下一周", "Próxima semana", "Nächste Woche", "Settimana successiva", "次の週", "다음 주"]
+        case .weekGridPreviousDay: return ["Previous day", "Предыдущий день", "Jour précédent", "Día anterior", "前一天", "Dia anterior", "Vorheriger Tag", "Giorno precedente", "前の日", "이전 날"]
+        case .weekGridNextDay: return ["Next day", "Следующий день", "Jour suivant", "Día siguiente", "后一天", "Próximo dia", "Nächster Tag", "Giorno successivo", "次の日", "다음 날"]
+        case .weekGridBackToToday: return ["Back to today", "Вернуться к сегодня", "Revenir à aujourd'hui", "Volver a hoy", "回到今天", "Voltar para hoje", "Zurück zu heute", "Torna a oggi", "今日に戻る", "오늘로 돌아가기"]
+        case .addCalTitle, .calSetAddCalendar: return ["Add calendar", "Добавить календарь", "Ajouter un calendrier", "Añadir calendario", "添加日历", "Adicionar calendário", "Kalender hinzufügen", "Aggiungi calendario", "カレンダーを追加", "캘린더 추가"]
         case .addCalSub: return ["Add the account in macOS — Pocket shows its calendars by itself", "Добавьте аккаунт в macOS — Pocket сам покажет его календари", "Ajoutez le compte dans macOS — Pocket affiche ses calendriers de lui-même", "Añade la cuenta en macOS: Pocket mostrará sus calendarios por sí solo", "在 macOS 中添加账户，Pocket 会自动显示其日历", "Adicione a conta no macOS — o Pocket mostra os calendários sozinho", "Füge das Konto in macOS hinzu — Pocket zeigt seine Kalender von selbst", "Aggiungi l'account in macOS: Pocket mostrerà da solo i suoi calendari", "macOS でアカウントを追加すると、Pocket がそのカレンダーを自動で表示します", "macOS에서 계정을 추가하면 Pocket이 캘린더를 알아서 표시합니다"]
         case .addCalOther: return ["Other", "Другой", "Autre", "Otro", "其他", "Outro", "Andere", "Altro", "その他", "기타"]
         case .addCalYandex: return ["Yandex", "Яндекс", "Yandex", "Yandex", "Yandex", "Yandex", "Yandex", "Yandex", "Yandex", "Yandex"]
         case .addCalOpenSettings: return ["Open Settings", "Открыть Настройки", "Ouvrir les Réglages", "Abrir Ajustes", "打开设置", "Abrir Definições", "Einstellungen öffnen", "Apri Impostazioni", "設定を開く", "설정 열기"]
         case .addCalStepAllow: return ["Allow Pocket access to calendars", "Разрешите Pocket доступ к календарям", "Autorisez Pocket à accéder aux calendriers", "Permite que Pocket acceda a los calendarios", "允许 Pocket 访问日历", "Permita que o Pocket aceda aos calendários", "Erlaube Pocket den Zugriff auf Kalender", "Consenti a Pocket l'accesso ai calendari", "Pocket にカレンダーへのアクセスを許可します", "Pocket이 캘린더에 접근하도록 허용하세요"]
-        case .addCalAllowButton: return ["Allow access to calendars", "Разрешить доступ к календарям", "Autoriser l'accès aux calendriers", "Permitir acceso a los calendarios", "允许访问日历", "Permitir acesso aos calendários", "Zugriff auf Kalender erlauben", "Consenti l'accesso ai calendari", "カレンダーへのアクセスを許可", "캘린더 접근 허용"]
+        case .addCalAllowButton, .calSetAllowAccess: return ["Allow access to calendars", "Разрешить доступ к календарям", "Autoriser l'accès aux calendriers", "Permitir acceso a los calendarios", "允许访问日历", "Permitir acesso aos calendários", "Zugriff auf Kalender erlauben", "Consenti l'accesso ai calendari", "カレンダーへのアクセスを許可", "캘린더 접근 허용"]
         case .addCalStepRefused: return ["Access to calendars is off. Turn on Pocket in Privacy & Security → Calendars", "Доступ к календарям выключен. Включите Pocket в разделе «Конфиденциальность и безопасность» → «Календари»", "L'accès aux calendriers est désactivé. Activez Pocket dans Confidentialité et sécurité → Calendriers", "El acceso a los calendarios está desactivado. Activa Pocket en Privacidad y seguridad → Calendarios", "日历访问已关闭。请在“隐私与安全性”→“日历”中打开 Pocket", "O acesso aos calendários está desligado. Ative o Pocket em Privacidade e Segurança → Calendários", "Der Zugriff auf Kalender ist aus. Schalte Pocket unter „Datenschutz & Sicherheit“ → „Kalender“ ein", "L'accesso ai calendari è disattivato. Attiva Pocket in Privacy e sicurezza → Calendari", "カレンダーへのアクセスがオフです。「プライバシーとセキュリティ」→「カレンダー」で Pocket をオンにしてください", "캘린더 접근이 꺼져 있습니다. 개인정보 보호 및 보안 → 캘린더에서 Pocket을 켜세요"]
         case .addCalOpenPrivacy: return ["Open Privacy settings", "Открыть настройки конфиденциальности", "Ouvrir les réglages de confidentialité", "Abrir ajustes de privacidad", "打开隐私设置", "Abrir definições de privacidade", "Datenschutzeinstellungen öffnen", "Apri impostazioni privacy", "プライバシー設定を開く", "개인정보 보호 설정 열기"]
         case .addCalStepOpenSettings: return ["Click “Open Settings” below — Internet Accounts opens", "Нажмите «Открыть Настройки» ниже — откроются «Учетные записи интернета»", "Cliquez sur « Ouvrir les Réglages » ci-dessous : Comptes internet s'ouvre", "Haz clic en «Abrir Ajustes» abajo: se abrirá Cuentas de internet", "点按下方的“打开设置”，将打开“互联网账户”", "Clique em “Abrir Definições” abaixo — abre-se Contas de Internet", "Klicke unten auf „Einstellungen öffnen“ — „Internetaccounts“ geht auf", "Fai clic su «Apri Impostazioni» qui sotto: si apre Account internet", "下の「設定を開く」をクリックすると「インターネットアカウント」が開きます", "아래 '설정 열기'를 클릭하면 인터넷 계정이 열립니다"]
@@ -40,18 +63,25 @@ enum AddCalKey: CaseIterable {
         case .addCalMicrosoftNote: return ["Work or school accounts may be blocked by the company on a personal Mac. Then ask your IT team.", "Рабочие и учебные аккаунты компания может запретить на личном Mac. Тогда обратитесь в свой ИТ-отдел.", "Les comptes professionnels ou scolaires peuvent être bloqués par l'organisation sur un Mac personnel. Adressez-vous alors à votre service informatique.", "Tu empresa puede bloquear las cuentas de trabajo o de centro educativo en un Mac personal. En ese caso, consulta a tu equipo de TI.", "公司可能会禁止在个人 Mac 上使用工作或学校账户。如遇此情况，请联系你的 IT 部门。", "As contas de trabalho ou escola podem ser bloqueadas pela empresa num Mac pessoal. Nesse caso, fale com a sua equipa de TI.", "Arbeits- oder Schulkonten kann die Firma auf einem privaten Mac sperren. Frag dann deine IT-Abteilung.", "Gli account di lavoro o scuola possono essere bloccati dall'azienda su un Mac personale. In tal caso rivolgiti al tuo reparto IT.", "職場や学校のアカウントは、個人の Mac では会社によってブロックされることがあります。その場合は IT 担当者にお問い合わせください。", "회사가 개인 Mac에서 직장 또는 학교 계정을 차단할 수 있습니다. 이 경우 IT 팀에 문의하세요."]
         case .addCalWatching: return ["Pocket notices the new calendar by itself", "Pocket сам заметит новый календарь", "Pocket repère le nouveau calendrier de lui-même", "Pocket detectará el nuevo calendario por sí solo", "Pocket 会自动发现新日历", "O Pocket deteta o novo calendário sozinho", "Pocket bemerkt den neuen Kalender von selbst", "Pocket rileverà da solo il nuovo calendario", "Pocket が新しいカレンダーを自動で見つけます", "Pocket이 새 캘린더를 알아서 찾습니다"]
         case .addCalAdded: return ["Done, calendar added", "Готово, календарь добавлен", "C'est fait, calendrier ajouté", "Listo, calendario añadido", "完成，已添加日历", "Pronto, calendário adicionado", "Fertig, Kalender hinzugefügt", "Fatto, calendario aggiunto", "完了、カレンダーを追加しました", "완료, 캘린더가 추가되었습니다"]
+        case .calSetOpenInternetAccounts: return ["Open Internet Accounts", "Открыть «Учётные записи интернета»", "Ouvrir Comptes Internet", "Abrir Cuentas de internet", "打开“互联网账户”", "Abrir Contas da Internet", "Internetaccounts öffnen", "Apri Account internet", "インターネットアカウントを開く", "인터넷 계정 열기"]
+        case .calSetAddedInSystemSettings: return ["Google, Yandex and others are added in System Settings; Pocket picks them up by itself", "Google, Яндекс и другие добавляются в Системных настройках — Pocket подхватит их сам", "Google, Yandex et les autres s'ajoutent dans Réglages Système ; Pocket les récupère tout seul", "Google, Yandex y otros se añaden en Ajustes del Sistema; Pocket los detecta por sí solo", "Google、Yandex 等日历在“系统设置”中添加，Pocket 会自动识别", "Google, Yandex e outros são adicionados nas Definições do Sistema; o Pocket deteta-os sozinho", "Google, Yandex und andere fügst du in den Systemeinstellungen hinzu; Pocket übernimmt sie von selbst", "Google, Yandex e altri si aggiungono in Impostazioni di Sistema; Pocket li rileva da solo", "Google、Yandex などはシステム設定で追加します。Pocket が自動で読み込みます", "Google, Yandex 등은 시스템 설정에서 추가하며, Pocket이 알아서 가져옵니다"]
+        case .calErrEventGone: return ["The event no longer exists.", "Событие больше не существует.", "L'événement n'existe plus.", "El evento ya no existe.", "该日程已不存在。", "O evento já não existe.", "Der Termin existiert nicht mehr.", "L'evento non esiste più.", "この予定はもう存在しません。", "이 일정은 더 이상 존재하지 않습니다."]
+        case .calErrNoWritableCalendar: return ["No calendar accepts new events.", "Нет календаря, в который можно добавить событие.", "Aucun calendrier n'accepte de nouveaux événements.", "Ningún calendario acepta eventos nuevos.", "没有可添加日程的日历。", "Nenhum calendário aceita novos eventos.", "Kein Kalender nimmt neue Termine an.", "Nessun calendario accetta nuovi eventi.", "新しい予定を追加できるカレンダーがありません。", "새 일정을 추가할 수 있는 캘린더가 없습니다."]
+        case .calErrCalendarUnreachable: return ["Can't reach the calendar. Check the connection and try again.", "Не удаётся связаться с календарём. Проверьте подключение и попробуйте ещё раз.", "Impossible de joindre le calendrier. Vérifiez la connexion et réessayez.", "No se puede conectar con el calendario. Comprueba la conexión e inténtalo de nuevo.", "无法连接日历。请检查网络后重试。", "Não é possível contactar o calendário. Verifique a ligação e tente novamente.", "Der Kalender ist nicht erreichbar. Prüfe die Verbindung und versuche es erneut.", "Impossibile raggiungere il calendario. Controlla la connessione e riprova.", "カレンダーに接続できません。接続を確認して、もう一度お試しください。", "캘린더에 연결할 수 없습니다. 연결을 확인하고 다시 시도하세요."]
+        case .calErrRefused: return ["The calendar refused the change.", "Календарь отклонил изменение.", "Le calendrier a refusé la modification.", "El calendario rechazó el cambio.", "日历拒绝了此更改。", "O calendário recusou a alteração.", "Der Kalender hat die Änderung abgelehnt.", "Il calendario ha rifiutato la modifica.", "カレンダーが変更を拒否しました。", "캘린더가 변경을 거부했습니다."]
+        case .calErrChangedElsewhere: return ["The event was changed elsewhere. Close it and try again.", "Событие изменили в другом месте. Закройте его и попробуйте ещё раз.", "L'événement a été modifié ailleurs. Fermez-le et réessayez.", "El evento se cambió en otro lugar. Ciérralo e inténtalo de nuevo.", "该日程已在别处被更改。请关闭后重试。", "O evento foi alterado noutro lugar. Feche-o e tente novamente.", "Der Termin wurde woanders geändert. Schließe ihn und versuche es erneut.", "L'evento è stato modificato altrove. Chiudilo e riprova.", "この予定は別の場所で変更されました。閉じてから、もう一度お試しください。", "이 일정이 다른 곳에서 변경되었습니다. 닫은 후 다시 시도하세요."]
         }
     }
 }
 
 extension L10n {
-    static func t(_ key: AddCalKey) -> String {
+    static func t(_ key: CalendarKey) -> String {
         let row = key.row
         let index = shared.language.index
         return index < row.count ? row[index] : row[0]
     }
 
-    static func f(_ key: AddCalKey, _ args: CVarArg...) -> String {
+    static func f(_ key: CalendarKey, _ args: CVarArg...) -> String {
         String(format: t(key), arguments: args)
     }
 }

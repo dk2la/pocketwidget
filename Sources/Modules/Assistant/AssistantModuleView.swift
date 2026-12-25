@@ -8,8 +8,6 @@ struct AssistantModuleView: View {
     var speech: SpeechCaptureService
     var voice: SpeechSynthesisService
 
-    @FocusState private var composerFocused: Bool
-
     var body: some View {
         // The demo's scripted provider is not a real one to set up.
         if !assistant.isDemo, assistant.setup.isOpen {
@@ -24,7 +22,7 @@ struct AssistantModuleView: View {
 
     private var chat: some View {
         VStack(spacing: 10) {
-            transcript.emptyScreen(when: assistant.transcript.isEmpty) {
+            AssistantTranscript(assistant: assistant).emptyScreen(when: assistant.transcript.isEmpty) {
                 ModuleEmptyScreen(
                     label: L10n.t(.asstEmptyTitle),
                     sublabel: assistant.isVoiceMode ? L10n.t(.asstVoiceHint) : L10n.t(.asstHint)
@@ -42,7 +40,7 @@ struct AssistantModuleView: View {
                 suggestions
                     .transition(.opacity)
             }
-            composer
+            AssistantComposer(assistant: assistant, speech: speech, voice: voice)
         }
         .animation(Theme.stateSpring, value: speech.isRecording)
         .animation(Theme.stateSpring, value: assistant.pendingPlaybook)
@@ -70,34 +68,52 @@ struct AssistantModuleView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 ForEach(AssistantSuggestion.allCases) { suggestion in
-                    let shape = RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous)
-                    Button {
+                    AssistantChip(title: suggestion.text, height: 30) {
                         voice.stop()
                         assistant.send(suggestion.text)
-                    } label: {
-                        Text(suggestion.text)
-                            .font(Theme.subFont)
-                            .fontWeight(.medium)
-                            .lineLimit(1)
-                            .foregroundStyle(Theme.textSecondary)
-                            .padding(.horizontal, 12)
-                            .frame(height: 30)
-                            .background(shape.fill(Theme.cardFill))
-                            .overlay(shape.stroke(Theme.hairlineSoft, lineWidth: 1))
-                            .contentShape(shape)
                     }
-                    .buttonStyle(PressableStyle())
                 }
             }
         }
     }
 
-    private var transcript: some View {
+    /// A playbook closes apps, so the model only asks — this card runs it.
+    private func playbookConfirmation(_ playbook: Playbook) -> some View {
+        VStack(alignment: .trailing, spacing: 12) {
+            HStack(spacing: 12) {
+                IconTile(systemName: playbook.icon)
+                Text(L10n.f(.asstPlaybookConfirm, playbook.name))
+                    .font(Theme.bodyFont)
+                    .fontWeight(.medium)
+                    .lineLimit(2)
+                    .foregroundStyle(Theme.textPrimary)
+                Spacer(minLength: 0)
+            }
+            HStack(spacing: 8) {
+                ModuleButton(label: L10n.t(.mailCancel)) {
+                    assistant.cancelPendingPlaybook()
+                }
+                ModuleButton(label: L10n.t(.asstPlaybookRun), systemName: "play.fill", kind: .accent) {
+                    assistant.confirmPendingPlaybook()
+                }
+            }
+        }
+        .padding(14)
+        .assistantCard(radius: Theme.groupRadius)
+    }
+}
+
+/// The conversation. A view of its own, so typing into the composer does not
+/// build every message again.
+private struct AssistantTranscript: View {
+    var assistant: AssistantService
+
+    var body: some View {
         ScrollViewReader { proxy in
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(spacing: 10) {
                     ForEach(assistant.transcript) { message in
-                        row(message)
+                        AssistantMessageRow(message: message)
                     }
                     if assistant.isThinking {
                         HStack(spacing: 6) {
@@ -107,7 +123,6 @@ struct AssistantModuleView: View {
                                 .foregroundStyle(Theme.textTertiary)
                             Spacer(minLength: 0)
                         }
-                        .id("thinking")
                     }
                     Color.clear.frame(height: 1).id("bottom")
                 }
@@ -122,9 +137,12 @@ struct AssistantModuleView: View {
             }
         }
     }
+}
 
-    @ViewBuilder
-    private func row(_ message: AssistantMessage) -> some View {
+private struct AssistantMessageRow: View {
+    let message: AssistantMessage
+
+    var body: some View {
         switch message.role {
         case .user:
             HStack {
@@ -171,44 +189,19 @@ struct AssistantModuleView: View {
                 }
                 .padding(.horizontal, 10)
                 .frame(height: 26)
-                .background(Theme.cardFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .stroke(Theme.hairlineSoft, lineWidth: 1)
-                )
+                .assistantCard(radius: 8)
                 Spacer(minLength: 0)
             }
         }
     }
+}
 
-    /// A playbook closes apps, so the model only asks — this card runs it.
-    private func playbookConfirmation(_ playbook: Playbook) -> some View {
-        let shape = RoundedRectangle(cornerRadius: Theme.groupRadius, style: .continuous)
-        return VStack(alignment: .trailing, spacing: 12) {
-            HStack(spacing: 12) {
-                IconTile(systemName: playbook.icon)
-                Text(L10n.f(.asstPlaybookConfirm, playbook.name))
-                    .font(Theme.bodyFont)
-                    .fontWeight(.medium)
-                    .lineLimit(2)
-                    .foregroundStyle(Theme.textPrimary)
-                Spacer(minLength: 0)
-            }
-            HStack(spacing: 8) {
-                ModuleButton(label: L10n.t(.mailCancel)) {
-                    assistant.cancelPendingPlaybook()
-                }
-                ModuleButton(label: L10n.t(.asstPlaybookRun), systemName: "play.fill", kind: .accent) {
-                    assistant.confirmPendingPlaybook()
-                }
-            }
-        }
-        .padding(14)
-        .background(Theme.cardFill, in: shape)
-        .overlay(shape.stroke(Theme.hairlineSoft, lineWidth: 1))
-    }
+private struct AssistantComposer: View {
+    var assistant: AssistantService
+    var speech: SpeechCaptureService
+    var voice: SpeechSynthesisService
 
-    private var composer: some View {
+    var body: some View {
         ComposerBar {
             SpeechMicControl(speech: speech, size: 30) { text in
                 voice.stop() // barge-in: speaking over the answer replaces it
@@ -218,7 +211,6 @@ struct AssistantModuleView: View {
                 .textFieldStyle(.plain)
                 .font(Theme.bodyFont)
                 .foregroundStyle(Theme.textPrimary)
-                .focused($composerFocused)
                 .onSubmit { assistant.send() }
             // Voice-mode toggle and transcript clearing live in the panel
             // header; only the in-the-moment mute belongs down here.
@@ -237,5 +229,39 @@ struct AssistantModuleView: View {
         }
         .animation(Theme.stateSpring, value: assistant.draft.isEmpty)
         .animation(Theme.stateSpring, value: voice.isSpeaking)
+    }
+}
+
+/// A quiet button in a row that scrolls sideways: a suggestion, a preset.
+struct AssistantChip: View {
+    let title: String
+    let height: CGFloat
+    var selected = false
+    let action: () -> Void
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous)
+        Button(action: action) {
+            Text(title)
+                .font(Theme.subFont)
+                .fontWeight(selected ? .semibold : .medium)
+                .lineLimit(1)
+                .foregroundStyle(selected ? Theme.inkOnAccent : Theme.textSecondary)
+                .padding(.horizontal, 12)
+                .frame(height: height)
+                .background(shape.fill(selected ? Theme.lightFill : Theme.cardFill))
+                .overlay(shape.stroke(Theme.hairlineSoft, lineWidth: selected ? 0 : 1))
+                .contentShape(shape)
+        }
+        .buttonStyle(PressableStyle())
+    }
+}
+
+extension View {
+    /// Card fill and hairline, as on the grouped lists of the other modules.
+    func assistantCard(radius: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        return background(Theme.cardFill, in: shape)
+            .overlay(shape.stroke(Theme.hairlineSoft, lineWidth: 1))
     }
 }

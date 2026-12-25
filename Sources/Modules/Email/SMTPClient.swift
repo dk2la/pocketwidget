@@ -117,7 +117,7 @@ actor SMTPClient {
             full += full.isEmpty ? text : "\n\(text)"
             guard let code = Int(text.prefix(3)) else { throw MailError.badResponse(text) }
             // A dash right after the code means more lines follow.
-            if text.count > 3, Array(text)[3] == "-" { continue }
+            if text.dropFirst(3).hasPrefix("-") { continue }
             guard codes.contains(code) else { throw MailError.badResponse(full) }
             return full
         }

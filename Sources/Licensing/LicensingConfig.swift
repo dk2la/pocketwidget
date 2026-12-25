@@ -29,6 +29,9 @@ enum LicensingConfig {
     static let checkoutURL = URL(
         string: "https://sandbox-api.polar.sh/v1/checkout-links/polar_cl_rbf6vKmFqPI9exJBdh8Bp7KYFQ2bZ6S3cLsYA38RkJs/redirect"
     )
+    /// The store's customer portal: a buyer signs in with the email they
+    /// paid with and sees their License key and Activations.
+    static let portalURL = URL(string: "https://sandbox.polar.sh/pocketwidget/portal")
     #else
     /// Polar's API host.
     static let storeAPIURL = URL(string: "https://api.polar.sh")
@@ -40,14 +43,9 @@ enum LicensingConfig {
     /// Checkout page the Buy button opens. KEEP IN SYNC with `checkoutURL`
     /// in `site/src/config.ts`.
     static let checkoutURL = URL(string: "https://buy.polar.sh/polar_cl_XRl0NamNTAEMF94jkKTJ4GOc2HNh4grHHmgVw19tmhM")
-    #endif
-
     /// The store's customer portal: a buyer signs in with the email they
     /// paid with and sees their License key and Activations. KEEP IN SYNC
     /// with `licensePortalURL` in `site/src/config.ts`.
-    #if DEBUG
-    static let portalURL = URL(string: "https://sandbox.polar.sh/pocketwidget/portal")
-    #else
     static let portalURL = URL(string: "https://polar.sh/pocketwidget/portal")
     #endif
 

@@ -40,14 +40,7 @@ private struct ChatAccountRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
-                Image(systemName: account.messenger.icon)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(Palette.ink)
-                    .frame(width: 30, height: 30)
-                    .background(
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .fill(Palette.raised)
-                    )
+                SettingIcon(systemName: account.messenger.icon)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(account.title)
                         .font(Theme.bodyFont)
@@ -72,12 +65,10 @@ private struct ChatAccountRow: View {
                 title: WebClientStrings.backgroundTitle,
                 subtitle: WebClientStrings.backgroundSubtitle(account.messenger)
             ) {
-                InstrumentToggle(
-                    isOn: Binding(
-                        get: { service.accounts.first { $0.id == account.id }?.backgroundNotifications ?? false },
-                        set: { service.setBackgroundNotifications($0, accountID: account.id) }
-                    )
-                )
+                InstrumentToggle(isOn: Binding(
+                    get: { service.accounts.first { $0.id == account.id }?.backgroundNotifications ?? false },
+                    set: { service.setBackgroundNotifications($0, accountID: account.id) }
+                ))
             }
             Hairline(color: Palette.hairline)
             ChatAccountStorageRow(account: account)

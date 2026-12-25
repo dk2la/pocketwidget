@@ -67,9 +67,7 @@ struct NoteEditorView: View {
             NotesNotice(text: store.lastError)
             SpeechStatusRow(speech: speech)
             HStack {
-                SpeechMicControl(speech: speech) { text in
-                    appendDictation(text)
-                }
+                SpeechMicControl(speech: speech, onFinish: store.append)
                 Spacer(minLength: 0)
                 // Labelled and in the note itself, like Shelf's: an icon
                 // in the panel header went unnoticed.
@@ -96,17 +94,6 @@ struct NoteEditorView: View {
         .onDisappear {
             store.flush()
         }
-    }
-
-    private func appendDictation(_ text: String) {
-        guard !text.isEmpty else { return }
-        if store.editorText.isEmpty {
-            store.editorText = text
-        } else {
-            let separator = store.editorText.hasSuffix("\n") ? "" : "\n"
-            store.editorText += separator + text
-        }
-        store.editorChanged()
     }
 }
 

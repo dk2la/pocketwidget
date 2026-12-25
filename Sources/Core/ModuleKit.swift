@@ -161,13 +161,15 @@ struct ModuleButton: View {
     var systemName: String?
     var kind: Kind = .ghost
     var height: CGFloat = 32
+    /// The shape of settings and forms: as high as its text, which may wrap.
+    var isCapsule = false
     var enabled = true
     /// Overrides the content colour — a destructive ghost button is red.
     var tint: Color?
     let action: () -> Void
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: isCapsule ? Theme.controlRadius : 10, style: .continuous)
         Button(action: action) {
             HStack(spacing: 6) {
                 if let systemName {
@@ -178,12 +180,13 @@ struct ModuleButton: View {
                     Text(label)
                         .font(Theme.subFont)
                         .fontWeight(kind == .ghost ? .medium : .semibold)
-                        .lineLimit(1)
+                        .lineLimit(isCapsule ? nil : 1)
                 }
             }
             .foregroundStyle(tint ?? (kind == .ghost ? Theme.textPrimary : Theme.inkOnAccent))
             .padding(.horizontal, label == nil ? 0 : 14)
-            .frame(minWidth: height, minHeight: height)
+            .padding(.vertical, isCapsule ? 7 : 0)
+            .frame(minWidth: isCapsule ? nil : height, minHeight: isCapsule ? nil : height)
             .background(shape.fill(fill))
             .contentShape(shape)
         }
@@ -297,5 +300,51 @@ struct AvatarStack: View {
             .font(.system(size: size * 0.38, weight: .semibold))
             .frame(width: size, height: size)
             .overlay(Circle().stroke(Color.black.opacity(0.5), lineWidth: 2))
+    }
+}
+
+/// One choice of a provider grid: an icon over its name.
+struct PickerTile<Label: View>: View {
+    let icon: String
+    let spacing: CGFloat
+    let action: () -> Void
+    @ViewBuilder let label: Label
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.groupRadius, style: .continuous)
+        Button(action: action) {
+            VStack(spacing: spacing) {
+                IconTile(systemName: icon, size: 36)
+                label
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 96)
+            .background(Theme.cardFill, in: shape)
+            .overlay(shape.stroke(Theme.hairlineSoft, lineWidth: 1))
+            .contentShape(shape)
+        }
+        .buttonStyle(PressableStyle())
+    }
+}
+
+// MARK: - Delete asks first
+
+extension Binding {
+    /// One click on Delete: the first arms it, the second runs `delete`.
+    @MainActor
+    func confirmDelete<ID: Equatable>(of id: ID, _ delete: () -> Void) where Value == ID? {
+        let confirmed = wrappedValue == id
+        wrappedValue = confirmed ? nil : id
+        if confirmed { delete() }
+    }
+}
+
+extension View {
+    /// Takes back a Delete that got no second click for three seconds.
+    func disarmsDelete(_ armedID: Binding<(some Equatable & Sendable)?>) -> some View {
+        task(id: armedID.wrappedValue) {
+            guard armedID.wrappedValue != nil, (try? await Task.sleep(for: .seconds(3))) != nil else { return }
+            armedID.wrappedValue = nil
+        }
     }
 }

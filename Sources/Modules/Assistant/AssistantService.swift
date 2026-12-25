@@ -25,7 +25,8 @@ final class AssistantService {
     /// Demo mode: a scripted transcript and canned answers, no backend.
     /// Tools still run for real against the (equally scripted) modules, so
     /// "start a 25 minute timer" starts one on camera.
-    private(set) var isDemo = false
+    var isDemo: Bool { parked != nil }
+    /// The real conversation while the scripted one is shown.
     private struct ParkedState {
         var config: AssistantConfig?
         var transcript: [AssistantMessage]
@@ -33,7 +34,7 @@ final class AssistantService {
         var draft: String
         var pendingPlaybook: Playbook?
     }
-    @ObservationIgnored private var parked: ParkedState?
+    private var parked: ParkedState?
 
     /// Choosing and connecting a provider, inside the module. Lives here so
     /// a half-done setup survives the panel closing while the person signs
@@ -135,12 +136,12 @@ final class AssistantService {
     /// Runs one tool call, records it in the transcript, and returns the
     /// outcome for the backend to feed back to the model.
     private func performToolCall(name: String, argumentsJSON: String) -> ToolOutcome {
-        let outcome = toolbox?.execute(name: name, argumentsJSON: argumentsJSON)
-            ?? .failure("Tools are unavailable.")
+        let arguments = ToolArguments(json: argumentsJSON)
+        let outcome = toolbox?.execute(name: name, arguments: arguments) ?? .failure("Tools are unavailable.")
         transcript.append(AssistantMessage(
             role: .tool,
             text: outcome.text,
-            toolLabel: AssistantToolbox.label(name: name, argumentsJSON: argumentsJSON),
+            toolLabel: "\(name)(\(arguments.label))",
             isError: outcome.isError
         ))
         if let playbook = outcome.playbookToConfirm {
@@ -249,7 +250,7 @@ final class AssistantService {
         do {
             if config.provider.isCLI {
                 let client = CLIAssistantClient(provider: config.provider, model: config.model)
-                _ = try await client.check()
+                try await client.check()
             } else {
                 let client = OpenAIClient(baseURL: config.baseURL, apiKey: key, model: config.model)
                 _ = try await client.complete(messages: [
@@ -410,7 +411,6 @@ final class AssistantService {
     /// scripted conversation. Nothing is written to defaults or Keychain.
     func enterDemo(transcript demoTranscript: [AssistantMessage]) {
         guard !isDemo else { return }
-        isDemo = true
         parked = ParkedState(
             config: config,
             transcript: transcript,
@@ -427,8 +427,7 @@ final class AssistantService {
     }
 
     func exitDemo() {
-        guard isDemo, let parked else { return }
-        isDemo = false
+        guard let parked else { return }
         self.parked = nil
         config = parked.config
         transcript = parked.transcript
@@ -443,48 +442,14 @@ final class AssistantService {
     private func runDemoTurn(_ text: String) async {
         try? await Task.sleep(for: .milliseconds(900))
         guard isDemo else { return }
-        var toolResult: String?
-        if let (name, arguments) = Self.demoToolCall(for: text) {
-            toolResult = performToolCall(name: name, argumentsJSON: arguments).text
+        var (tool, reply) = DemoFixtures.assistantTurn(for: text)
+        if let tool {
+            let outcome = performToolCall(name: tool.name, argumentsJSON: tool.arguments)
+            reply = reply ?? outcome.text
             try? await Task.sleep(for: .milliseconds(500))
             guard isDemo else { return }
         }
-        appendAnswer(DemoFixtures.assistantReply(for: text, toolResult: toolResult))
-    }
-
-    /// The tool a plain request maps to, by keyword — enough for a script.
-    private static func demoToolCall(for text: String) -> (String, String)? {
-        let lower = text.lowercased()
-        if lower.contains("timer") || lower.contains("focus") || lower.contains("pomodoro") {
-            let digits = lower.split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }.first
-            return ("set_timer", "{\"minutes\": \(digits ?? 25)}")
-        }
-        if lower.contains("pause") || lower.contains("stop the music") {
-            return ("media_control", "{\"action\": \"pause\"}")
-        }
-        if lower.contains("next") || lower.contains("skip") {
-            return ("media_control", "{\"action\": \"next\"}")
-        }
-        if lower.contains("play") {
-            return ("media_control", "{\"action\": \"play\"}")
-        }
-        if lower.contains("mail") || lower.contains("inbox") || lower.contains("unread") {
-            return ("unread_emails", "{}")
-        }
-        if lower.contains("today") || lower.contains("calendar") || lower.contains("meeting") || lower.contains("schedule") {
-            return ("today_events", "{}")
-        }
-        if lower.contains("note") || lower.contains("remember") || lower.contains("write down") {
-            let escaped = text
-                .replacingOccurrences(of: "\\", with: "\\\\")
-                .replacingOccurrences(of: "\"", with: "\\\"")
-            return ("create_note", "{\"text\": \"\(escaped)\"}")
-        }
-        if lower.contains("playbook") || lower.contains("morning") || lower.contains("campaign") {
-            let name = lower.contains("campaign") ? "Campaign work" : "Morning review"
-            return ("run_playbook", "{\"name\": \"\(name)\"}")
-        }
-        return nil
+        appendAnswer(reply ?? "")
     }
 
     /// Bounds the wire history. Trimming never starts on a tool message —

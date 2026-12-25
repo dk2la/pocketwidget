@@ -18,7 +18,7 @@ struct StagePanel<Accessories: View, Content: View>: View {
         VStack(spacing: 0) {
             HStack(spacing: 4) {
                 if showsBack {
-                    StageGlyph("chevron.left")
+                    StageGlyph(systemName: "chevron.left")
                 }
                 Text(title.uppercased())
                     .font(Theme.labelFont)
@@ -33,7 +33,7 @@ struct StagePanel<Accessories: View, Content: View>: View {
                 }
                 Spacer(minLength: 0)
                 accessories
-                StageGlyph("xmark")
+                StageGlyph(systemName: "xmark")
             }
             .padding(.horizontal, Theme.panelInset)
             .padding(.top, 10)
@@ -50,25 +50,14 @@ struct StagePanel<Accessories: View, Content: View>: View {
     }
 }
 
-extension StagePanel where Accessories == EmptyView {
-    init(title: String, badge: String? = nil, showsBack: Bool = false, @ViewBuilder content: () -> Content) {
-        self.init(title: title, badge: badge, showsBack: showsBack, accessories: { EmptyView() }, content: content)
-    }
-}
-
 /// A header icon as HeaderIconButton draws it — inert; `active` is the
 /// accent state a storyboard flips to show the button "pressed".
 struct StageGlyph: View {
-    let name: String
+    let systemName: String
     var active = false
 
-    init(_ name: String, active: Bool = false) {
-        self.name = name
-        self.active = active
-    }
-
     var body: some View {
-        Image(systemName: name)
+        Image(systemName: systemName)
             .font(.system(size: 11, weight: .semibold))
             .foregroundStyle(active ? Theme.accent : Theme.textTertiary)
             .frame(width: 24, height: 24)
@@ -100,17 +89,38 @@ struct StageButton: View {
     }
 }
 
+/// The two lines of a mock row: what it is, and a detail under it.
+struct StageRowText: View {
+    let title: String
+    var weight = Font.Weight.medium
+    var color = Theme.textPrimary
+    let detail: String
+    var detailColor = Theme.textTertiary
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(Theme.bodyFont)
+                .fontWeight(weight)
+                .foregroundStyle(color)
+            Text(detail)
+                .font(Theme.subFont)
+                .foregroundStyle(detailColor)
+        }
+        .lineLimit(1)
+    }
+}
+
 /// Sender badge with initials, coloured the way SenderAvatarView colours
 /// a real sender.
 struct StageAvatar: View {
     let name: String
-    var size: CGFloat = 32
 
     var body: some View {
         Text(SenderAvatarView.initials(name: name, address: ""))
-            .font(.system(size: size * 0.34, weight: .semibold))
+            .font(.system(size: 32 * 0.34, weight: .semibold))
             .foregroundStyle(Color.white)
-            .frame(width: size, height: size)
+            .frame(width: 32, height: 32)
             .background(SenderAvatarView.color(for: name))
             .clipShape(Circle())
     }
@@ -118,45 +128,59 @@ struct StageAvatar: View {
 
 /// The editor caret: a thin accent bar on the 1 s hardware blink.
 struct StageCaret: View {
-    var height: CGFloat = 14
-
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 0.5)) { context in
-            let on = Int(context.date.timeIntervalSinceReferenceDate * 2) % 2 == 0
-            RoundedRectangle(cornerRadius: 1)
-                .fill(Theme.accent)
-                .frame(width: 2, height: height)
-                .opacity(on ? 1 : 0)
+        LoopingLayer(id: 0) { host in
+            let bar = CALayer()
+            bar.frame = host.bounds
+            bar.cornerRadius = 1
+            bar.backgroundColor = NSColor(Theme.accent).cgColor
+            host.addSublayer(bar)
+            let blink = CAKeyframeAnimation(keyPath: "opacity")
+            blink.values = [1, 0]
+            blink.calculationMode = .discrete
+            blink.duration = 1
+            bar.loop(blink, frameRate: 8)
         }
+        .frame(width: 2, height: 14)
     }
 }
 
 // MARK: - Storyboard timing
 
-/// One beat of a stage storyboard. False once the stage has gone away
-/// (page turned, panel closed) — the script stops right there.
+/// One cue of a stage storyboard: waits, then changes the picture. Throws
+/// once the stage has gone away (page turned, panel closed) — the script
+/// stops right there.
 @MainActor
-func beat(_ seconds: Double) async -> Bool {
-    try? await Task.sleep(for: .seconds(seconds))
-    return !Task.isCancelled
+func beat(_ seconds: Double, _ animation: Animation? = nil, _ change: () -> Void = {}) async throws {
+    try await Task.sleep(for: .seconds(seconds))
+    withAnimation(animation, change)
 }
 
-/// Runs a looping storyboard for as long as the stage is on screen. With
-/// Reduce Motion the stage shows its finished frame instead — the story
-/// still reads, nothing moves.
+/// Counts from 1 to `end`, pausing after each step: typing, rows arriving.
+@MainActor
+func count(
+    to end: Int,
+    every seconds: Double,
+    _ animation: Animation? = nil,
+    _ change: (Int) -> Void
+) async throws {
+    for value in 1...end {
+        withAnimation(animation) { change(value) }
+        try await beat(seconds)
+    }
+}
+
 extension View {
+    /// Runs a looping storyboard for as long as the stage is on screen. With
+    /// Reduce Motion the stage shows its finished frame instead — the story
+    /// still reads, nothing moves.
     func storyboard(
         finalFrame: @escaping @MainActor () -> Void,
-        loop: @escaping @MainActor () async -> Bool
+        loop: @escaping @MainActor () async throws -> Void
     ) -> some View {
         task {
-            if Theme.reduceMotion {
-                finalFrame()
-                return
-            }
-            while !Task.isCancelled {
-                guard await loop() else { return }
-            }
+            if Theme.reduceMotion { return finalFrame() }
+            while (try? await loop()) != nil {}
         }
     }
 }
@@ -164,34 +188,22 @@ extension View {
 /// Typing in units a reader perceives: words where the language spaces
 /// them, characters where it does not (Chinese, Japanese).
 struct TypedText {
-    let full: String
-    let units: [String]
+    private let full: String
+    /// Where each unit ends. Separators stay attached to the word before them.
+    private let ends: [String.Index]
 
     init(_ full: String, byWord: Bool = true) {
         self.full = full
-        let spaced = full.filter { $0 == " " }.count >= 3
-        if byWord, spaced {
-            // Keep the separators attached so prefixes rebuild exactly.
-            var parts: [String] = []
-            var current = ""
-            for character in full {
-                current.append(character)
-                if character == " " || character == "\n" {
-                    parts.append(current)
-                    current = ""
-                }
-            }
-            if !current.isEmpty { parts.append(current) }
-            units = parts
-        } else {
-            units = full.map(String.init)
-        }
+        let byWord = byWord && full.filter { $0 == " " }.count >= 3
+        ends = full.indices
+            .filter { !byWord || full[$0] == " " || full[$0] == "\n" || full.index(after: $0) == full.endIndex }
+            .map(full.index(after:))
     }
 
-    var count: Int { units.count }
+    var count: Int { ends.count }
 
     func prefix(_ n: Int) -> String {
-        units.prefix(max(0, n)).joined()
+        ends.prefix(max(0, n)).last.map { String(full[..<$0]) } ?? ""
     }
 }
 
@@ -202,5 +214,4 @@ enum StagePalette {
     static let orange = Color(red: 0.898, green: 0.400, blue: 0.251)
     static let purple = Color(red: 0.502, green: 0.349, blue: 0.600)
     static let teal = Color(red: 0.227, green: 0.525, blue: 0.482)
-    static let sand = Color(red: 0.600, green: 0.549, blue: 0.302)
 }

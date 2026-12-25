@@ -6,22 +6,20 @@ import SwiftUI
 struct CalendarPickerView: View {
     var service: CalendarService
 
-    private var groups: [CalendarGroup] {
-        CalendarGroups.make(service.calendars)
-    }
-
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 14) {
-                ForEach(groups) { group in
+                ForEach(service.sourceAccounts, id: \.self) { account in
+                    let calendars = service.calendars(in: account)
+                    let shown = calendars.filter { service.isEnabled($0.id) }
                     VStack(alignment: .leading, spacing: 6) {
-                        SectionHeader(title: group.title, trailing: shownCount(of: group))
+                        SectionHeader(title: account, trailing: "\(shown.count)/\(calendars.count)")
                         GroupedCard {
-                            ForEach(Array(group.calendars.enumerated()), id: \.element.id) { index, calendar in
+                            ForEach(Array(calendars.enumerated()), id: \.element.id) { index, calendar in
                                 CalendarPickerRow(
                                     calendar: calendar,
                                     isOn: service.isEnabled(calendar.id),
-                                    isLast: index == group.calendars.count - 1
+                                    isLast: index == calendars.count - 1
                                 ) {
                                     service.toggleCalendar(calendar.id)
                                 }
@@ -32,12 +30,6 @@ struct CalendarPickerView: View {
             }
             .padding(.trailing, 4)
         }
-    }
-
-    /// "3/5": how many of the account's calendars are shown.
-    private func shownCount(of group: CalendarGroup) -> String {
-        let shown = group.calendars.filter { service.isEnabled($0.id) }.count
-        return "\(shown)/\(group.calendars.count)"
     }
 }
 

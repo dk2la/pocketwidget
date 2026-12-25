@@ -3,46 +3,44 @@ import SwiftUI
 import Observation
 import OSLog
 
-extension PlayHistoryEntry {
-    var source: MediaSourceKind {
-        MediaSourceKind(bundleID: sourceID)
-    }
-}
-
 /// What Pocket has heard play, kept on this Mac only: the last tracks with
 /// a small cover each, and a play count that picks the "on repeat" track.
-/// Stored as JSON plus JPEG thumbnails in Application Support; demo mode
-/// swaps in a scripted list and never touches the disk.
+/// Stored as JSON plus JPEG thumbnails in Application Support; the demo's
+/// scripted list never touches the disk.
 @MainActor
 @Observable
 final class PlayHistory {
     /// Most recent first.
     private(set) var entries: [PlayHistoryEntry] = []
     /// Covers by entry id, loaded from disk on demand.
-    private(set) var covers: [String: NSImage] = [:]
+    private var covers: [String: NSImage] = [:]
 
     @ObservationIgnored private var accents: [String: Color] = [:]
-    @ObservationIgnored private var isDemo = false
-    @ObservationIgnored private var savedEntries: [PlayHistoryEntry] = []
-    @ObservationIgnored private var savedCovers: [String: NSImage] = [:]
     @ObservationIgnored private var saveTask: Task<Void, Never>?
-    @ObservationIgnored private let log = Logger(subsystem: "com.dk2la.pocket", category: "play-history")
+    private let isDemo: Bool
+    private let log = Logger(subsystem: "com.dk2la.pocket", category: "play-history")
 
-    static let limit = 40
+    private static let limit = 40
     /// Plays older than this no longer count toward "on repeat".
-    static let repeatWindow: TimeInterval = 14 * 24 * 3600
-
-    @ObservationIgnored private static let folder: URL = {
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return support
-            .appendingPathComponent("Pocket", isDirectory: true)
-            .appendingPathComponent("PlayHistory", isDirectory: true)
-    }()
-
-    private static var fileURL: URL { folder.appendingPathComponent("history.json") }
+    private static let repeatWindow: TimeInterval = 14 * 24 * 3600
+    nonisolated private static let folder = URL.applicationSupportDirectory
+        .appending(components: "Pocket", "PlayHistory", directoryHint: .isDirectory)
+    private static let fileURL = folder.appending(component: "history.json")
 
     init() {
-        load()
+        isDemo = false
+        guard let data = try? Data(contentsOf: Self.fileURL) else { return }
+        do {
+            entries = try JSONDecoder().decode([PlayHistoryEntry].self, from: data)
+        } catch {
+            log.error("history unreadable: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    init(demo entries: [PlayHistoryEntry], covers: [String: NSImage]) {
+        isDemo = true
+        self.entries = entries
+        self.covers = covers
     }
 
     // MARK: - Reading
@@ -74,7 +72,7 @@ final class PlayHistory {
     func cover(for entry: PlayHistoryEntry) -> NSImage? {
         if let image = covers[entry.id] { return image }
         guard !isDemo, let file = entry.artworkFile,
-              let image = NSImage(contentsOf: Self.folder.appendingPathComponent(file))
+              let image = NSImage(contentsOf: Self.folder.appending(component: file))
         else { return nil }
         // Cached on first use; mutating here is deferred so a view body
         // never writes observable state while it is being evaluated.
@@ -106,45 +104,19 @@ final class PlayHistory {
     func attachArtwork(_ image: NSImage, to track: MediaTrack) {
         let key = PlayHistoryEntry.key(title: track.title, artist: track.artist)
         guard let index = entries.firstIndex(where: { $0.id == key }) else { return }
-        let thumbnail = image.thumbnail(side: 160)
-        covers[key] = thumbnail
-        guard !isDemo, let data = thumbnail.jpegData() else { return }
+        // The largest tile is 92 pt at 2x, a touch larger under the pointer.
+        covers[key] = image.square(side: 190)?.cgImage.map { NSImage(cgImage: $0, size: .zero) }
+        guard !isDemo, let data = image.square(side: 160)?
+            .representation(using: .jpeg, properties: [.compressionFactor: 0.8])
+        else { return }
         let file = Self.fileName(for: key)
         entries[index].artworkFile = file
-        let url = Self.folder.appendingPathComponent(file)
+        let url = Self.folder.appending(component: file)
         Task.detached(priority: .utility) {
-            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
             try? data.write(to: url, options: .atomic)
         }
         scheduleSave()
-    }
-
-    func clear() {
-        entries = []
-        covers = [:]
-        guard !isDemo else { return }
-        try? FileManager.default.removeItem(at: Self.folder)
-    }
-
-    // MARK: - Demo
-
-    func enterDemo(entries demoEntries: [PlayHistoryEntry], covers demoCovers: [String: NSImage]) {
-        guard !isDemo else { return }
-        isDemo = true
-        saveTask?.cancel()
-        savedEntries = entries
-        savedCovers = covers
-        entries = demoEntries
-        covers = demoCovers
-    }
-
-    func exitDemo() {
-        guard isDemo else { return }
-        isDemo = false
-        entries = savedEntries
-        covers = savedCovers
-        savedEntries = []
-        savedCovers = [:]
     }
 
     // MARK: - Storage
@@ -156,18 +128,10 @@ final class PlayHistory {
         guard !isDemo else { return }
         for entry in dropped {
             covers[entry.id] = nil
+            accents[entry.id] = nil
             if let file = entry.artworkFile {
-                try? FileManager.default.removeItem(at: Self.folder.appendingPathComponent(file))
+                try? FileManager.default.removeItem(at: Self.folder.appending(component: file))
             }
-        }
-    }
-
-    private func load() {
-        guard let data = try? Data(contentsOf: Self.fileURL) else { return }
-        do {
-            entries = try JSONDecoder().decode([PlayHistoryEntry].self, from: data)
-        } catch {
-            log.error("history unreadable: \(error.localizedDescription, privacy: .public)")
         }
     }
 
@@ -198,20 +162,22 @@ final class PlayHistory {
 }
 
 private extension NSImage {
-    /// Square-cropped, downscaled copy for the history covers.
-    func thumbnail(side: CGFloat) -> NSImage {
-        let target = NSSize(width: side, height: side)
-        return NSImage(size: target, flipped: false) { rect in
-            let s = self.size
-            let edge = min(s.width, s.height)
-            let source = NSRect(x: (s.width - edge) / 2, y: (s.height - edge) / 2, width: edge, height: edge)
-            self.draw(in: rect, from: source, operation: .copy, fraction: 1)
-            return true
-        }
-    }
-
-    func jpegData() -> Data? {
-        guard let tiff = tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) else { return nil }
-        return rep.representation(using: .jpeg, properties: [.compressionFactor: 0.8])
+    /// The middle square, scaled to `side` pixels.
+    func square(side: Int) -> NSBitmapImageRep? {
+        guard let bitmap = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        ), let context = NSGraphicsContext(bitmapImageRep: bitmap) else { return nil }
+        let edge = min(size.width, size.height)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        context.imageInterpolation = .high
+        draw(
+            in: NSRect(x: 0, y: 0, width: side, height: side),
+            from: NSRect(x: (size.width - edge) / 2, y: (size.height - edge) / 2, width: edge, height: edge),
+            operation: .copy, fraction: 1
+        )
+        NSGraphicsContext.restoreGraphicsState()
+        return bitmap
     }
 }

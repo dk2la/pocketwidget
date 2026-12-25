@@ -10,7 +10,6 @@ struct NotesListView: View {
     var speech: SpeechCaptureService
 
     @State private var captureText = ""
-    @FocusState private var captureFocused: Bool
     /// The group name while "Group" asks for one; nil otherwise.
     @State private var groupName: String?
     @FocusState private var groupNameFocused: Bool
@@ -20,11 +19,8 @@ struct NotesListView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            notes.emptyScreen(when: store.notes.isEmpty) {
-                ModuleEmptyScreen(
-                    label: L10n.t(.notesEmptyTitle),
-                    sublabel: L10n.t(.notesEmptySub)
-                )
+            NoteGroups(store: store).emptyScreen(when: store.notes.isEmpty) {
+                ModuleEmptyScreen(label: L10n.t(.notesEmptyTitle), sublabel: L10n.t(.notesEmptySub))
             }
             NotesNotice(text: store.lastError)
             SpeechStatusRow(speech: speech)
@@ -36,14 +32,17 @@ struct NotesListView: View {
                 actionBar
                     .transition(.opacity)
             } else {
-                captureBar
+                NoteCaptureBar(text: $captureText, store: store, speech: speech)
                     .transition(.opacity)
             }
         }
         .animation(Theme.stateSpring, value: speech.isRecording)
         .animation(Theme.stateSpring, value: selection.isActive)
-        // Opening the module is consent enough to read the folder.
-        .onAppear { store.activate() }
+        .onAppear {
+            // Opening the module is consent enough to read the folder.
+            store.activate()
+            updateEscapeMonitor(selection.isActive)
+        }
         .onChange(of: store.notes) { _, notes in
             store.selection.prune(existing: Set(notes.map(\.id)))
         }
@@ -55,115 +54,10 @@ struct NotesListView: View {
             // Nothing left to group, e.g. a rescan dropped the picks.
             if empty { groupName = nil }
         }
-        .onAppear { updateEscapeMonitor(selection.isActive) }
         .onDisappear { updateEscapeMonitor(false) }
     }
 
-    // MARK: - List
-
-    @ViewBuilder
-    private var notes: some View {
-        if let latest = store.notes.first {
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 18) {
-                    hero(latest)
-                    ForEach(store.sections) { section in
-                        sectionView(section)
-                    }
-                }
-            }
-        }
-    }
-
-    private func sectionView(_ section: NoteSection) -> some View {
-        let collapsed = !section.isRoot && store.isCollapsed(section.path)
-        return VStack(alignment: .leading, spacing: 8) {
-            NoteSectionHeader(
-                section: section,
-                collapsed: collapsed,
-                selecting: selection.isActive,
-                checked: selection.allSelected(in: section.notes.map(\.id)),
-                onToggleCollapsed: {
-                    withAnimation(.snappy(duration: 0.3)) { store.toggleCollapsed(section.path) }
-                },
-                onToggleAll: {
-                    store.selection.toggleAll(in: section.notes.map(\.id))
-                }
-            )
-            if !collapsed {
-                GroupedCard {
-                    ForEach(Array(section.notes.enumerated()), id: \.element.id) { index, note in
-                        NoteRow(
-                            note: note,
-                            age: Self.age(of: note),
-                            isLast: index == section.notes.count - 1,
-                            selecting: selection.isActive,
-                            checked: selection.contains(note.id)
-                        ) {
-                            click(note)
-                        } onDelete: {
-                            withAnimation(.snappy(duration: 0.3)) { store.delete(note) }
-                        }
-                    }
-                }
-                .transition(.opacity)
-            }
-        }
-    }
-
-    private func hero(_ note: NoteFile) -> some View {
-        Button {
-            click(note)
-        } label: {
-            HeroCard {
-                HStack(spacing: 0) {
-                    if selection.isActive {
-                        NoteCheckbox(checked: selection.contains(note.id))
-                            .padding(.trailing, 8)
-                    }
-                    Text(L10n.t(.notesContinue))
-                        .heroCaption()
-                    Text(" · \(Self.age(of: note))")
-                        .font(Theme.subFont)
-                        .lineLimit(1)
-                        .foregroundStyle(Theme.textTertiary)
-                    Spacer(minLength: 8)
-                    if !selection.isActive {
-                        RowRemoveButton {
-                            withAnimation(.snappy(duration: 0.3)) { store.delete(note) }
-                        }
-                        .help(L10n.t(.calDelete))
-                    }
-                }
-                .frame(minHeight: 24)
-                Text(note.title)
-                    .font(Theme.heroFont)
-                    .lineLimit(2)
-                    .foregroundStyle(Theme.textPrimary)
-                NotePreview(note: note)
-            }
-        }
-        .buttonStyle(PressableStyle())
-    }
-
     // MARK: - Selection
-
-    /// Shift extends over the on-screen order, Cmd (or any click while the
-    /// mode is on) toggles, a plain click opens.
-    private func click(_ note: NoteFile) {
-        let flags = NSEvent.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        if flags.contains(.shift) {
-            store.selection.extend(to: note.id, visibleOrder: visibleOrder)
-        } else if flags.contains(.command) || selection.isActive {
-            store.selection.toggle(note.id)
-        } else {
-            store.open(note)
-        }
-    }
-
-    private var visibleOrder: [String] {
-        NoteSections.visibleOrder(store.sections, hero: store.notes.first?.id, isCollapsed: store.isCollapsed)
-    }
 
     private var selectedNotes: [NoteFile] {
         store.notes.filter { selection.contains($0.id) }
@@ -257,19 +151,147 @@ struct NotesListView: View {
         withAnimation(.snappy(duration: 0.3)) { store.group(batch, named: name) }
         finishSelection()
     }
+}
 
-    private var captureBar: some View {
-        ComposerBar {
-            SpeechMicControl(speech: speech, size: 30) { text in
-                captureText = captureText.isEmpty ? text : captureText + " " + text
+/// Hero card and groups. A view of its own, so that typing in the bars
+/// below does not rebuild every row.
+private struct NoteGroups: View {
+    var store: NotesStore
+
+    private var selection: NoteSelection { store.selection }
+
+    var body: some View {
+        if let latest = store.notes.first {
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 18) {
+                    hero(latest)
+                    ForEach(store.sections) { section in
+                        sectionView(section)
+                    }
+                }
             }
-            TextField(L10n.t(.notesQuickPlaceholder), text: $captureText)
+        }
+    }
+
+    private func sectionView(_ section: NoteSection) -> some View {
+        let collapsed = !section.isRoot && store.isCollapsed(section.path)
+        return VStack(alignment: .leading, spacing: 8) {
+            NoteSectionHeader(
+                section: section,
+                collapsed: collapsed,
+                selecting: selection.isActive,
+                checked: selection.allSelected(in: section.notes.map(\.id)),
+                onToggleCollapsed: {
+                    withAnimation(.snappy(duration: 0.3)) { store.toggleCollapsed(section.path) }
+                },
+                onToggleAll: {
+                    store.selection.toggleAll(in: section.notes.map(\.id))
+                }
+            )
+            if !collapsed {
+                GroupedCard {
+                    // Past a few screens the rows are built as they scroll
+                    // in: thousands at once took seconds and a gigabyte.
+                    if section.notes.count > 40 {
+                        LazyVStack(spacing: 0) { rows(section.notes) }
+                    } else {
+                        rows(section.notes)
+                    }
+                }
+                .transition(.opacity)
+            }
+        }
+    }
+
+    private func rows(_ notes: [NoteFile]) -> some View {
+        ForEach(notes) { note in
+            NoteRow(
+                note: note,
+                age: age(of: note),
+                isLast: note.id == notes.last?.id,
+                selecting: selection.isActive,
+                checked: selection.contains(note.id)
+            ) {
+                click(note)
+            } onDelete: {
+                delete(note)
+            }
+        }
+    }
+
+    private func hero(_ note: NoteFile) -> some View {
+        Button {
+            click(note)
+        } label: {
+            HeroCard {
+                HStack(spacing: 0) {
+                    if selection.isActive {
+                        NoteCheckbox(checked: selection.contains(note.id))
+                            .padding(.trailing, 8)
+                    }
+                    Text(L10n.t(.notesContinue))
+                        .heroCaption()
+                    Text(" · \(age(of: note))")
+                        .font(Theme.subFont)
+                        .lineLimit(1)
+                        .foregroundStyle(Theme.textTertiary)
+                    Spacer(minLength: 8)
+                    if !selection.isActive {
+                        RowRemoveButton { delete(note) }
+                            .help(L10n.t(.calDelete))
+                    }
+                }
+                .frame(minHeight: 24)
+                Text(note.title)
+                    .font(Theme.heroFont)
+                    .lineLimit(2)
+                    .foregroundStyle(Theme.textPrimary)
+                NotePreview(note: note)
+            }
+        }
+        .buttonStyle(PressableStyle())
+    }
+
+    private func delete(_ note: NoteFile) {
+        withAnimation(.snappy(duration: 0.3)) { store.delete(note) }
+    }
+
+    private func age(of note: NoteFile) -> String {
+        L10n.age(since: note.modifiedAt, olderThanADay: NotesModuleView.dateFormatter)
+    }
+
+    /// Shift extends over the on-screen order, Cmd (or any click while the
+    /// mode is on) toggles, a plain click opens.
+    private func click(_ note: NoteFile) {
+        let flags = NSEvent.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if flags.contains(.shift) {
+            let order = NoteSections.visibleOrder(store.sections, hero: store.notes.first?.id, isCollapsed: store.isCollapsed)
+            store.selection.extend(to: note.id, visibleOrder: order)
+        } else if flags.contains(.command) || selection.isActive {
+            store.selection.toggle(note.id)
+        } else {
+            store.open(note)
+        }
+    }
+}
+
+/// Mic, quick capture field, and the folder chooser or Send.
+private struct NoteCaptureBar: View {
+    @Binding var text: String
+    var store: NotesStore
+    var speech: SpeechCaptureService
+
+    var body: some View {
+        ComposerBar {
+            SpeechMicControl(speech: speech, size: 30) { spoken in
+                text = text.isEmpty ? spoken : text + " " + spoken
+            }
+            TextField(L10n.t(.notesQuickPlaceholder), text: $text)
                 .textFieldStyle(.plain)
                 .font(Theme.bodyFont)
                 .foregroundStyle(Theme.textPrimary)
-                .focused($captureFocused)
-                .onSubmit(submitCapture)
-            if captureText.isEmpty {
+                .onSubmit(submit)
+            if text.isEmpty {
                 ModuleButton(systemName: "folder", height: 30) {
                     store.pickFolder(activating: true)
                 }
@@ -277,22 +299,16 @@ struct NotesListView: View {
             } else {
                 // Visible send affordance — Enter works too, but the button
                 // removes any guesswork.
-                ModuleButton(systemName: "arrow.up", kind: .light, height: 30) {
-                    submitCapture()
-                }
-                .transition(.opacity.combined(with: .scale(scale: 0.8)))
+                ModuleButton(systemName: "arrow.up", kind: .light, height: 30, action: submit)
+                    .transition(.opacity.combined(with: .scale(scale: 0.8)))
             }
         }
-        .animation(Theme.stateSpring, value: captureText.isEmpty)
+        .animation(Theme.stateSpring, value: text.isEmpty)
     }
 
-    private func submitCapture() {
-        store.quickCapture(captureText)
-        captureText = ""
-    }
-
-    private static func age(of note: NoteFile) -> String {
-        L10n.age(since: note.modifiedAt, olderThanADay: NotesModuleView.dateFormatter)
+    private func submit() {
+        store.quickCapture(text)
+        text = ""
     }
 }
 

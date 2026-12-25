@@ -30,17 +30,17 @@ final class CalendarService {
     /// Narrowed to the switcher's account: what the module's views show.
     private(set) var shownEventsByDay: [Date: [CalendarEvent]] = [:]
     /// The last load, undeduplicated: a new switcher choice re-filters it.
-    @ObservationIgnored private var loaded: (events: [CalendarEvent], range: DateInterval?) = ([], nil)
+    @ObservationIgnored private var loaded: (events: [CalendarEvent], range: DateInterval) = ([], DateInterval())
     /// Every calendar source, the system one first.
     private(set) var sources: [any CalendarSource]
 
     /// Calendars the user picked. Empty means "all of them".
-    private(set) var enabledCalendarIDs: Set<String> = []
+    private(set) var enabledCalendarIDs: Set<String>
     /// The switcher's stored account; nil is "All calendars" (see `sourceFilter`).
     private(set) var chosenAccount: String?
     /// Agenda-first: the list is what answers "when is my next meeting";
     /// the grid stays one toggle away.
-    private(set) var displayMode: CalendarDisplayMode = .listOnly
+    private(set) var displayMode: CalendarDisplayMode
     /// Calendar-visibility picker, shown in place of the content. Lives here
     /// because the panel header owns the toggle.
     var showingPicker = false
@@ -99,6 +99,8 @@ final class CalendarService {
     /// started (a slow source, a month stepped twice) is dropped.
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var loadTask: Task<Void, Never>?
+    /// `loadTask` has not started yet.
+    @ObservationIgnored private var loadIsPending = false
     @ObservationIgnored private let log = Logger(subsystem: "com.dk2la.pocket", category: "calendar")
     @ObservationIgnored private static let enabledKey = "calendar.enabledIDs"
     @ObservationIgnored private static let modeKey = "calendar.displayMode"
@@ -132,13 +134,8 @@ final class CalendarService {
         displayedMonth = now()
         selectedDay = today
         creationDay = today
-        if let stored = defaults.array(forKey: Self.enabledKey) as? [String] {
-            enabledCalendarIDs = Set(stored)
-        }
-        if let raw = defaults.string(forKey: Self.modeKey),
-           let mode = CalendarDisplayMode(rawValue: raw) {
-            displayMode = mode
-        }
+        enabledCalendarIDs = Set(defaults.stringArray(forKey: Self.enabledKey) ?? [])
+        displayMode = defaults.string(forKey: Self.modeKey).flatMap(CalendarDisplayMode.init) ?? .listOnly
         chosenAccount = defaults.string(forKey: Self.accountKey)
         for source in sources { attach(source) }
         updateAccess()
@@ -169,11 +166,11 @@ final class CalendarService {
         }
         if isDemo {
             parkedEnabledIDs = parkedEnabledIDs.filter { !isOwned($0) }
-        } else if enabledCalendarIDs.contains(where: isOwned) {
-            enabledCalendarIDs = enabledCalendarIDs.filter { !isOwned($0) }
-            saveVisibility()
-        }
-        if !isDemo {
+        } else {
+            if enabledCalendarIDs.contains(where: isOwned) {
+                enabledCalendarIDs = enabledCalendarIDs.filter { !isOwned($0) }
+                saveVisibility()
+            }
             calendars.removeAll { $0.sourceID == id }
             writableCalendars.removeAll { $0.sourceID == id }
             loaded.events.removeAll { $0.sourceID == id }
@@ -185,7 +182,7 @@ final class CalendarService {
     }
 
     func status(ofSource id: String) -> CalendarSourceStatus? {
-        sources.first { $0.id == id }?.status
+        source(id: id)?.status
     }
 
     /// The system calendars wait for the permission (not asked yet, or
@@ -218,18 +215,19 @@ final class CalendarService {
         sources.first { $0.id == id }
     }
 
-    /// Granted when any source is ready, or unreachable with its last
-    /// events to show. Denied only when the system permission was refused
-    /// and no other source makes up for it. Demo mode always claims access,
-    /// and the real answer applies on exit.
+    /// The sources with calendars to show: ready, or unreachable with
+    /// their last ones.
+    private var openSources: [any CalendarSource] {
+        sources.filter { $0.status != .needsPermission }
+    }
+
+    /// Denied only when the system permission was refused and no other
+    /// source makes up for it. Demo mode always claims access, and the real
+    /// answer applies on exit.
     private func updateAccess() {
-        guard !isDemo else {
-            access = .granted
-            return
-        }
-        access = if sources.contains(where: { $0.status != .needsPermission }) {
+        access = if isDemo || !openSources.isEmpty {
             .granted
-        } else if permission?.wasRefused == true {
+        } else if systemPermissionRefused {
             .denied
         } else {
             .unknown
@@ -263,14 +261,8 @@ final class CalendarService {
 
     func toggleCalendar(_ calendarID: String) {
         // An empty set means "everything"; materialise it before excluding.
-        if enabledCalendarIDs.isEmpty {
-            enabledCalendarIDs = Set(calendars.map(\.id))
-        }
-        if enabledCalendarIDs.contains(calendarID) {
-            enabledCalendarIDs.remove(calendarID)
-        } else {
-            enabledCalendarIDs.insert(calendarID)
-        }
+        let enabled = enabledCalendarIDs.isEmpty ? Set(calendars.map(\.id)) : enabledCalendarIDs
+        enabledCalendarIDs = enabled.symmetricDifference([calendarID])
         if !isDemo {
             saveVisibility()
         }
@@ -279,11 +271,9 @@ final class CalendarService {
 
     // MARK: - Source switcher
 
-    func setSourceFilter(_ filter: CalendarSourceFilter) {
-        switch filter {
-        case .all: chosenAccount = nil
-        case .account(let key): chosenAccount = key
-        }
+    /// Narrows the module's views to one account; nil shows all calendars.
+    func setSourceFilter(_ account: String?) {
+        chosenAccount = account
         if !isDemo {
             defaults.set(chosenAccount, forKey: Self.accountKey)
         }
@@ -304,7 +294,6 @@ final class CalendarService {
 
     func openAddCalendar() {
         resetScreens()
-        addCalendarProvider = nil
         calendarWasAdded = false
         isAddingCalendar = true
     }
@@ -344,7 +333,7 @@ final class CalendarService {
             enabledCalendarIDs.formUnion(added.map(\.id))
             saveVisibility()
         }
-        setSourceFilter(.all)
+        setSourceFilter(nil)
         closeAddCalendar()
         calendarWasAdded = true
     }
@@ -355,18 +344,17 @@ final class CalendarService {
 
     // MARK: - Navigation
 
-    func step(months: Int) {
-        guard let next = calendar.date(byAdding: .month, value: months, to: displayedMonth) else { return }
-        displayedMonth = next
-        reload()
-    }
-
     func select(day: Date) {
         selectedDay = calendar.startOfDay(for: day)
         if !calendar.isDate(selectedDay, equalTo: displayedMonth, toGranularity: .month) {
             displayedMonth = selectedDay
             reload()
         }
+    }
+
+    /// Moves the selected day by `steps` weeks or days.
+    func step(_ steps: Int, columns: WeekGridLayout.Columns) {
+        select(day: WeekGridLayout.step(from: selectedDay, by: steps, columns: columns, calendar: calendar))
     }
 
     func goToToday() {
@@ -438,14 +426,9 @@ final class CalendarService {
     /// first source's own preference (the system default calendar), else
     /// the first writable calendar.
     var defaultCalendarIdentifier: String? {
-        if isDemo { return writableCalendars.first?.id }
-        let writable = Set(writableCalendars.map(\.id))
-        for source in sources {
-            if let preferred = source.defaultCalendarID, writable.contains(preferred) {
-                return preferred
-            }
-        }
-        return writableCalendars.first?.id
+        let writable = writableCalendars.map(\.id)
+        let preferred = isDemo ? [] : sources.compactMap(\.defaultCalendarID)
+        return preferred.first(where: writable.contains) ?? writable.first
     }
 
     /// Blank form for `creationDay` (at the grid's slot, when one was
@@ -463,37 +446,10 @@ final class CalendarService {
         return EventDraft.new(on: creationDay, calendarIdentifier: calendarID, calendar: calendar)
     }
 
-    /// Hands the form to the source that owns it — the edited event's
-    /// source, or for a new event the source of the picked calendar — and
-    /// shows the result's detail card. The month is reloaded so lists and
-    /// dots catch up.
+    /// Hands the form to the source that owns it and shows the result's
+    /// detail card. The month is reloaded so lists and dots catch up.
     func save(draft: EventDraft) async throws {
-        if isDemo {
-            saveDemo(draft: draft)
-            return
-        }
-        var draft = draft
-        let owner: any CalendarSource
-        if let id = draft.id {
-            guard let sourceID = sourceIDOfEvent(id), let found = source(id: sourceID) else {
-                throw CalendarSourceError.eventNotFound
-            }
-            owner = found
-        } else {
-            // A calendar that vanished or turned read-only falls back to the
-            // default one, as Calendar.app does.
-            if !writableCalendars.contains(where: { $0.id == draft.calendarIdentifier }) {
-                guard let fallback = defaultCalendarIdentifier else { throw CalendarSourceError.noWritableCalendar }
-                draft.calendarIdentifier = fallback
-            }
-            guard let info = writableCalendars.first(where: { $0.id == draft.calendarIdentifier }),
-                  let found = source(id: info.sourceID)
-            else { throw CalendarSourceError.noWritableCalendar }
-            owner = found
-        }
-        let saved = try await owner.save(draft)
-        log.info("saved event source=\(owner.id, privacy: .private) new=\(draft.id == nil, privacy: .public)")
-
+        let saved = isDemo ? saveDemo(draft) : try await saveToSource(draft)
         lastError = nil
         isCreating = false
         editingEvent = nil
@@ -501,12 +457,33 @@ final class CalendarService {
         await refresh()
     }
 
+    /// The owner is the edited event's source, or for a new event the
+    /// source of the picked calendar.
+    private func saveToSource(_ draft: EventDraft) async throws -> CalendarEvent {
+        var draft = draft
+        let owner: any CalendarSource
+        if let id = draft.id {
+            guard let found = sourceIDOfEvent(id).flatMap(source) else { throw CalendarSourceError.eventNotFound }
+            owner = found
+        } else {
+            // A calendar that vanished or turned read-only falls back to the
+            // default one, as Calendar.app does.
+            let picked = writableCalendars.first { $0.id == draft.calendarIdentifier }
+                ?? writableCalendars.first { $0.id == defaultCalendarIdentifier }
+            guard let picked, let found = source(id: picked.sourceID) else { throw CalendarSourceError.noWritableCalendar }
+            draft.calendarIdentifier = picked.id
+            owner = found
+        }
+        let saved = try await owner.save(draft)
+        log.info("saved event source=\(owner.id, privacy: .private) new=\(draft.id == nil, privacy: .public)")
+        return saved
+    }
+
     /// The source of the event with this `eventIdentifier`: the one open in
     /// the form or the card, else any loaded one.
     private func sourceIDOfEvent(_ eventIdentifier: String) -> String? {
-        let known = [editingEvent, selectedEvent].compactMap { $0 }
-            + eventsByDay.values.lazy.flatMap { $0 }
-        return known.first { $0.eventIdentifier == eventIdentifier }?.sourceID
+        let open = [editingEvent, selectedEvent].compactMap { $0 }
+        return (open + eventsByDay.values.joined()).first { $0.eventIdentifier == eventIdentifier }?.sourceID
     }
 
     /// Removes this occurrence only; the detail card closes with it.
@@ -523,16 +500,21 @@ final class CalendarService {
         await refresh()
     }
 
-    /// Where the event lives at home: Calendar.app for a system event.
-    func pageURL(for event: CalendarEvent) -> URL? {
-        source(id: event.sourceID)?.pageURL(for: event)
+    /// Hands the event to its home app or page (Calendar.app for a system
+    /// event). EventKit cannot add invitees on macOS, so that is where
+    /// attendees get managed.
+    func openInCalendarApp(_ event: CalendarEvent) {
+        guard let url = source(id: event.sourceID)?.pageURL(for: event) else { return }
+        NSWorkspace.shared.open(url)
     }
 
-    /// Hands the event to its home app or page. EventKit cannot add
-    /// invitees on macOS, so that is where attendees get managed.
-    func openInCalendarApp(_ event: CalendarEvent) {
-        guard let url = pageURL(for: event) else { return }
-        NSWorkspace.shared.open(url)
+    /// Runs a save or a delete; a failure shows on the form or the card.
+    func attempt(_ change: () async throws -> Void) async {
+        do {
+            try await change()
+        } catch {
+            lastError = error.calendarMessage
+        }
     }
 }
 
@@ -540,8 +522,14 @@ final class CalendarService {
 
 extension CalendarService {
     /// Starts a load and returns at once; for buttons and change notes.
+    /// Calls made before it starts share it.
     func reload() {
-        loadTask = Task { await refresh() }
+        guard !loadIsPending else { return }
+        loadIsPending = true
+        loadTask = Task {
+            loadIsPending = false
+            await refresh()
+        }
     }
 
     /// Waits for the load `reload()` started last.
@@ -550,44 +538,39 @@ extension CalendarService {
     }
 
     /// Loads the calendars of every source and the events of the displayed
-    /// month (padded by a week on both sides so leading and trailing grid
-    /// days show their dots), then shows them unless a newer load started.
+    /// month, then shows them unless a newer load started.
     func refresh() async {
-        if isDemo {
-            reloadDemo()
+        let range = loadedRange()
+        guard !isDemo else {
+            show(demoEvents.filter {
+                isEnabled($0.calendarIdentifier) && $0.end > range.start && $0.start < range.end
+            }, in: range)
             return
         }
         generation += 1
         let current = generation
         updateAccess()
 
-        for source in sources where source.status != .needsPermission {
+        for source in openSources {
             await source.reloadCalendars()
         }
-        guard current == generation, !isDemo else { return }
-        let loaded = sources.filter { $0.status != .needsPermission }
-        let all = loaded.flatMap(\.calendars)
-        noticeAddedCalendars(loaded: Set(loaded.map(\.id)), calendars: all)
+        guard current == generation else { return }
+        let open = openSources
+        let all = open.flatMap(\.calendars)
+        noticeAddedCalendars(loaded: Set(open.map(\.id)), calendars: all)
         calendars = all.sorted { ($0.sourceTitle, $0.title) < ($1.sourceTitle, $1.title) }
         hasLoadedCalendars = true
-        let ready = Set(sources.filter { $0.status == .ready }.map(\.id))
-        writableCalendars = all
-            .filter { $0.isWritable && ready.contains($0.sourceID) }
-            .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+        writableCalendars = Self.writable(open.filter { $0.status == .ready }.flatMap(\.calendars))
 
-        guard let range = loadedRange() else {
-            show([], in: nil)
-            return
-        }
         var fetched: [CalendarEvent] = []
         var activeCount = 0
-        for source in sources where source.status != .needsPermission {
+        for source in openSources {
             let active = Set(source.calendars.map(\.id).filter(isEnabled))
             guard !active.isEmpty else { continue }
             activeCount += active.count
             fetched += await source.events(in: range, calendarIDs: active)
         }
-        guard current == generation, !isDemo else { return }
+        guard current == generation else { return }
 
         show(fetched, in: range)
         log.info("""
@@ -599,41 +582,34 @@ extension CalendarService {
         """)
     }
 
-    /// The same meeting often exists in several calendars (work Exchange +
-    /// a Google invite) — keep
-    /// the first of each title and exact start and end.
-    private static func deduplicated(_ events: [CalendarEvent]) -> [CalendarEvent] {
-        var seen = Set<String>()
-        return events.filter { event in
-            seen.insert("\(event.title)|\(event.start.timeIntervalSince1970)|\(event.end.timeIntervalSince1970)").inserted
-        }
+    private static func writable(_ calendars: [CalendarInfo]) -> [CalendarInfo] {
+        calendars
+            .filter(\.isWritable)
+            .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
     }
 
-    /// The displayed month, padded by a week on both sides, and always the
-    /// whole Monday-first week of the selected day — the week-by-hours
-    /// grid shows it even when it reaches into the next or previous month.
-    private func loadedRange() -> DateInterval? {
-        guard let month = calendar.dateInterval(of: .month, for: displayedMonth),
-              var start = calendar.date(byAdding: .day, value: -7, to: month.start),
-              var end = calendar.date(byAdding: .day, value: 7, to: month.end)
-        else { return nil }
+    /// The displayed month, padded by a week on both sides so leading and
+    /// trailing days show their dots, and always the whole Monday-first
+    /// week of the selected day — the week-by-hours grid shows it even when
+    /// it reaches into the next or previous month.
+    private func loadedRange() -> DateInterval {
         let week = WeekGridLayout.week(containing: selectedDay, calendar: calendar)
-        if let first = week.first, let last = week.last,
-           let weekEnd = calendar.date(byAdding: .day, value: 1, to: last) {
-            start = min(start, first)
-            end = max(end, weekEnd)
-        }
-        return DateInterval(start: start, end: end)
+        guard let month = calendar.dateInterval(of: .month, for: displayedMonth),
+              let start = calendar.date(byAdding: .day, value: -7, to: month.start),
+              let end = calendar.date(byAdding: .day, value: 7, to: month.end),
+              let monday = week.first, let sunday = week.last,
+              let weekEnd = calendar.date(byAdding: .day, value: 1, to: sunday)
+        else { return DateInterval(start: selectedDay, duration: 0) }
+        return DateInterval(start: min(start, monday), end: max(end, weekEnd))
     }
 
     /// Shows a loaded month. An open detail card follows external edits; a
     /// vanished event keeps its last known values until the user closes it.
-    private func show(_ events: [CalendarEvent], in range: DateInterval?) {
+    private func show(_ events: [CalendarEvent], in range: DateInterval) {
         loaded = (events, range)
         showLoaded()
-        let grouped = eventsByDay
         if let open = selectedEvent,
-           let fresh = grouped.values.lazy.flatMap({ $0 }).first(where: { $0.id == open.id }) {
+           let fresh = eventsByDay.values.joined().first(where: { $0.id == open.id }) {
             selectedEvent = fresh
         }
     }
@@ -642,45 +618,37 @@ extension CalendarService {
     /// switcher's account for `shownEventsByDay`. Each list is deduplicated
     /// on its own, so a meeting held in two accounts shows in either.
     private func showLoaded() {
-        guard let range = loaded.range else {
-            eventsByDay = [:]
-            shownEventsByDay = [:]
+        eventsByDay = grouped(loaded.events)
+        guard let account = sourceFilter else {
+            shownEventsByDay = eventsByDay
             return
         }
-        eventsByDay = group(Self.deduplicated(loaded.events), in: range)
-        switch sourceFilter {
-        case .all:
-            shownEventsByDay = eventsByDay
-        case .account(let key):
-            let inAccount = Set(calendars.filter { CalendarSourceAccount.key(of: $0) == key }.map(\.id))
-            let events = loaded.events.filter { inAccount.contains($0.calendarIdentifier) }
-            shownEventsByDay = group(Self.deduplicated(events), in: range)
-        }
+        let inAccount = Set(calendars(in: account).map(\.id))
+        shownEventsByDay = grouped(loaded.events.filter { inAccount.contains($0.calendarIdentifier) })
     }
 
     /// Events by the days they cover, each day's list sorted all-day first.
-    /// A multi-day event belongs to every day it covers. The last day is
-    /// the one containing (end − 1s): an event ending exactly at midnight —
-    /// which is how EventKit ends all-day events — must not spill onto the
-    /// next day. Clipped to the loaded window so a months-long event does
-    /// not register hundreds of days.
-    private func group(_ events: [CalendarEvent], in range: DateInterval) -> [Date: [CalendarEvent]] {
-        var grouped: [Date: [CalendarEvent]] = [:]
+    /// The same meeting often exists in several calendars (work Exchange + a
+    /// Google invite): the first of each title and exact start and end is
+    /// kept. A multi-day event belongs to every day it covers, clipped to the
+    /// loaded window so a months-long one does not register hundreds of days.
+    private func grouped(_ events: [CalendarEvent]) -> [Date: [CalendarEvent]] {
+        var seen = Set<String>()
+        var days: [Date: [CalendarEvent]] = [:]
         for event in events {
-            var day = max(calendar.startOfDay(for: event.start), range.start)
-            let lastDay = min(calendar.startOfDay(for: max(event.start, event.end - 1)), range.end)
+            let times = "\(event.start.timeIntervalSince1970)|\(event.end.timeIntervalSince1970)"
+            guard seen.insert("\(event.title)|\(times)").inserted else { continue }
+            var day = max(calendar.startOfDay(for: event.start), loaded.range.start)
+            let lastDay = min(event.lastDay(in: calendar), loaded.range.end)
             while day <= lastDay {
-                grouped[day, default: []].append(event)
-                guard let next = calendar.date(byAdding: .day, value: 1, to: day) else { break }
+                days[day, default: []].append(event)
+                guard day < lastDay, let next = calendar.date(byAdding: .day, value: 1, to: day) else { break }
                 day = next
             }
         }
-        for (day, events) in grouped {
-            grouped[day] = events.sorted { lhs, rhs in
-                lhs.isAllDay == rhs.isAllDay ? lhs.start < rhs.start : lhs.isAllDay
-            }
+        return days.mapValues { events in
+            events.sorted { $0.isAllDay == $1.isAllDay ? $0.start < $1.start : $0.isAllDay }
         }
-        return grouped
     }
 }
 
@@ -701,8 +669,7 @@ extension CalendarService {
         demoEvents = events
         access = .granted
         calendars = demoCalendars
-        writableCalendars = demoCalendars
-            .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+        writableCalendars = Self.writable(demoCalendars)
         resetScreens()
         goToToday()
     }
@@ -717,7 +684,7 @@ extension CalendarService {
         updateAccess()
         calendars = []
         writableCalendars = []
-        show([], in: nil)
+        show([], in: DateInterval())
         goToToday()
     }
 
@@ -731,27 +698,14 @@ extension CalendarService {
         lastError = nil
     }
 
-    /// The scripted events of the displayed month, filtered like the real
-    /// ones by the calendar picker.
-    private func reloadDemo() {
-        guard let range = loadedRange() else {
-            show([], in: nil)
-            return
-        }
-        let visible = demoEvents.filter {
-            isEnabled($0.calendarIdentifier) && $0.end > range.start && $0.start < range.end
-        }
-        show(visible, in: range)
-    }
-
-    /// Writes the form into the scripted list — a new event or an edit in
-    /// place — and shows its detail card, like a real save.
-    private func saveDemo(draft: EventDraft) {
+    /// Writes the form into the scripted list: a new event or an edit in
+    /// place.
+    private func saveDemo(_ draft: EventDraft) -> CalendarEvent {
         let info = calendars.first { $0.id == draft.calendarIdentifier } ?? writableCalendars.first
         let existing = draft.id.flatMap { id in demoEvents.first { $0.eventIdentifier == id } }
         let id = existing?.id ?? "demo.event.\(UUID().uuidString)"
-        let (start, end) = storedRange(of: draft)
-        let url = Self.nonEmpty(draft.url).flatMap(URL.init(string:))
+        let (start, end) = draft.storedRange(in: calendar)
+        let url = draft.url.nonBlank.flatMap { URL(string: $0) }
         let event = CalendarEvent(
             id: id,
             title: draft.trimmedTitle,
@@ -760,8 +714,8 @@ extension CalendarService {
             isAllDay: draft.isAllDay,
             color: info?.color ?? .blue,
             joinURL: url?.scheme?.hasPrefix("http") == true ? url : existing?.joinURL,
-            location: Self.nonEmpty(draft.location),
-            notes: Self.nonEmpty(draft.notes),
+            location: draft.location.nonBlank,
+            notes: draft.notes.nonBlank,
             url: url,
             calendarTitle: info?.title ?? "",
             calendarIdentifier: info?.id ?? "",
@@ -772,10 +726,6 @@ extension CalendarService {
         )
         demoEvents.removeAll { $0.id == id }
         demoEvents.append(event)
-        lastError = nil
-        isCreating = false
-        editingEvent = nil
-        selectedEvent = event
-        reloadDemo()
+        return event
     }
 }

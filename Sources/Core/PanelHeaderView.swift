@@ -12,18 +12,25 @@ struct PanelHeaderView: View {
     var body: some View {
         HStack(spacing: 4) {
             ModuleBackButton(tab: tab, services: services)
-            Text(headerTitle)
+            Text(tab.title)
                 .font(Theme.titleFont)
                 .lineLimit(1)
                 .foregroundStyle(Theme.textPrimary)
                 .padding(.leading, 4)
             if tab == .email, let badge = services.emailService.unreadBadge {
-                UnreadBadge(text: badge)
+                Text(badge)
+                    .font(Theme.captionFont)
+                    .fontWeight(.semibold)
+                    .monospacedDigit()
+                    .foregroundStyle(Color.white)
+                    .padding(.horizontal, 5)
+                    .frame(minWidth: 18, minHeight: 18)
+                    .background(Theme.critical, in: Capsule())
                     .padding(.leading, 4)
             }
-            if tab == .calendar, showsCalendarDate {
+            if tab == .calendar, services.calendarService.displayMode == .listOnly, services.calendarService.isOnEventsScreen {
                 // The agenda's date; the week view carries its own range.
-                Text(Self.dateFormatter.string(from: Date()))
+                Text(CalendarService.dayFormatter.string(from: Date()))
                     .font(Theme.bodyFont)
                     .lineLimit(1)
                     .foregroundStyle(Theme.textTertiary)
@@ -37,36 +44,11 @@ struct PanelHeaderView: View {
         .padding(.top, 10)
         .padding(.bottom, 2)
     }
-
-    private var headerTitle: String { tab.title }
-
-    private var showsCalendarDate: Bool {
-        let calendar = services.calendarService
-        return calendar.displayMode == .listOnly && calendar.isOnEventsScreen
-    }
-
-    private static let dateFormatter = DateFormatter(template: "EEE d MMM")
-}
-
-/// Red count capsule after the mail title.
-struct UnreadBadge: View {
-    let text: String
-
-    var body: some View {
-        Text(text)
-            .font(Theme.captionFont)
-            .fontWeight(.semibold)
-            .monospacedDigit()
-            .foregroundStyle(Color.white)
-            .padding(.horizontal, 5)
-            .frame(minWidth: 18, minHeight: 18)
-            .background(Theme.critical, in: Capsule())
-    }
 }
 
 /// Chevron shown whenever the module is one level deep; always returns to
 /// the module's root.
-struct ModuleBackButton: View {
+private struct ModuleBackButton: View {
     let tab: ModuleTab
     var services: ModuleServices
 
@@ -79,72 +61,45 @@ struct ModuleBackButton: View {
     private var backAction: (() -> Void)? {
         switch tab {
         case .email:
-            if services.emailService.isComposeOpen {
-                { services.emailService.closeCompose() }
-            } else if services.emailService.openMessage != nil {
-                { services.emailService.closeMessage() }
-            } else if services.emailService.needsSetup, services.emailService.setup.isActive {
-                { services.emailService.setup.cancel() }
-            } else {
-                nil
-            }
+            let mail = services.emailService
+            if mail.isComposeOpen { return mail.closeCompose }
+            if mail.openMessage != nil { return mail.closeMessage }
+            if mail.needsSetup, mail.setup.isActive { return mail.setup.cancel }
         case .notes:
-            if services.notesStore.openNote != nil {
-                {
-                    services.notesStore.commitTitle()
-                    services.notesStore.closeEditor()
+            let notes = services.notesStore
+            if notes.openNote != nil {
+                return {
+                    notes.commitTitle()
+                    notes.closeEditor()
                 }
-            } else if services.notesStore.isShowingTrash {
-                { services.notesStore.closeTrash() }
-            } else {
-                nil
             }
+            if notes.isShowingTrash { return notes.closeTrash }
         case .calendar:
-            calendarBackAction
+            // Form → card → list, one level per chevron.
+            let calendar = services.calendarService
+            if calendar.addCalendarProvider != nil { return calendar.showAddCalendarTiles }
+            if calendar.isAddingCalendar { return calendar.closeAddCalendar }
+            if calendar.editingEvent != nil { return calendar.cancelEditing }
+            if calendar.isCreating { return calendar.cancelCreating }
+            if calendar.selectedEvent != nil { return calendar.closeEvent }
+            if calendar.showingPicker { return { calendar.showingPicker = false } }
         case .assistant:
-            assistantBackAction
+            // Form → chooser → chat. The chooser has no way back while
+            // there is no provider to chat with.
+            let setup = services.assistantService.setup
+            if services.assistantService.isDemo || setup.phase == .closed { return nil }
+            if setup.phase != .chooser || setup.canClose { return setup.back }
         case .chats:
-            ChatsHeader.backAction(for: services.chatsService)
+            return ChatsHeader.backAction(for: services.chatsService)
         default:
-            nil
-        }
-    }
-
-    /// Form → chooser → chat. The chooser has no way back while there is
-    /// no provider to chat with.
-    private var assistantBackAction: (() -> Void)? {
-        let assistant = services.assistantService
-        guard !assistant.isDemo else { return nil }
-        let setup = assistant.setup
-        switch setup.phase {
-        case .closed: return nil
-        case .chooser: return setup.canClose ? { setup.back() } : nil
-        case .ownKey, .testing, .waiting: return { setup.back() }
-        }
-    }
-
-    /// Form → card → list, one level per chevron.
-    private var calendarBackAction: (() -> Void)? {
-        let calendar = services.calendarService
-        if calendar.addCalendarProvider != nil {
-            return { calendar.showAddCalendarTiles() }
-        } else if calendar.isAddingCalendar {
-            return { calendar.closeAddCalendar() }
-        } else if calendar.editingEvent != nil {
-            return { calendar.cancelEditing() }
-        } else if calendar.isCreating {
-            return { calendar.cancelCreating() }
-        } else if calendar.selectedEvent != nil {
-            return { calendar.closeEvent() }
-        } else if calendar.showingPicker {
-            return { calendar.showingPicker = false }
+            break
         }
         return nil
     }
 }
 
 /// The module's few header actions on the widget panel.
-struct ModuleAccessoriesView: View {
+private struct ModuleAccessoriesView: View {
     let tab: ModuleTab
     var services: ModuleServices
 
@@ -159,17 +114,9 @@ struct ModuleAccessoriesView: View {
         case .notes:
             notesAccessories
         case .clipboard:
-            if !services.clipboardStore.entries.isEmpty {
-                HeaderIconButton("trash", help: L10n.t(.clipClear)) {
-                    services.clipboardStore.clear()
-                }
-            }
+            clearButton(isShown: !services.clipboardStore.entries.isEmpty, action: services.clipboardStore.clear)
         case .shelf:
-            if !services.shelfStore.items.isEmpty {
-                HeaderIconButton("trash", help: L10n.t(.clipClear)) {
-                    services.shelfStore.clear()
-                }
-            }
+            clearButton(isShown: !services.shelfStore.items.isEmpty, action: services.shelfStore.clear)
         case .playbooks:
             HeaderIconButton("plus", help: L10n.t(.playAdd)) {
                 requestSettings()
@@ -181,6 +128,13 @@ struct ModuleAccessoriesView: View {
         }
     }
 
+    @ViewBuilder
+    private func clearButton(isShown: Bool, action: @escaping () -> Void) -> some View {
+        if isShown {
+            HeaderIconButton("trash", help: L10n.t(.clipClear), action: action)
+        }
+    }
+
     /// "Select" / "Done" toggles the list's selection mode; "+" hides
     /// while it is on, since a click there should pick, not create.
     @ViewBuilder
@@ -189,17 +143,19 @@ struct ModuleAccessoriesView: View {
         // An open note carries its own Delete, in the editor.
         if store.openNote == nil, !store.isShowingTrash {
             if !store.notes.isEmpty || store.selection.isActive {
-                HeaderModeButton(
-                    label: L10n.t(store.selection.isActive ? .notesDone : .notesSelect),
-                    active: store.selection.isActive
-                ) {
+                let selecting = store.selection.isActive
+                // Worded: an icon alone would hide the rare mode switch.
+                HeaderButton {
                     withAnimation(Theme.stateSpring) {
-                        if store.selection.isActive {
+                        if selecting {
                             store.selection.clear()
                         } else {
                             store.selection.begin()
                         }
                     }
+                } label: { hovered in
+                    HeaderButtonText(text: L10n.t(selecting ? .notesDone : .notesSelect))
+                        .foregroundStyle(selecting ? Theme.accent : hovered ? Theme.textPrimary : Theme.textSecondary)
                 }
             }
             if !store.selection.isActive {
@@ -266,12 +222,16 @@ struct ModuleAccessoriesView: View {
     private var assistantAccessories: some View {
         let assistant = services.assistantService
         if let config = assistant.config, assistant.isDemo || !assistant.setup.isOpen {
-            // Who answers; opens the chooser over the conversation.
-            HeaderTextButton(Self.providerLabel(config), help: L10n.t(.asstChangeProvider)) {
+            // Who answers; opens the chooser over the conversation. It has
+            // to be read, not guessed from a glyph.
+            HeaderButton(help: L10n.t(.asstChangeProvider)) {
                 services.speechSynthesis.stop()
                 if !assistant.isDemo {
                     assistant.setup.open()
                 }
+            } label: { hovered in
+                HeaderButtonText(text: providerLabel(config), systemName: "chevron.down")
+                    .foregroundStyle(hovered ? Theme.textSecondary : Theme.textTertiary)
             }
             HeaderIconButton("waveform", active: assistant.isVoiceMode) {
                 let enabled = !assistant.isVoiceMode
@@ -288,68 +248,72 @@ struct ModuleAccessoriesView: View {
             }
         }
     }
-}
 
-extension ModuleAccessoriesView {
     /// "Claude", "ChatGPT", or the service behind an own key.
-    static func providerLabel(_ config: AssistantConfig) -> String {
+    private func providerLabel(_ config: AssistantConfig) -> String {
         guard !config.provider.isCLI else { return config.provider.title }
         return AssistantAPIPreset.matching(config.baseURL)?.title ?? L10n.t(.asstOwnKey)
     }
 }
 
-/// A header action that has to be read, not guessed from a glyph: the
-/// assistant's provider. Same hover and height as `HeaderIconButton`.
-struct HeaderTextButton: View {
-    let label: String
-    var help: String?
+/// What every header action is: a 28pt high target with a tile behind it while
+/// the pointer is over it. `label` draws the content for that state.
+private struct HeaderButton<Label: View>: View {
+    var help = ""
     let action: () -> Void
+    @ViewBuilder let label: (_ hovered: Bool) -> Label
 
     @State private var hovered = false
 
-    init(_ label: String, help: String? = nil, action: @escaping () -> Void) {
-        self.label = label
-        self.help = help
-        self.action = action
-    }
-
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 4) {
-                Text(label)
-                    .font(Theme.subFont)
-                    .fontWeight(.medium)
-                    .lineLimit(1)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 8, weight: .semibold))
-            }
-            .foregroundStyle(hovered ? Theme.textSecondary : Theme.textTertiary)
-            .padding(.horizontal, 8)
-            .frame(height: 28)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(hovered ? Theme.raisedFill : .clear)
-            )
-            .contentShape(Rectangle())
+            label(hovered).headerTile(hovered)
         }
         .buttonStyle(PressableStyle())
         .onHover { hovered = $0 }
         .animation(.easeOut(duration: 0.15), value: hovered)
-        .help(help ?? "")
+        .help(help)
+    }
+}
+
+extension View {
+    /// The 28pt high target of a header action, lit while hovered.
+    func headerTile(_ hovered: Bool) -> some View {
+        frame(height: 28)
+            .background(hovered ? Theme.raisedFill : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .contentShape(Rectangle())
+    }
+}
+
+/// The words of a header action that has them, with an optional glyph.
+private struct HeaderButtonText: View {
+    let text: String
+    var systemName: String?
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Text(text)
+                .font(Theme.subFont)
+                .fontWeight(.medium)
+                .lineLimit(1)
+            if let systemName {
+                Image(systemName: systemName)
+                    .font(.system(size: 8, weight: .semibold))
+            }
+        }
+        .padding(.horizontal, 8)
     }
 }
 
 struct HeaderIconButton: View {
     let systemName: String
-    var help: String?
-    var active = false
+    var help: String
+    var active: Bool
     let action: () -> Void
-
-    @State private var hovered = false
 
     init(
         _ systemName: String,
-        help: String? = nil,
+        help: String = "",
         active: Bool = false,
         action: @escaping () -> Void
     ) {
@@ -360,50 +324,11 @@ struct HeaderIconButton: View {
     }
 
     var body: some View {
-        Button(action: action) {
+        HeaderButton(help: help, action: action) { hovered in
             Image(systemName: systemName)
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(active ? Theme.accent : hovered ? Theme.textSecondary : Theme.textTertiary)
-                .frame(width: 28, height: 28)
-                .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(hovered ? Theme.raisedFill : .clear)
-                )
-                .contentShape(Rectangle())
+                .frame(width: 28)
         }
-        .buttonStyle(PressableStyle())
-        .onHover { hovered = $0 }
-        .animation(.easeOut(duration: 0.15), value: hovered)
-        .help(help ?? "")
-    }
-}
-
-/// A worded header action ("Select" / "Done") for the rare mode switch an
-/// icon alone would hide; accent while the mode is on.
-struct HeaderModeButton: View {
-    let label: String
-    var active = false
-    let action: () -> Void
-
-    @State private var hovered = false
-
-    var body: some View {
-        Button(action: action) {
-            Text(label)
-                .font(Theme.subFont)
-                .fontWeight(.medium)
-                .lineLimit(1)
-                .foregroundStyle(active ? Theme.accent : hovered ? Theme.textPrimary : Theme.textSecondary)
-                .padding(.horizontal, 8)
-                .frame(height: 28)
-                .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(hovered ? Theme.raisedFill : .clear)
-                )
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(PressableStyle())
-        .onHover { hovered = $0 }
-        .animation(.easeOut(duration: 0.15), value: hovered)
     }
 }

@@ -3,22 +3,13 @@ import OSLog
 
 extension Duration {
     /// Whole milliseconds, for log lines.
-    var milliseconds: Int {
-        let (seconds, attoseconds) = components
-        return Int(seconds) * 1000 + Int(attoseconds / 1_000_000_000_000_000)
-    }
+    var milliseconds: Int { Int(self / .milliseconds(1)) }
 }
 
 /// Errors of the session itself, as opposed to the wire (`MailError`).
-enum MailSessionError: Error, LocalizedError {
+enum MailSessionError: Error {
     /// The server does not advertise IDLE; the caller has to poll.
     case idleUnsupported
-
-    var errorDescription: String? {
-        switch self {
-        case .idleUnsupported: "Server does not support IDLE"
-        }
-    }
 }
 
 /// Keeps one authenticated IMAP connection alive and hands it to callers in
@@ -80,17 +71,6 @@ actor MailSession {
         self.makeTransport = makeTransport
     }
 
-    /// A session that always logs in with the same credential — a password.
-    init(
-        host: String,
-        port: UInt16,
-        user: String,
-        credential: MailCredential,
-        makeTransport: @escaping TransportFactory = { TLSTransport(host: $0, port: $1) }
-    ) {
-        self.init(host: host, port: port, user: user, credentialSource: { _ in credential }, makeTransport: makeTransport)
-    }
-
     /// Tail of the command chain; the next `run` waits for it to settle.
     private var tail: Task<Void, Never>?
 
@@ -129,10 +109,9 @@ actor MailSession {
     private func perform<T: Sendable>(_ body: @Sendable (IMAPClient) async throws -> T) async throws -> T {
         // A command must own the socket: end the idle wait before touching it.
         await interruptIdle()
+        let result: T
         do {
-            let result = try await body(open())
-            lastUsedAt = Date()
-            return result
+            result = try await body(open())
         } catch let error as MailError where error.isTransportFailure {
             // The connection may simply have gone stale; one clean retry
             // tells a dead socket apart from a real protocol error. Only
@@ -140,10 +119,10 @@ actor MailSession {
             // come back identical (and a repeated MOVE could act twice).
             log.info("session retry after: \(error.localizedDescription, privacy: .public)")
             await close()
-            let result = try await body(open())
-            lastUsedAt = Date()
-            return result
+            result = try await body(open())
         }
+        lastUsedAt = Date()
+        return result
     }
 
     func close() async {
@@ -208,12 +187,6 @@ actor MailSession {
     /// How long DONE may go unanswered before the socket is dropped.
     private static let idleStopGrace: Duration = .seconds(10)
 
-    private enum IdleOutcome {
-        case interrupted
-        case expired
-        case failed(Error)
-    }
-
     /// Waits for mailbox changes on the session's connection, calling
     /// `onEvent` for each. Returns when a `run` (or `close`, or cancelling
     /// the calling task) needed the connection — re-enter to keep idling;
@@ -232,15 +205,8 @@ actor MailSession {
                 if Task.isCancelled {
                     await interruptIdle()
                 }
-                switch await awaitIdleEnd() {
-                case .interrupted:
-                    return
-                case .expired:
-                    log.info("idle re-issue")
-                    continue
-                case .failed(let error):
-                    throw error
-                }
+                guard try await idleExpired() else { return }
+                log.info("idle re-issue")
             }
         } onCancel: {
             Task { await self.interruptIdle() }
@@ -275,22 +241,22 @@ actor MailSession {
         log.info("idle start")
     }
 
-    private func awaitIdleEnd() async -> IdleOutcome {
-        guard let task = idleTask else { return .interrupted }
+    /// Waits for the idle to end: true when the timer ended it, false when
+    /// it was interrupted. Throws what broke it.
+    private func idleExpired() async throws -> Bool {
+        guard let task = idleTask else { return false }
         let result = await task.result
         finishIdle(task)
-        switch result {
-        case .success:
-            return idleInterrupted ? .interrupted : .expired
-        case .failure(let error):
-            // A failure while being stopped was either our own drop (DONE
-            // unanswered) or a coincidence; either way the caller re-enters
-            // and the next command reconnects.
-            if idleInterrupted { return .interrupted }
+        // A failure while being stopped was either our own drop (DONE
+        // unanswered) or a coincidence; either way the caller re-enters
+        // and the next command reconnects.
+        if idleInterrupted { return false }
+        if case .failure(let error) = result {
             log.error("idle failed: \(error.localizedDescription, privacy: .public)")
             await close()
-            return .failed(error)
+            throw error
         }
+        return true
     }
 
     /// Ends the idle wait ahead of a command or `close`. No-op when not idling.

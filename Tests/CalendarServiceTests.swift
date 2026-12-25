@@ -109,12 +109,24 @@ final class CalendarServiceTests: XCTestCase {
         while other.eventRequests.isEmpty { await Task.yield() }
 
         other.storedEvents = []
-        service.step(months: 1)
+        service.select(day: calendar.date(byAdding: .month, value: 1, to: now)!)
         await service.settle()
         await slow.value
 
         XCTAssertEqual(calendar.component(.month, from: service.displayedMonth), 4)
         XCTAssertTrue(service.eventsByDay.isEmpty)
+    }
+
+    func testABurstOfChangeNotesLoadsOnce() async {
+        let service = await makeService()
+        system.resetCounts()
+        system.storedEvents = [event("Dentist", day: 10, hour: 15, calendar: "home", source: system.id)]
+
+        for _ in 0..<5 { system.storeChanged() }
+        await service.settle()
+
+        XCTAssertEqual(system.reloadCount, 1)
+        XCTAssertEqual(titles(on: 10, in: service), ["Dentist"])
     }
 
     func testAnUnreachableSourceKeepsShowingItsEvents() async {
@@ -291,7 +303,7 @@ final class CalendarServiceTests: XCTestCase {
     func testFailuresWithoutTheProvidersWordsReadAsPlainSentences() {
         let generic: [CalendarSourceError] = [
             .rejected(""), .eventNotFound, .noWritableCalendar, .changedElsewhere,
-            .unavailable(.unreachable),
+            .unavailable,
         ]
         let messages = generic.map(\.message)
         XCTAssertFalse(messages.contains(where: \.isEmpty))

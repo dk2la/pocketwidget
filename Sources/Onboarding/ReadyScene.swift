@@ -27,7 +27,7 @@ struct ReadyScene: View {
     private static let menuBar: CGFloat = 22
 
     private var length: CGFloat {
-        WidgetGeometry.stripLength(iconCount: MiniWidget.tabs.count) * scale
+        WidgetGeometry.stripLength(iconCount: MiniStrip.tabs.count) * scale
     }
 
     private var thickness: CGFloat { WidgetMetrics.thickness * scale }
@@ -40,7 +40,7 @@ struct ReadyScene: View {
                 shortcutsSheet
                     .position(x: size.width / 2, y: Self.menuBar + (size.height - Self.menuBar) / 2)
                 edgeGlint(in: size)
-                MiniStrip(tabs: MiniWidget.tabs, active: .calendar, vertical: edge.isVertical)
+                MiniStrip(active: .calendar, vertical: edge.isVertical)
                     .scaleEffect(scale * (grabbing ? 1.05 : 1))
                     .shadow(color: .black.opacity(grabbing ? 0.45 : 0.25), radius: grabbing ? 12 : 5, y: grabbing ? 6 : 2)
                     .position(stripCenter(edge, in: size))
@@ -92,10 +92,8 @@ struct ReadyScene: View {
 
     private func row(_ caps: [String], _ title: String) -> some View {
         HStack(spacing: 12) {
-            HStack(spacing: 3) {
-                ForEach(caps, id: \.self) { KeyCap(symbol: $0) }
-            }
-            .frame(minWidth: 78, alignment: .leading)
+            KeyCaps(symbols: caps)
+                .frame(minWidth: 78, alignment: .leading)
             Text(title)
                 .font(Theme.subFont)
                 .foregroundStyle(Theme.textSecondary)
@@ -158,34 +156,27 @@ struct ReadyScene: View {
 
     // MARK: - Storyboard
 
-    private func play() async -> Bool {
+    private func play() async throws {
         for target in [WidgetEdge.bottom, .left, .right] {
-            guard await carry(to: target) else { return false }
+            try await carry(to: target)
         }
-        return true
     }
 
     /// One drag: drift to the dots, grab, carry, release with a glint.
-    private func carry(to target: WidgetEdge) async -> Bool {
+    private func carry(to target: WidgetEdge) async throws {
         if cursor == nil {
             withAnimation(.easeOut(duration: 0.3)) { cursor = .rest }
         }
-        guard await beat(0.6) else { return false }
-        withAnimation(.easeInOut(duration: 0.6)) { cursor = .grip(edge) }
-        guard await beat(0.65) else { return false }
-        withAnimation(.easeOut(duration: 0.12)) { grabbing = true }
-        guard await beat(0.18) else { return false }
-        withAnimation(.spring(response: 0.65, dampingFraction: 0.82)) {
+        try await beat(0.6, .easeInOut(duration: 0.6)) { cursor = .grip(edge) }
+        try await beat(0.65, .easeOut(duration: 0.12)) { grabbing = true }
+        try await beat(0.18, .spring(response: 0.65, dampingFraction: 0.82)) {
             edge = target
             cursor = .grip(target)
         }
-        guard await beat(0.65) else { return false }
-        withAnimation(.easeOut(duration: 0.15)) { grabbing = false }
+        try await beat(0.65, .easeOut(duration: 0.15)) { grabbing = false }
         withAnimation(.easeOut(duration: 0.08)) { glint = target }
-        guard await beat(0.12) else { return false }
-        withAnimation(.easeOut(duration: 0.8)) { glint = nil }
-        guard await beat(0.3) else { return false }
-        withAnimation(.easeInOut(duration: 0.7)) { cursor = .away }
-        return await beat(1.2)
+        try await beat(0.12, .easeOut(duration: 0.8)) { glint = nil }
+        try await beat(0.3, .easeInOut(duration: 0.7)) { cursor = .away }
+        try await beat(1.2)
     }
 }

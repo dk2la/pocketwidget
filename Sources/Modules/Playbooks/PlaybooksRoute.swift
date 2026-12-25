@@ -13,14 +13,6 @@ enum PlaybooksRoute: Equatable, Sendable {
     /// existing one (opened from that playbook).
     case editor(UUID?)
 
-    /// The playbook this route shows opened, if it shows one.
-    var openedID: UUID? {
-        switch self {
-        case .list, .editor: nil
-        case .playbook(let id): id
-        }
-    }
-
     var isEditor: Bool {
         if case .editor = self { true } else { false }
     }

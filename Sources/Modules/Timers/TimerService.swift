@@ -4,7 +4,8 @@ import OSLog
 
 /// One countdown timer and one alarm, independent of each other. Both are
 /// wall-clock based, so they stay correct through display sleep and
-/// timer-tick coalescing.
+/// timer-tick coalescing. Neither polls: the countdown wakes when its digits
+/// change, the alarm when it rings.
 @MainActor
 @Observable
 final class TimerService {
@@ -17,17 +18,20 @@ final class TimerService {
     /// The widget shows a "timer finished" event on this.
     @ObservationIgnored var onFinished: (() -> Void)?
 
-    @ObservationIgnored private var endDate: Date?
+    /// When the countdown is over; `nil` while it does not run.
+    private(set) var endDate: Date?
     @ObservationIgnored private var tickTask: Task<Void, Never>?
-    @ObservationIgnored private var alarmTask: Task<Void, Never>?
-    @ObservationIgnored private let log = Logger(subsystem: "com.dk2la.pocket", category: "timer")
+    @ObservationIgnored private var alarmTimer: (any DispatchSourceTimer)?
+    private let log = Logger(subsystem: "com.dk2la.pocket", category: "timer")
 
     static let presets: [TimeInterval] = [5 * 60, 10 * 60, 25 * 60, 45 * 60, 60 * 60]
 
     /// The countdown has nothing to show yet: not going, and not paused
     /// partway. The alarm is separate — see `alarmDate`.
     var isIdle: Bool {
-        Self.isIdle(isRunning: isRunning, remaining: remaining, duration: duration)
+        // Running answers alone: a view that only asks this does not depend
+        // on `remaining` and is not redrawn by every tick.
+        !isRunning && Self.isIdle(isRunning: false, remaining: remaining, duration: duration)
     }
 
     nonisolated static func isIdle(
@@ -49,25 +53,27 @@ final class TimerService {
         guard let target = Calendar.current.nextDate(
             after: Date(), matching: components, matchingPolicy: .nextTime
         ) else { return }
-        alarmTask?.cancel()
+        cancelAlarm()
         alarmDate = target
-        alarmTask = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
-                self?.checkAlarm()
-            }
+        // A wall-clock timer follows the clock when it is set, and one that
+        // passed while the Mac slept fires on waking.
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(wallDeadline: .now() + target.timeIntervalSinceNow, leeway: .milliseconds(100))
+        timer.setEventHandler { [weak self] in
+            MainActor.assumeIsolated { self?.ring() }
         }
+        timer.activate()
+        alarmTimer = timer
         log.info("alarm set")
     }
 
     func cancelAlarm() {
-        alarmTask?.cancel()
-        alarmTask = nil
+        alarmTimer?.cancel()
+        alarmTimer = nil
         alarmDate = nil
     }
 
-    private func checkAlarm() {
-        guard let alarmDate, alarmDate <= Date() else { return }
+    private func ring() {
         cancelAlarm()
         NSSound(named: "Glass")?.play()
         onFinished?()
@@ -78,8 +84,8 @@ final class TimerService {
         isRunning = true
         endDate = Date().addingTimeInterval(remaining)
         tickTask = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(500))
+            while let pause = self?.untilNextTick,
+                  (try? await Task.sleep(for: .seconds(pause), tolerance: .milliseconds(20))) != nil {
                 self?.tick()
             }
         }
@@ -87,30 +93,35 @@ final class TimerService {
     }
 
     func pause() {
+        if let left = endDate?.timeIntervalSinceNow, left > 0 { remaining = left }
+        stop()
+    }
+
+    func reset() {
+        stop()
+        remaining = duration
+    }
+
+    private func stop() {
         guard isRunning else { return }
         isRunning = false
         tickTask?.cancel()
         endDate = nil
     }
 
-    func reset() {
-        pause()
-        remaining = duration
+    /// The digits are rounded, so they change half a second off each whole
+    /// one; the last tick is the end itself.
+    private var untilNextTick: TimeInterval? {
+        guard let left = endDate?.timeIntervalSinceNow else { return nil }
+        let next = left > 0.5 ? (left - 0.5).rounded(.up) - 0.5 : 0
+        return max(0, left - next)
     }
 
     private func tick() {
-        guard isRunning, let endDate else { return }
+        guard let endDate else { return }
         remaining = max(0, endDate.timeIntervalSinceNow)
-        if remaining <= 0 {
-            finish()
-        }
-    }
-
-    private func finish() {
-        isRunning = false
-        tickTask?.cancel()
-        endDate = nil
-        remaining = duration
+        guard remaining <= 0 else { return }
+        reset()
         NSSound(named: "Glass")?.play()
         onFinished?()
     }

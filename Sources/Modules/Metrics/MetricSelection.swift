@@ -26,7 +26,7 @@ enum MetricSelection {
 /// how tall the large chart is.
 enum MetricGrid {
     /// A card never gets narrower than this; narrower panels use fewer
-    /// cards per row.
+    /// cards per row. The longest value ("999.9 MB/s") just fits.
     static let minCardWidth: CGFloat = 128
     static let spacing: CGFloat = 10
 

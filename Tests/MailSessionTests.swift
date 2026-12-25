@@ -67,9 +67,13 @@ final class MailSessionTests: XCTestCase {
     }
 
     private func makeSession(_ factory: TransportFactory) -> MailSession {
-        MailSession(host: "imap.example.com", port: 993, user: "u", credential: .password("p")) { host, port in
-            factory.make(host, port)
-        }
+        MailSession(
+            host: "imap.example.com",
+            port: 993,
+            user: "u",
+            credentialSource: { _ in .password("p") },
+            makeTransport: { factory.make($0, $1) }
+        )
     }
 
     // MARK: - Ordering

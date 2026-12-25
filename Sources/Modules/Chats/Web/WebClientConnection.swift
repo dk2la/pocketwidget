@@ -19,13 +19,10 @@ final class WebClientConnection: ChatConnection {
     let account: ChatAccount
 
     @ObservationIgnored var onEvent: ((ChatEvent) -> Void)?
-    /// The user clicked or typed in the page. The page's view sets it (it
-    /// has the service); the connection only forwards.
-    @ObservationIgnored var onUserActivity: (() -> Void)?
 
     /// The loaded page; nil until `connect()` and after `disconnect()`.
     private(set) var page: WebClientPage?
-    private(set) var state: ChatConnectionState = .offline
+    @ObservationIgnored private var state: ChatConnectionState = .offline
     /// Slack's page is on a sign-in step (see `WebClientProfile.isSigningIn`).
     private(set) var isSigningIn = false
 
@@ -46,13 +43,7 @@ final class WebClientConnection: ChatConnection {
             update(.failed(""))
             return
         }
-        let page = WebClientPage(profile: profile, dataStoreID: WebClientAccounts.dataStoreID(for: account))
-        page.onTitleChange = { [weak self] title in self?.titleChanged(title) }
-        page.onURLChange = { [weak self] url in self?.isSigningIn = profile.isSigningIn(at: url) }
-        page.onNotification = { [weak self] notification in self?.raised(notification) }
-        page.onBadge = { [weak self] count in self?.unreadChanged(count) }
-        page.onLoadState = { [weak self] loadState in self?.loadStateChanged(loadState) }
-        page.onUserActivity = { [weak self] in self?.onUserActivity?() }
+        let page = WebClientPage(profile: profile, dataStoreID: WebClientAccounts.dataStoreID(for: account), connection: self)
         self.page = page
         lastUnread = nil
         update(.connecting)
@@ -100,7 +91,12 @@ final class WebClientConnection: ChatConnection {
 
     // MARK: - Page signals
 
-    private func titleChanged(_ title: String?) {
+    func urlChanged(_ url: URL?, profile: WebClientProfile) {
+        let signingIn = profile.isSigningIn(at: url)
+        if signingIn != isSigningIn { isSigningIn = signingIn }
+    }
+
+    func titleChanged(_ title: String?) {
         // No title yet while the page boots; a count read from nothing would
         // flash the badge to zero.
         guard let title, !title.isEmpty,
@@ -109,20 +105,20 @@ final class WebClientConnection: ChatConnection {
         unreadChanged(unread)
     }
 
-    private func unreadChanged(_ unread: Int) {
+    func unreadChanged(_ unread: Int) {
         guard unread != lastUnread else { return }
         lastUnread = unread
         onEvent?(.unreadTotalChanged(unread))
     }
 
-    private func raised(_ notification: WebClientBridge.Notification) {
+    func raised(_ notification: WebClientBridge.Notification) {
         onEvent?(.webNotification(title: notification.title, body: notification.body))
     }
 
     /// The sign-in screen and the chat list are often the same page with the
     /// same address, so "loaded" is as much as can be told: the page draws
     /// its sign-in itself and Pocket never sees whether it is shown.
-    private func loadStateChanged(_ loadState: WebClientPage.LoadState) {
+    func loadStateChanged(_ loadState: WebClientPage.LoadState) {
         switch loadState {
         case .loading:
             // A load that follows a failure is the retry in progress.

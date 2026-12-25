@@ -303,54 +303,86 @@ extension EnvironmentValues {
     @Entry var settingsCompactRows = false
 }
 
-/// Grouped rows on a glass card — the settings' unit of layout. Rows keep
-/// their own hairlines; the card insets them from its edge.
+extension SettingRow {
+    init(_ title: L10nKey, _ subtitle: L10nKey? = nil, @ViewBuilder control: @escaping () -> Control) {
+        self.init(title: L10n.t(title), subtitle: subtitle.map { L10n.t($0) }, control: control)
+    }
+}
+
+extension SettingRow where Control == InstrumentToggle {
+    init(_ title: L10nKey, _ subtitle: L10nKey, isOn: Binding<Bool>) {
+        self.init(title, subtitle) { InstrumentToggle(isOn: isOn) }
+    }
+}
+
+extension SettingRow where Control == PillButton {
+    init(_ title: L10nKey, _ subtitle: L10nKey, button: L10nKey, icon: String? = nil, action: @escaping () -> Void) {
+        self.init(title, subtitle) {
+            PillButton(L10n.t(button), systemName: icon, size: .small, action: action)
+        }
+    }
+}
+
+/// Grouped rows on a glass card — the settings' unit of layout — under an
+/// optional caption in small, tracked capitals. Rows keep their own
+/// hairlines; the card insets them from its edge.
 struct SettingsCard<Content: View>: View {
+    var title: L10nKey?
     @ViewBuilder var content: () -> Content
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
         VStack(alignment: .leading, spacing: 0) {
-            content()
+            if let title {
+                Text(L10n.t(title).uppercased())
+                    .font(Theme.sectionFont)
+                    .kerning(1.4)
+                    .foregroundStyle(Palette.ink40)
+                    .padding(.leading, 4)
+                    .padding(.bottom, 8)
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                content()
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(shape.fill(Palette.card))
+            .overlay(shape.strokeBorder(Palette.cardStroke, lineWidth: 1))
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 4)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(shape.fill(Palette.card))
-        .overlay(shape.strokeBorder(Palette.cardStroke, lineWidth: 1))
     }
 }
 
-/// Section caption above a card: small, tracked capitals.
-struct SettingsSectionHeader: View {
-    let title: String
-
-    init(_ title: String) {
-        self.title = title
-    }
+/// The glyph leading a settings row, on a raised tile.
+struct SettingIcon: View {
+    let systemName: String
 
     var body: some View {
-        Text(title.uppercased())
-            .font(.system(size: 11, weight: .semibold))
-            .kerning(1.4)
-            .foregroundStyle(Palette.ink40)
-            .padding(.leading, 4)
-            .padding(.bottom, 8)
+        Image(systemName: systemName)
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(Palette.ink)
+            .frame(width: 30, height: 30)
+            .background(Palette.raised, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
     }
 }
 
-/// Key cap for hotkey display (⌘ ,): a small raised glass tile.
-struct KeyCap: View {
-    let symbol: String
+/// Key caps of a shortcut (⌘ ,): small raised glass tiles.
+struct KeyCaps: View {
+    let symbols: [String]
+    var spacing: CGFloat = 3
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
-        Text(symbol)
-            .font(Theme.mono(11, .medium))
-            .foregroundStyle(Palette.ink)
-            .padding(.horizontal, 7)
-            .frame(minWidth: 22, minHeight: 22)
-            .background(shape.fill(Palette.raised))
-            .overlay(shape.strokeBorder(Palette.border, lineWidth: 1))
+        HStack(spacing: spacing) {
+            ForEach(symbols, id: \.self) { symbol in
+                Text(symbol)
+                    .font(Theme.mono(11, .medium))
+                    .foregroundStyle(Palette.ink)
+                    .padding(.horizontal, 7)
+                    .frame(minWidth: 22, minHeight: 22)
+                    .background(shape.fill(Palette.raised))
+                    .overlay(shape.strokeBorder(Palette.border, lineWidth: 1))
+            }
+        }
     }
 }
