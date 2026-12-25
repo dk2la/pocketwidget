@@ -1,4 +1,5 @@
 import AppKit
+import os
 import SwiftUI
 
 /// Editor of a single playbook: name and icon on top, then the ordered list
@@ -324,17 +325,20 @@ private extension PlaybookEditorView {
 
     func layoutPicker(_ layout: Binding<WindowLayout>) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            if isPanel {
-                // Caption over the tiles, which share the card's width.
+            // In the panel the caption goes over the tiles, which share the
+            // card's width there.
+            let row = isPanel ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(spacing: 10))
+            row {
                 HStack(spacing: 10) {
-                    layoutCaption(layout.wrappedValue)
+                    Text(L10n.t(.playLayout))
+                        .foregroundStyle(Palette.ink60)
+                    Spacer(minLength: 0)
+                    Text(layout.wrappedValue.title)
+                        .foregroundStyle(Palette.ink40)
+                        .lineLimit(1)
                 }
+                .font(Theme.subFont)
                 layoutTiles(layout)
-            } else {
-                HStack(spacing: 10) {
-                    layoutCaption(layout.wrappedValue)
-                    layoutTiles(layout)
-                }
             }
             if layout.wrappedValue != .none, !accessibilityTrusted {
                 if isPanel {
@@ -358,19 +362,6 @@ private extension PlaybookEditorView {
                 }
             }
         }
-    }
-
-    /// "Layout" on the left, the chosen arrangement's name on the right.
-    @ViewBuilder
-    func layoutCaption(_ layout: WindowLayout) -> some View {
-        Text(L10n.t(.playLayout))
-            .font(Theme.subFont)
-            .foregroundStyle(Palette.ink60)
-        Spacer(minLength: 0)
-        Text(layout.title)
-            .font(Theme.subFont)
-            .foregroundStyle(Palette.ink40)
-            .lineLimit(1)
     }
 
     func layoutTiles(_ layout: Binding<WindowLayout>) -> some View {
@@ -735,10 +726,7 @@ enum AppCatalog {
                   !path.contains("/Library/Developer/"), // simulators, previews
                   !path.hasPrefix("/Volumes/")
             else { return }
-            // Not `Bundle(path:)`: Foundation keeps every bundle it opened.
-            guard let info = CFBundleCopyInfoDictionaryForURL(URL(fileURLWithPath: path) as CFURL) as? [String: Any],
-                  let bundleID = info[kCFBundleIdentifierKey as String] as? String
-            else { return }
+            guard let bundleID = bundleID(at: path) else { return }
             let name = FileManager.default.displayName(atPath: path)
                 .replacingOccurrences(of: ".app", with: "")
             // Prefer the /Applications copy when duplicates exist.
@@ -760,6 +748,18 @@ enum AppCatalog {
         (spotlight + directoryScanPaths(home: home)).forEach(register)
 
         return byBundleID.values.map(\.app).sorted { $0.name < $1.name }
+    }
+
+    /// Remembered by path. `Bundle(path:)` would do the same, but keeps the
+    /// whole bundle of every app it was asked about.
+    private static let bundleIDs = OSAllocatedUnfairLock(initialState: [String: String]())
+
+    private static func bundleID(at path: String) -> String? {
+        if let known = bundleIDs.withLock({ $0[path] }) { return known }
+        let info = CFBundleCopyInfoDictionaryForURL(URL(fileURLWithPath: path) as CFURL) as? [String: Any]
+        guard let bundleID = info?[kCFBundleIdentifierKey as String] as? String else { return nil }
+        bundleIDs.withLock { $0[path] = bundleID }
+        return bundleID
     }
 
     /// One level deep over the standard locations — enough to catch
