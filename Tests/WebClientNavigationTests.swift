@@ -156,7 +156,7 @@ final class WebClientNavigationTests: XCTestCase {
     }
 
     func testCurrentUserAgentNameIsSafariLike() {
-        let name = WebClientUserAgent.applicationName
+        let name = WebClientUserAgent.applicationName(for: profile(.whatsapp))
         XCTAssertTrue(name.hasPrefix("Version/"))
         XCTAssertTrue(name.hasSuffix("Safari/605.1.15"))
     }

@@ -19,30 +19,18 @@ final class WebClientPage: NSObject {
     }
 
     let webView: WebClientWebView
-    let profile: WebClientProfile
-
-    var onTitleChange: ((String?) -> Void)?
-    var onURLChange: ((URL?) -> Void)?
-    var onNotification: ((WebClientBridge.Notification) -> Void)?
-    var onBadge: ((Int) -> Void)?
-    var onLoadState: ((LoadState) -> Void)?
-    /// The user clicked or typed in the page.
-    var onUserActivity: (() -> Void)? {
-        get { webView.onUserActivity }
-        set { webView.onUserActivity = newValue }
-    }
+    private let profile: WebClientProfile
+    /// Hears what the page reports, until `tearDown()`.
+    private weak var connection: WebClientConnection?
 
     /// A second crash within this long is a loop, not a one-off.
     private static let crashLoopWindow: TimeInterval = 15
 
-    private var titleObservation: NSKeyValueObservation?
-    private var urlObservation: NSKeyValueObservation?
-    private var microphoneObservation: NSKeyValueObservation?
+    private var observations: [NSKeyValueObservation] = []
     private var lastTermination: Date?
-    private let messages: WeakScriptHandler
     private let log = Logger(subsystem: "com.dk2la.pocket", category: "chats.web")
 
-    init(profile: WebClientProfile, dataStoreID: UUID) {
+    init(profile: WebClientProfile, dataStoreID: UUID, connection: WebClientConnection) {
         let messages = WeakScriptHandler()
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = WKWebsiteDataStore(forIdentifier: dataStoreID)
@@ -69,33 +57,35 @@ final class WebClientPage: NSObject {
         #endif
         self.webView = webView
         self.profile = profile
-        self.messages = messages
+        self.connection = connection
         super.init()
 
         messages.target = self
         webView.navigationDelegate = self
         webView.uiDelegate = self
-        titleObservation = webView.observe(\.title, options: [.initial, .new]) { [weak self] webView, _ in
-            Task { @MainActor in self?.onTitleChange?(webView.title) }
-        }
-        urlObservation = webView.observe(\.url, options: [.initial, .new]) { [weak self] webView, _ in
-            Task { @MainActor in self?.onURLChange?(webView.url) }
-        }
-        // The page stops its track when a recording ends, and the state
-        // goes back to `.none` by itself; logged so a microphone that stays
-        // open can be told from one that closed.
-        microphoneObservation = webView.observe(\.microphoneCaptureState) { [weak self] webView, _ in
-            Task { @MainActor in
-                self?.log.info("microphone capture state: \(webView.microphoneCaptureState.rawValue, privacy: .public)")
-            }
-        }
+        observations = [
+            webView.observe(\.title, options: [.initial, .new]) { [weak self] webView, _ in
+                Task { @MainActor in self?.connection?.titleChanged(webView.title) }
+            },
+            webView.observe(\.url, options: [.initial, .new]) { [weak self] webView, _ in
+                Task { @MainActor in self?.connection?.urlChanged(webView.url, profile: profile) }
+            },
+            // The page stops its track when a recording ends, and the state
+            // goes back to `.none` by itself; logged so a microphone that
+            // stays open can be told from one that closed.
+            webView.observe(\.microphoneCaptureState) { [weak self] webView, _ in
+                Task { @MainActor in
+                    self?.log.info("microphone capture state: \(webView.microphoneCaptureState.rawValue, privacy: .public)")
+                }
+            },
+        ]
         // Off screen (the panel closed, another account or module shown):
         // no page keeps recording.
         webView.onLeftWindow = { [weak self] in self?.stopMicrophone() }
     }
 
     func load() {
-        onLoadState?(.loading)
+        connection?.loadStateChanged(.loading)
         webView.load(URLRequest(url: profile.startURL))
     }
 
@@ -103,7 +93,7 @@ final class WebClientPage: NSObject {
         if webView.url == nil {
             load()
         } else {
-            onLoadState?(.loading)
+            connection?.loadStateChanged(.loading)
             webView.reload()
         }
     }
@@ -112,13 +102,9 @@ final class WebClientPage: NSObject {
     /// data store stays on disk, so the next `load()` is already signed in.
     func tearDown() {
         stopMicrophone()
-        microphoneObservation?.invalidate()
-        microphoneObservation = nil
+        connection = nil
+        observations = []
         webView.onLeftWindow = nil
-        titleObservation?.invalidate()
-        titleObservation = nil
-        urlObservation?.invalidate()
-        urlObservation = nil
         webView.stopLoading()
         webView.navigationDelegate = nil
         webView.uiDelegate = nil
@@ -126,12 +112,6 @@ final class WebClientPage: NSObject {
         controller.removeScriptMessageHandler(forName: WebClientBridge.handlerName, contentWorld: .page)
         controller.removeAllUserScripts()
         webView.removeFromSuperview()
-        onTitleChange = nil
-        onURLChange = nil
-        onNotification = nil
-        onBadge = nil
-        onLoadState = nil
-        onUserActivity = nil
     }
 
     /// Closes the microphone if the page still has it: the safety net for
@@ -151,9 +131,9 @@ final class WebClientPage: NSObject {
 
     fileprivate func receive(_ body: Any) {
         if let notification = WebClientBridge.decode(body) {
-            onNotification?(notification)
+            connection?.raised(notification)
         } else if let count = WebClientBridge.decodeBadge(body) {
-            onBadge?(count)
+            connection?.unreadChanged(count)
         }
     }
 
@@ -165,7 +145,7 @@ final class WebClientPage: NSObject {
         let frameLoadInterrupted = nsError.domain == "WebKitErrorDomain" && nsError.code == 102
         guard !interrupted, !frameLoadInterrupted else { return }
         log.error("page load failed: \(nsError.localizedDescription, privacy: .public)")
-        onLoadState?(.failed(nsError.localizedDescription))
+        connection?.loadStateChanged(.failed(nsError.localizedDescription))
     }
 }
 
@@ -180,11 +160,9 @@ private final class WeakScriptHandler: NSObject, WKScriptMessageHandler {
     }
 }
 
-/// The page's view. Key and mouse events are reported as user activity, and
-/// the first click into an inactive panel reaches the page instead of
-/// being spent on focusing the window.
+/// The page's view. The first click into an inactive panel reaches the page
+/// instead of being spent on focusing the window.
 final class WebClientWebView: WKWebView {
-    var onUserActivity: (() -> Void)?
     /// The view was taken off screen.
     var onLeftWindow: (() -> Void)?
 
@@ -200,16 +178,6 @@ final class WebClientWebView: WKWebView {
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    override func mouseDown(with event: NSEvent) {
-        onUserActivity?()
-        super.mouseDown(with: event)
-    }
-
-    override func keyDown(with event: NSEvent) {
-        onUserActivity?()
-        super.keyDown(with: event)
-    }
 }
 
 // MARK: - Navigation
@@ -262,11 +230,11 @@ extension WebClientPage: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         // The page is leaving for another document (or reloading).
         stopMicrophone()
-        onLoadState?(.loading)
+        connection?.loadStateChanged(.loading)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        onLoadState?(.loaded)
+        connection?.loadStateChanged(.loaded)
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
@@ -286,7 +254,7 @@ extension WebClientPage: WKNavigationDelegate {
         let now = Date()
         defer { lastTermination = now }
         if let last = lastTermination, now.timeIntervalSince(last) < Self.crashLoopWindow {
-            onLoadState?(.failed(""))
+            connection?.loadStateChanged(.failed(""))
         } else {
             load()
         }

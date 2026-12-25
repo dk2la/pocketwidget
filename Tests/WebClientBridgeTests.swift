@@ -4,16 +4,16 @@ import XCTest
 /// raises, as a plain dictionary through `WKScriptMessageHandler`.
 final class WebClientBridgeTests: XCTestCase {
     func testNotificationPayloadIsDecoded() {
-        let payload: [String: Any] = ["kind": "notification", "title": "Anna", "body": "Lunch?", "tag": "chat-1"]
+        let payload: [String: Any] = ["kind": "notification", "title": "Anna", "body": "Lunch?"]
         XCTAssertEqual(
             WebClientBridge.decode(payload),
-            WebClientBridge.Notification(title: "Anna", body: "Lunch?", tag: "chat-1")
+            WebClientBridge.Notification(title: "Anna", body: "Lunch?")
         )
     }
 
-    func testMissingTagAndBodyDefaultToEmpty() {
+    func testMissingBodyDefaultsToEmpty() {
         let payload: [String: Any] = ["kind": "notification", "title": "Anna"]
-        XCTAssertEqual(WebClientBridge.decode(payload), WebClientBridge.Notification(title: "Anna", body: "", tag: ""))
+        XCTAssertEqual(WebClientBridge.decode(payload), WebClientBridge.Notification(title: "Anna", body: ""))
     }
 
     func testTextIsTrimmed() {
@@ -49,10 +49,9 @@ final class WebClientBridgeTests: XCTestCase {
 
     func testHugeTextIsCapped() {
         let long = String(repeating: "a", count: 10_000)
-        let decoded = WebClientBridge.decode(["kind": "notification", "title": long, "body": long, "tag": long] as [String: Any])
+        let decoded = WebClientBridge.decode(["kind": "notification", "title": long, "body": long] as [String: Any])
         XCTAssertEqual(decoded?.title.count, WebClientBridge.maxTitleLength)
         XCTAssertEqual(decoded?.body.count, WebClientBridge.maxBodyLength)
-        XCTAssertEqual(decoded?.tag.count, WebClientBridge.maxTagLength)
     }
 
     func testScriptPostsToTheNamedHandlerAndGrantsPermission() {

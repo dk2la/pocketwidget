@@ -26,14 +26,8 @@ struct ChatsHeaderAccessories: View {
     private var messengerMenu: some View {
         HeaderDropdownMenu(label: service.selectedMessenger?.title ?? "", help: ChatUIText.messengerHelp, maxLabelWidth: 72) {
             ForEach(service.signedInMessengers) { messenger in
-                Button {
+                HeaderDropdownItem(title: messenger.title, chosen: messenger == service.selectedMessenger) {
                     service.select(messenger: messenger)
-                } label: {
-                    if messenger == service.selectedMessenger {
-                        Label(messenger.title, systemImage: "checkmark")
-                    } else {
-                        Text(messenger.title)
-                    }
                 }
             }
             Divider()
@@ -44,14 +38,8 @@ struct ChatsHeaderAccessories: View {
     private var accountMenu: some View {
         HeaderDropdownMenu(label: service.selectedAccount?.title ?? "", help: ChatUIText.accountHelp, maxLabelWidth: 88) {
             ForEach(service.accountsOfSelectedMessenger) { account in
-                Button {
+                HeaderDropdownItem(title: account.title, chosen: account.id == service.selectedAccountID) {
                     service.select(accountID: account.id)
-                } label: {
-                    if account.id == service.selectedAccountID {
-                        Label(account.title, systemImage: "checkmark")
-                    } else {
-                        Text(account.title)
-                    }
                 }
             }
             Divider()
@@ -60,6 +48,23 @@ struct ChatsHeaderAccessories: View {
                 Button(ChatUIText.removeAccount(account.title), role: .destructive) {
                     Task { await service.removeAccount(id: account.id) }
                 }
+            }
+        }
+    }
+}
+
+/// One choice of a `HeaderDropdownMenu`, ticked when it is the current one.
+struct HeaderDropdownItem: View {
+    let title: String
+    let chosen: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            if chosen {
+                Label(title, systemImage: "checkmark")
+            } else {
+                Text(title)
             }
         }
     }
