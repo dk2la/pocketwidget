@@ -8,24 +8,6 @@ struct AssistantSetupView: View {
     var flow: AssistantSetupFlow
     /// Removes the saved provider.
     let onDisconnect: () -> Void
-    /// Sign-in happens in Terminal and the browser. The panel stays open
-    /// meanwhile, so the waiting card is still there to connect and open
-    /// the chat when the person comes back.
-    @State private var holdsPanel = false
-
-    private var isWaiting: Bool {
-        if case .waiting = flow.phase { true } else { false }
-    }
-
-    private func holdPanel(_ hold: Bool) {
-        guard hold != holdsPanel else { return }
-        holdsPanel = hold
-        if hold {
-            PanelHold.shared.begin()
-        } else {
-            PanelHold.shared.end()
-        }
-    }
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
@@ -39,14 +21,13 @@ struct AssistantSetupView: View {
         .animation(Theme.stateSpring, value: flow.facts)
         .onAppear {
             flow.setVisible(true)
-            holdPanel(isWaiting)
             Task { await flow.refresh() }
         }
-        .onDisappear {
-            flow.setVisible(false)
-            holdPanel(false)
-        }
-        .onChange(of: isWaiting) { _, waiting in holdPanel(waiting) }
+        .onDisappear { flow.setVisible(false) }
+        // Sign-in happens in Terminal and the browser. The panel stays open
+        // meanwhile, so the waiting card is still there to connect and open
+        // the chat when the person comes back.
+        .holdsPanel(while: flow.waitingProvider != nil)
         // Back from Terminal or the browser: something may be installed now.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             Task { await flow.refresh() }
@@ -56,12 +37,11 @@ struct AssistantSetupView: View {
     private var chooser: some View {
         VStack(alignment: .leading, spacing: 10) {
             SectionHeader(title: L10n.t(.asstChoose))
-            ForEach([AssistantProvider.claudeCode, .codex]) { provider in
+            ForEach(AssistantProvider.allCases) { provider in
                 AssistantProviderCardView(provider: provider, card: flow.card(for: provider)) { action in
                     perform(action, on: provider)
                 }
             }
-            keyCard
             if flow.canClose {
                 HStack {
                     Spacer(minLength: 0)
@@ -71,25 +51,9 @@ struct AssistantSetupView: View {
         }
     }
 
-    private var keyCard: some View {
-        let connected = flow.card(for: .api).status == .connected
-        return SetupCard {
-            SetupCardHeading(
-                title: L10n.t(.asstOwnKey),
-                status: connected ? L10n.t(.mailCheckOk) : nil,
-                highlighted: connected
-            )
-            SetupCardNote(text: L10n.t(.asstProviderAPI))
-            SetupCardActions {
-                ModuleButton(label: L10n.t(connected ? .calEdit : .asstSetUp)) {
-                    flow.openKeyForm()
-                }
-            }
-        }
-    }
-
     private func perform(_ action: AssistantProviderCard.Action, on provider: AssistantProvider) {
         switch action {
+        case .connect where !provider.isCLI: flow.openKeyForm()
         case .connect: Task { await flow.connect(provider) }
         case .signIn, .installAndSignIn: flow.startSignIn(provider)
         case .cancel: flow.cancelWaiting()
@@ -97,15 +61,15 @@ struct AssistantSetupView: View {
     }
 }
 
-/// One command-line provider: what was found and the one thing to do.
+/// One provider: what was found and the one thing to do.
 private struct AssistantProviderCardView: View {
     let provider: AssistantProvider
     let card: AssistantProviderCard
     let onAction: (AssistantProviderCard.Action) -> Void
 
     var body: some View {
-        SetupCard {
-            SetupCardHeading(title: provider.title, status: status, highlighted: isHighlighted, busy: isBusy)
+        VStack(alignment: .leading, spacing: 8) {
+            heading
             SetupCardNote(text: note)
             if card.status == .noInstaller {
                 manualSteps
@@ -114,10 +78,40 @@ private struct AssistantProviderCardView: View {
                 SetupCardNote(text: Self.text(for: failure), color: Theme.critical)
             }
             if let action = card.action {
-                SetupCardActions {
-                    ModuleButton(label: Self.label(for: action), kind: action == .cancel ? .ghost : .light) {
+                HStack(spacing: 8) {
+                    Spacer(minLength: 0)
+                    ModuleButton(label: label(for: action), kind: action == .cancel || !provider.isCLI ? .ghost : .light) {
                         onAction(action)
                     }
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .assistantCard(radius: Theme.groupRadius)
+    }
+
+    /// Provider name on the left, its state on the right.
+    private var heading: some View {
+        // Good news: found, connected.
+        let highlighted = card.status == .connected || card.status == .found
+        return HStack(spacing: 8) {
+            Text(provider.isCLI ? provider.title : L10n.t(.asstOwnKey))
+                .font(Theme.headlineFont)
+                .foregroundStyle(Theme.textPrimary)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+            if let status {
+                HStack(spacing: 6) {
+                    if card.status == .testing || card.status == .waiting {
+                        BlinkingDot(color: Theme.accent, size: 5)
+                    } else if highlighted {
+                        StatusDot()
+                    }
+                    Text(status)
+                        .font(Theme.subFont)
+                        .lineLimit(1)
+                        .foregroundStyle(highlighted ? Theme.textSecondary : Theme.textTertiary)
                 }
             }
         }
@@ -126,7 +120,7 @@ private struct AssistantProviderCardView: View {
     private var status: String? {
         switch card.status {
         case .connected: L10n.t(.mailCheckOk)
-        case .found: L10n.t(.asstFound)
+        case .found: provider.isCLI ? L10n.t(.asstFound) : nil
         case .signedOut: L10n.t(.asstSignedOut)
         case .missing: L10n.t(.asstMissing)
         case .testing: L10n.t(.mailChecking)
@@ -135,25 +129,18 @@ private struct AssistantProviderCardView: View {
         }
     }
 
-    private var isHighlighted: Bool {
-        card.status == .connected || card.status == .found
-    }
-
-    private var isBusy: Bool {
-        card.status == .testing || card.status == .waiting
-    }
-
     private var note: String {
         switch card.status {
         case .appOnly: L10n.f(.asstAppFound, provider.title)
         case .waiting: L10n.t(.asstWaitingSub)
         case .noInstaller: L10n.t(.asstManualIntro)
-        default: subscriptionNote
+        default:
+            switch provider {
+            case .claudeCode: L10n.t(.asstProviderClaude)
+            case .codex: L10n.t(.asstProviderCodex)
+            case .api: L10n.t(.asstProviderAPI)
+            }
         }
-    }
-
-    private var subscriptionNote: String {
-        L10n.t(provider == .claudeCode ? .asstProviderClaude : .asstProviderCodex)
     }
 
     /// Nothing on this Mac can install the program: the steps, to be done
@@ -178,8 +165,9 @@ private struct AssistantProviderCardView: View {
         }
     }
 
-    private static func label(for action: AssistantProviderCard.Action) -> String {
+    private func label(for action: AssistantProviderCard.Action) -> String {
         switch action {
+        case .connect where !provider.isCLI: L10n.t(card.status == .connected ? .calEdit : .asstSetUp)
         case .connect: L10n.t(.mailConnect)
         case .signIn: L10n.t(.asstSignIn)
         case .installAndSignIn: L10n.t(.asstInstallSignIn)
@@ -241,24 +229,10 @@ private struct AssistantKeyForm: View {
     private var presetRow: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
-                ForEach(AssistantAPIPreset.allCases) { preset in
-                    let selected = AssistantAPIPreset.matching(flow.draft.baseURL) == preset
-                    let shape = RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous)
-                    Button {
+                ForEach(AssistantAPIPreset.all) { preset in
+                    AssistantChip(title: preset.title, height: 32, selected: AssistantAPIPreset.matching(flow.draft.baseURL) == preset) {
                         flow.applyPreset(preset)
-                    } label: {
-                        Text(preset.title)
-                            .font(Theme.subFont)
-                            .fontWeight(selected ? .semibold : .medium)
-                            .lineLimit(1)
-                            .foregroundStyle(selected ? Theme.inkOnAccent : Theme.textSecondary)
-                            .padding(.horizontal, 12)
-                            .frame(height: 32)
-                            .background(shape.fill(selected ? Theme.lightFill : Theme.cardFill))
-                            .overlay(shape.stroke(Theme.hairlineSoft, lineWidth: selected ? 0 : 1))
-                            .contentShape(shape)
                     }
-                    .buttonStyle(PressableStyle())
                 }
             }
         }
@@ -281,58 +255,6 @@ private struct AssistantKeyForm: View {
     }
 }
 
-// MARK: - Card pieces
-
-/// The card every provider sits on: the grouped-list card of the other
-/// modules.
-private struct SetupCard<Content: View>: View {
-    @ViewBuilder var content: Content
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Theme.groupRadius, style: .continuous)
-        VStack(alignment: .leading, spacing: 8) {
-            content
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.cardFill, in: shape)
-        .overlay(shape.stroke(Theme.hairlineSoft, lineWidth: 1))
-    }
-}
-
-/// Provider name on the left, its state on the right.
-private struct SetupCardHeading: View {
-    let title: String
-    var status: String?
-    /// The state is good news: found, connected.
-    var highlighted = false
-    /// Something is in progress: testing, waiting.
-    var busy = false
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Text(title)
-                .font(Theme.headlineFont)
-                .foregroundStyle(Theme.textPrimary)
-                .lineLimit(1)
-            Spacer(minLength: 0)
-            if let status {
-                HStack(spacing: 6) {
-                    if busy {
-                        BlinkingDot(color: Theme.accent, size: 5)
-                    } else if highlighted {
-                        StatusDot()
-                    }
-                    Text(status)
-                        .font(Theme.subFont)
-                        .lineLimit(1)
-                        .foregroundStyle(highlighted ? Theme.textSecondary : Theme.textTertiary)
-                }
-            }
-        }
-    }
-}
-
 private struct SetupCardNote: View {
     let text: String
     var color: Color = Theme.textTertiary
@@ -342,17 +264,5 @@ private struct SetupCardNote: View {
             .font(Theme.subFont)
             .foregroundStyle(color)
             .fixedSize(horizontal: false, vertical: true)
-    }
-}
-
-/// The card's button, at its trailing edge.
-private struct SetupCardActions<Content: View>: View {
-    @ViewBuilder var content: Content
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Spacer(minLength: 0)
-            content
-        }
     }
 }

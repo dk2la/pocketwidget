@@ -12,16 +12,17 @@ enum AssistantSetupSystem {
     @MainActor
     static func detect() async -> AssistantSetupFacts {
         let commandLine = CommandLineEnvironment.shared
-        let hasClaudeApp = hasApp(bundleID: "com.anthropic.claudefordesktop", name: "Claude")
-        let hasChatGPTApp = hasApp(bundleID: "com.openai.chat", name: "ChatGPT")
+        var desktopApps: Set<AssistantProvider> = []
+        if hasApp(bundleID: "com.anthropic.claudefordesktop", name: "Claude") { desktopApps.insert(.claudeCode) }
+        if hasApp(bundleID: "com.openai.chat", name: "ChatGPT") { desktopApps.insert(.codex) }
         // Off the main actor: the first lookup after launch asks the login
         // shell for its PATH, which can take seconds.
-        return await Task.detached {
+        return await Task.detached { [desktopApps] in
             AssistantSetupFacts(
-                claudePath: commandLine.locate("claude")?.path,
-                codexPath: commandLine.locate("codex")?.path,
-                hasClaudeApp: hasClaudeApp,
-                hasChatGPTApp: hasChatGPTApp,
+                programs: AssistantProvider.allCases.reduce(into: [:]) { programs, provider in
+                    programs[provider] = provider.executableName.flatMap(commandLine.locate)?.path
+                },
+                desktopApps: desktopApps,
                 hasCurl: commandLine.locate("curl") != nil,
                 hasNode: commandLine.locate("npm") != nil,
                 hasHomebrew: commandLine.locate("brew") != nil

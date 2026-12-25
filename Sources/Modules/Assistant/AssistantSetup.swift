@@ -10,55 +10,24 @@ import Observation
 /// What Pocket found on this Mac. Only presence is looked at: Pocket never
 /// reads another program's sign-in from the Keychain or from its files.
 struct AssistantSetupFacts: Equatable, Sendable {
-    /// Full path of the `claude` program, when it is installed.
-    var claudePath: String?
-    /// Full path of the `codex` program, when it is installed.
-    var codexPath: String?
-    var hasClaudeApp = false
-    var hasChatGPTApp = false
+    /// Full paths of the command-line programs that are installed.
+    var programs: [AssistantProvider: String] = [:]
+    /// Providers whose desktop app is here.
+    var desktopApps: Set<AssistantProvider> = []
     var hasCurl = false
     /// `npm` is there, which is what installing through Node takes.
     var hasNode = false
     var hasHomebrew = false
-
-    func programPath(for provider: AssistantProvider) -> String? {
-        switch provider {
-        case .claudeCode: claudePath
-        case .codex: codexPath
-        case .api: nil
-        }
-    }
-
-    func hasDesktopApp(for provider: AssistantProvider) -> Bool {
-        switch provider {
-        case .claudeCode: hasClaudeApp
-        case .codex: hasChatGPTApp
-        case .api: false
-        }
-    }
 }
 
 /// Decisions that follow from the facts alone.
 enum AssistantSetupPlan {
-    enum Presence: Equatable {
-        /// The command-line program is installed.
-        case found
-        /// Only the desktop app is installed; the program can be added.
-        case appOnly
-        /// Neither is installed; the program can be added.
-        case missing
-        /// The program is missing and nothing on this Mac can install it.
-        case noInstaller
-    }
-
-    static func presence(of provider: AssistantProvider, facts: AssistantSetupFacts) -> Presence {
-        if facts.programPath(for: provider) != nil { return .found }
+    /// What a card says of a provider's program: `found`, `appOnly`,
+    /// `missing`, or `noInstaller` when nothing on this Mac can install it.
+    static func presence(of provider: AssistantProvider, facts: AssistantSetupFacts) -> AssistantProviderCard.Status {
+        if facts.programs[provider] != nil { return .found }
         guard installCommand(for: provider, facts: facts) != nil else { return .noInstaller }
-        return facts.hasDesktopApp(for: provider) ? .appOnly : .missing
-    }
-
-    static func needsInstall(_ provider: AssistantProvider, facts: AssistantSetupFacts) -> Bool {
-        facts.programPath(for: provider) == nil
+        return facts.desktopApps.contains(provider) ? .appOnly : .missing
     }
 
     /// The command that installs a provider's program, or `nil` when this
@@ -68,51 +37,18 @@ enum AssistantSetupPlan {
     /// ships, so that is the normal case. Homebrew and npm are there for a
     /// Mac where `curl` is somehow gone. Pocket does not install Node or
     /// Homebrew for the person.
-    ///
-    /// Commands as documented on 2026-11-25:
-    /// https://code.claude.com/docs/en/setup and
-    /// https://developers.openai.com/codex/cli
     static func installCommand(for provider: AssistantProvider, facts: AssistantSetupFacts) -> String? {
-        let commands: (curl: String, brew: String, npm: String)
-        switch provider {
-        case .claudeCode:
-            commands = (
-                "curl -fsSL https://claude.ai/install.sh | bash",
-                "brew install --cask claude-code",
-                "npm install -g @anthropic-ai/claude-code"
-            )
-        case .codex:
-            commands = (
-                // Without the variable the installer stops to ask whether
-                // to start Codex right away.
-                "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh",
-                "brew install --cask codex",
-                "npm install -g @openai/codex"
-            )
-        case .api:
-            return nil
-        }
-        if facts.hasCurl { return commands.curl }
-        if facts.hasHomebrew { return commands.brew }
-        if facts.hasNode { return commands.npm }
-        return nil
+        guard let program = provider.program else { return nil }
+        if facts.hasCurl { return program.installer }
+        if facts.hasHomebrew { return "brew install --cask \(program.cask)" }
+        return facts.hasNode ? "npm install -g \(program.package)" : nil
     }
 
     /// What the person runs by hand, once Node is there, on a Mac where
     /// Pocket has nothing to install the program with.
     static func manualCommands(for provider: AssistantProvider) -> [String] {
-        guard let name = provider.executableName, let signIn = signInArguments(for: provider) else { return [] }
-        let package = provider == .claudeCode ? "@anthropic-ai/claude-code" : "@openai/codex"
-        return ["npm install -g \(package)", "\(name) \(signIn)"]
-    }
-
-    /// What signs the person in, after the program's name or path.
-    static func signInArguments(for provider: AssistantProvider) -> String? {
-        switch provider {
-        case .claudeCode: "auth login"
-        case .codex: "login"
-        case .api: nil
-        }
+        guard let program = provider.program else { return [] }
+        return ["npm install -g \(program.package)", "\(program.name) \(program.signIn)"]
     }
 }
 
@@ -120,9 +56,8 @@ enum AssistantSetupPlan {
 /// the program is missing, then sign-in.
 enum AssistantTerminalScript {
     static func make(for provider: AssistantProvider, facts: AssistantSetupFacts) -> String? {
-        guard let name = provider.executableName,
-              let signIn = AssistantSetupPlan.signInArguments(for: provider)
-        else { return nil }
+        guard let program = provider.program else { return nil }
+        let name = program.name
         var lines = [
             "#!/bin/sh",
             "# Written by Pocket to connect \(provider.title). It removes itself.",
@@ -132,12 +67,9 @@ enum AssistantTerminalScript {
             "export PATH=\"$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH\"",
             "clear",
         ]
-        let program: String
-        if let path = facts.programPath(for: provider) {
-            program = quoted(path)
-        } else {
+        let path = facts.programs[provider]
+        if path == nil {
             guard let install = AssistantSetupPlan.installCommand(for: provider, facts: facts) else { return nil }
-            program = name
             lines += [
                 "echo 'Pocket: installing \(name)'",
                 install,
@@ -154,7 +86,7 @@ enum AssistantTerminalScript {
         }
         lines += [
             "echo 'Pocket: sign in to \(provider.title)'",
-            "\(program) \(signIn)",
+            "\(path.map(quoted) ?? name) \(program.signIn)",
             "echo",
             "echo 'Pocket: you can close this window.'",
         ]
@@ -187,20 +119,16 @@ enum AssistantProbeOutcome: Equatable, Sendable {
     case failed(AssistantSetupFailure)
 
     init(_ result: Result<Void, Error>) {
-        switch result {
-        case .success: self = .connected
-        case .failure(let error): self = Self.reading(error)
+        guard case .failure(let error) = result else {
+            self = .connected
+            return
         }
-    }
-
-    private static func reading(_ error: Error) -> AssistantProbeOutcome {
-        guard let error = error as? CLIAssistantClient.CLIError else { return .failed(.other) }
-        switch error {
-        case .notSignedIn: return .signedOut
-        case .notInstalled: return .failed(.notInstalled)
-        case .timedOut: return .failed(.timedOut)
-        case .emptyOutput: return .failed(.other)
-        case .failed(let message): return saysSignedOut(message) ? .signedOut : .failed(.other)
+        switch error as? CLIAssistantClient.CLIError {
+        case .notSignedIn: self = .signedOut
+        case .failed(let message) where Self.saysSignedOut(message): self = .signedOut
+        case .notInstalled: self = .failed(.notInstalled)
+        case .timedOut: self = .failed(.timedOut)
+        case .failed, .emptyOutput, nil: self = .failed(.other)
         }
     }
 
@@ -208,7 +136,7 @@ enum AssistantProbeOutcome: Equatable, Sendable {
     /// "Not logged in · Please run /login", "Login expired · Please run
     /// /login", "OAuth token revoked · …", "unexpected status 401
     /// Unauthorized: Missing bearer or basic authentication in header".
-    static func saysSignedOut(_ message: String) -> Bool {
+    private static func saysSignedOut(_ message: String) -> Bool {
         let text = message.lowercased()
         return ["not logged in", "/login", "login expired", "401 unauthorized", "authentication_failed"]
             .contains { text.contains($0) }
@@ -339,13 +267,15 @@ final class AssistantSetupFlow {
 
     @ObservationIgnored private let ports: Ports
     @ObservationIgnored private var isVisible = false
-    @ObservationIgnored private var pollTask: Task<Void, Never>?
-    /// Bumped whenever polling stops, so a loop that is mid-wait notices.
-    @ObservationIgnored private var pollGeneration = 0
     /// Tells a key test that is still running from the form's current one.
     @ObservationIgnored private var keyAttempt = 0
-    @ObservationIgnored private var polledProvider: AssistantProvider?
-    private(set) var isPolling = false
+    /// The one loop behind the waiting card, while it runs.
+    @ObservationIgnored private(set) var pollTask: Task<Void, Never>?
+    /// Who the loop asks; `nil` tells it to stop.
+    @ObservationIgnored private(set) var polledProvider: AssistantProvider?
+    /// Counts the waits. An answer to an earlier one, even for the same
+    /// provider, must not end the wait that replaced it.
+    @ObservationIgnored private var pollRound = 0
 
     init(ports: Ports) {
         self.ports = ports
@@ -367,30 +297,25 @@ final class AssistantSetupFlow {
         guard provider.isCLI else {
             return AssistantProviderCard(status: isCurrent ? .connected : .found, action: .connect)
         }
-        switch phase {
-        case .testing(provider):
-            return AssistantProviderCard(status: .testing, action: nil)
-        case .waiting(provider):
+        if phase == .waiting(provider) {
             return AssistantProviderCard(status: .waiting, action: .cancel)
-        default:
-            break
         }
-        guard hasLooked else {
-            return AssistantProviderCard(status: .testing, action: nil)
+        guard hasLooked, phase != .testing(provider) else {
+            return AssistantProviderCard(status: .testing)
         }
-        let failure = failures[provider]
-        if signedOut.contains(provider), facts.programPath(for: provider) != nil {
-            return AssistantProviderCard(status: .signedOut, action: .signIn, failure: failure)
+        var status = AssistantSetupPlan.presence(of: provider, facts: facts)
+        if status == .found, signedOut.contains(provider) {
+            status = .signedOut
+        } else if isCurrent {
+            status = .connected
         }
-        if isCurrent {
-            return AssistantProviderCard(status: .connected, action: nil, failure: failure)
+        let action: AssistantProviderCard.Action? = switch status {
+        case .found: .connect
+        case .signedOut: .signIn
+        case .appOnly, .missing: .installAndSignIn
+        case .connected, .noInstaller, .testing, .waiting: nil
         }
-        switch AssistantSetupPlan.presence(of: provider, facts: facts) {
-        case .found: return AssistantProviderCard(status: .found, action: .connect, failure: failure)
-        case .appOnly: return AssistantProviderCard(status: .appOnly, action: .installAndSignIn, failure: failure)
-        case .missing: return AssistantProviderCard(status: .missing, action: .installAndSignIn, failure: failure)
-        case .noInstaller: return AssistantProviderCard(status: .noInstaller, action: nil, failure: failure)
-        }
+        return AssistantProviderCard(status: status, action: action, failure: failures[provider])
     }
 
     // MARK: - Steps
@@ -432,7 +357,7 @@ final class AssistantSetupFlow {
 
     /// One click on a found program: test it, then connect.
     func connect(_ provider: AssistantProvider) async {
-        guard provider.isCLI, facts.programPath(for: provider) != nil, canStartStep else { return }
+        guard provider.isCLI, facts.programs[provider] != nil, canStartStep else { return }
         failures[provider] = nil
         phase = .testing(provider)
         let config = config(for: provider)
@@ -550,45 +475,40 @@ final class AssistantSetupFlow {
 
     // MARK: - Waiting for sign-in
 
-    private var waitingProvider: AssistantProvider? {
-        if case .waiting(let provider) = phase { return provider }
-        return nil
+    var waitingProvider: AssistantProvider? {
+        if case .waiting(let provider) = phase { provider } else { nil }
     }
 
     private func syncPolling() {
-        let wanted = isVisible ? waitingProvider : nil
-        guard wanted != polledProvider else { return }
-        pollGeneration += 1
-        polledProvider = wanted
-        isPolling = wanted != nil
-        guard let provider = wanted else { return }
-        let generation = pollGeneration
-        let previous = pollTask
-        pollTask = Task { [weak self] in
-            await previous?.value
-            await self?.poll(provider, generation: generation)
-        }
+        let provider = isVisible ? waitingProvider : nil
+        guard provider != polledProvider else { return }
+        polledProvider = provider
+        pollRound += 1
+        guard provider != nil, pollTask == nil else { return }
+        pollTask = Task { [weak self] in await self?.poll() }
     }
 
     /// Every couple of seconds: is the program there yet, and does the test
-    /// request pass? The first pass connects the provider.
-    private func poll(_ provider: AssistantProvider, generation: Int) async {
-        while generation == pollGeneration {
+    /// request pass? The first pass connects the provider. An answer that
+    /// comes after the card was left or changed is dropped.
+    private func poll() async {
+        defer { pollTask = nil }
+        while let provider = polledProvider {
+            let round = pollRound
             await ports.sleep(Self.pollInterval)
-            guard generation == pollGeneration else { return }
+            guard round == pollRound else { continue }
             let found = await ports.detect()
-            guard generation == pollGeneration else { return }
+            guard round == pollRound else { continue }
             facts = found
             hasLooked = true
             // The installer is still running.
-            guard found.programPath(for: provider) != nil else { continue }
+            guard found.programs[provider] != nil else { continue }
             let config = config(for: provider)
             let result = await ports.probe(config, "")
-            guard generation == pollGeneration else { return }
+            guard round == pollRound else { continue }
             switch AssistantProbeOutcome(result) {
             case .connected:
                 finish(config, key: "")
-                return
             case .signedOut:
                 continue
             case .failed(let failure):
@@ -596,14 +516,8 @@ final class AssistantSetupFlow {
                 // every check is a real request.
                 failures[provider] = failure
                 phase = .chooser
-                return
             }
         }
-    }
-
-    /// Returns once no check is running. For tests.
-    func pollingEnded() async {
-        await pollTask?.value
     }
 }
 
