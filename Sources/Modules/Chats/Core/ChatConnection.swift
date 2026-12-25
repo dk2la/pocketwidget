@@ -25,7 +25,6 @@ enum ChatEvent: Sendable {
 /// Events go through `onEvent`, which the service sets before `connect()`.
 @MainActor
 protocol ChatConnection: AnyObject {
-    var account: ChatAccount { get }
     var onEvent: ((ChatEvent) -> Void)? { get set }
 
     /// Loads the page. Returns once the load started; progress arrives as

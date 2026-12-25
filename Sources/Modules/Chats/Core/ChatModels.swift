@@ -45,7 +45,7 @@ enum Messenger: String, Codable, CaseIterable, Identifiable, Sendable {
 /// itself is in the account's own WebKit data store.
 struct ChatAccount: Codable, Identifiable, Hashable, Sendable {
     /// Stable local id (a UUID string). Also names the account's data store.
-    var id: String
+    var id = UUID().uuidString
     var messenger: Messenger
     /// What the account dropdown shows: "Telegram", "Slack 2",
     /// "chat.example.com".
@@ -58,25 +58,8 @@ struct ChatAccount: Codable, Identifiable, Hashable, Sendable {
     /// Keep the page loaded in the background so its notifications arrive.
     /// Off by default (a signed-in page costs hundreds of MB).
     var backgroundNotifications = false
-    var addedAt: Date = Date()
-
-    init(
-        id: String = UUID().uuidString,
-        messenger: Messenger,
-        title: String,
-        subtitle: String? = nil,
-        config: [String: String] = [:],
-        backgroundNotifications: Bool = false,
-        addedAt: Date = Date()
-    ) {
-        self.id = id
-        self.messenger = messenger
-        self.title = title
-        self.subtitle = subtitle
-        self.config = config
-        self.backgroundNotifications = backgroundNotifications
-        self.addedAt = addedAt
-    }
+    /// Not shown anywhere, but earlier versions refuse accounts without it.
+    var addedAt = Date()
 }
 
 /// Where a notification leads: one account's page. The page does not say

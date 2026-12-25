@@ -1,5 +1,13 @@
 import Foundation
 
+extension ChatsService {
+    /// Waits for the loads the service started: they run in order.
+    func settle() async { await loadTask?.value }
+
+    /// Whether the account's page is in memory now.
+    func isLoaded(_ accountID: String) -> Bool { connectionState(of: accountID) != .offline }
+}
+
 /// A scripted page for `ChatsService` tests: records what the service asked
 /// of it and lets the test push what the page would report.
 @MainActor

@@ -20,9 +20,7 @@ enum DemoChats {
         guard let defaults = UserDefaults(suiteName: suite) else { return nil }
         // A demo that crashed leaves its suite behind: start clean.
         defaults.removePersistentDomain(forName: suite)
-        return ChatsService(defaults: defaults) { account in
-            DemoChatConnection(account: account)
-        }
+        return ChatsService(defaults: defaults) { _ in DemoChatConnection() }
     }
 
     /// Forgets the demo's throwaway defaults.
@@ -35,10 +33,7 @@ enum DemoChats {
 /// a demo cannot reach a real messenger.
 @MainActor
 final class DemoChatConnection: ChatConnection {
-    let account: ChatAccount
     var onEvent: ((ChatEvent) -> Void)?
-
-    init(account: ChatAccount) { self.account = account }
 
     func connect() async { onEvent?(.stateChanged(.online)) }
     func disconnect() {}
