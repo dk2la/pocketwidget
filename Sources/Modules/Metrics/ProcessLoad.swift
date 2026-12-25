@@ -74,23 +74,13 @@ struct ProcessLoad: Equatable, Identifiable, Sendable {
     /// The `count` heaviest by `key`; ties fall to the other value, then
     /// the lower pid, so the order does not flicker between passes.
     static func top(_ loads: [ProcessLoad], by key: ProcessSortKey, count: Int) -> [ProcessLoad] {
-        guard count > 0 else { return [] }
-        let sorted = loads.sorted { lhs, rhs in
-            let primary = key == .cpu
-                ? compare(lhs.cpu, rhs.cpu)
-                : compare(lhs.resident, rhs.resident)
-            if primary != .orderedSame { return primary == .orderedDescending }
-            let secondary = key == .cpu
-                ? compare(lhs.resident, rhs.resident)
-                : compare(lhs.cpu, rhs.cpu)
-            if secondary != .orderedSame { return secondary == .orderedDescending }
-            return lhs.pid < rhs.pid
+        let sorted = loads.sorted { a, b in
+            switch key {
+            case .cpu: (a.cpu, a.resident, b.pid) > (b.cpu, b.resident, a.pid)
+            case .memory: (a.resident, a.cpu, b.pid) > (b.resident, b.cpu, a.pid)
+            }
         }
         return Array(sorted.prefix(count))
-    }
-
-    private static func compare<T: Comparable>(_ lhs: T, _ rhs: T) -> ComparisonResult {
-        lhs < rhs ? .orderedAscending : (lhs > rhs ? .orderedDescending : .orderedSame)
     }
 
     // MARK: - Formatting
