@@ -24,7 +24,7 @@ struct EventDetailView: View {
                     if !event.attendees.isEmpty {
                         block { attendees }
                     }
-                    if let notes = event.notes, !notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    if let notes = event.notes {
                         block {
                             // Web, mail and phone references stay tappable.
                             Text(Self.linkified(notes))
@@ -38,12 +38,7 @@ struct EventDetailView: View {
                 }
                 .padding(.trailing, 2)
             }
-            if let error = service.lastError {
-                Text(error)
-                    .font(Theme.subFont)
-                    .lineLimit(2)
-                    .foregroundStyle(Theme.critical)
-            }
+            CalendarErrorText(service: service)
             actions
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -54,13 +49,11 @@ struct EventDetailView: View {
 
     /// One block per group — the same card the mail reader uses, so the
     /// two modules read alike.
-    private func block<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            content()
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(10)
-        .background(Theme.cardFill, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+    private func block(@ViewBuilder _ content: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 8, content: content)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(10)
+            .background(Theme.cardFill, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 
     private var header: some View {
@@ -75,14 +68,14 @@ struct EventDetailView: View {
                     .foregroundStyle(Theme.textPrimary)
                     .textSelection(.enabled)
             }
-            Text(whenLine)
-                .font(Theme.captionFont)
-                .foregroundStyle(Theme.textQuaternary)
-                .padding(.leading, 14)
-            Text(event.calendarTitle)
-                .font(Theme.captionFont)
-                .foregroundStyle(Theme.textTertiary)
-                .padding(.leading, 14)
+            Group {
+                Text(whenLine)
+                    .foregroundStyle(Theme.textQuaternary)
+                Text(event.calendarTitle)
+                    .foregroundStyle(Theme.textTertiary)
+            }
+            .font(Theme.captionFont)
+            .padding(.leading, 14)
         }
     }
 
@@ -128,13 +121,13 @@ struct EventDetailView: View {
     }
 
     private func attendeeRow(_ attendee: CalendarEvent.Attendee) -> some View {
-        HStack(spacing: 8) {
-            let key = attendee.email ?? attendee.name
+        let glyph = Self.statusGlyph(attendee.status)
+        return HStack(spacing: 8) {
             Text(SenderAvatarView.initials(name: attendee.name, address: attendee.email ?? ""))
                 .font(.system(size: 22 * 0.34, weight: .semibold))
                 .foregroundStyle(Color.white)
                 .frame(width: 22, height: 22)
-                .background(SenderAvatarView.color(for: key), in: Circle())
+                .background(SenderAvatarView.color(for: attendee.email ?? attendee.name), in: Circle())
             Text(attendee.displayName)
                 .font(Theme.bodyFont)
                 .foregroundStyle(attendee.isCurrentUser ? Theme.textPrimary : Theme.textSecondary)
@@ -144,13 +137,13 @@ struct EventDetailView: View {
                 InstrumentLabel(L10n.t(.calOrganizer), color: Theme.textQuaternary)
             }
             Spacer(minLength: 0)
-            Image(systemName: statusGlyph(attendee.status).name)
+            Image(systemName: glyph.name)
                 .font(Theme.iconSmallFont)
-                .foregroundStyle(statusGlyph(attendee.status).color)
+                .foregroundStyle(glyph.color)
         }
     }
 
-    private func statusGlyph(_ status: CalendarEvent.Attendee.Status) -> (name: String, color: Color) {
+    private static func statusGlyph(_ status: CalendarEvent.Attendee.Status) -> (name: String, color: Color) {
         switch status {
         case .accepted: ("checkmark.circle", Theme.accent)
         case .declined: ("xmark.circle", Theme.critical)
@@ -163,29 +156,20 @@ struct EventDetailView: View {
     /// plain text stays plain. Calendar invites are full of these.
     private static func linkified(_ text: String) -> AttributedString {
         var result = AttributedString(text)
-        guard let detector = try? NSDataDetector(
-            types: NSTextCheckingResult.CheckingType.link.rawValue
-                | NSTextCheckingResult.CheckingType.phoneNumber.rawValue
-        ) else { return result }
-        let nsText = text as NSString
-        for match in detector.matches(in: text, range: NSRange(location: 0, length: nsText.length)) {
-            let url: URL? = switch match.resultType {
-            case .link: match.url
-            case .phoneNumber: match.phoneNumber.flatMap { number in
-                URL(string: "tel:" + number.filter { $0.isNumber || $0 == "+" })
-            }
-            default: nil
-            }
-            guard let url,
-                  let range = Range(match.range, in: text),
-                  let lower = AttributedString.Index(range.lowerBound, within: result),
-                  let upper = AttributedString.Index(range.upperBound, within: result)
+        for match in detector?.matches(in: text, range: NSRange(text.startIndex..., in: text)) ?? [] {
+            let phone = match.phoneNumber.map { number in "tel:" + number.filter { $0.isNumber || $0 == "+" } }
+            guard let url = match.url ?? phone.flatMap({ URL(string: $0) }),
+                  let range = Range(match.range, in: result)
             else { continue }
-            result[lower..<upper].link = url
-            result[lower..<upper].underlineStyle = .single
+            result[range].link = url
+            result[range].underlineStyle = .single
         }
         return result
     }
+
+    private static let detector = try? NSDataDetector(
+        types: NSTextCheckingResult.CheckingType.link.rawValue | NSTextCheckingResult.CheckingType.phoneNumber.rawValue
+    )
 
     private var actions: some View {
         HStack(spacing: 8) {
@@ -202,10 +186,9 @@ struct EventDetailView: View {
                 GlassCapsuleButton(
                     label: confirmingDelete ? L10n.t(.calConfirmDelete) : L10n.t(.calDelete),
                     systemName: "trash",
-                    tint: Theme.critical
-                ) {
-                    deleteTapped()
-                }
+                    tint: Theme.critical,
+                    action: deleteTapped
+                )
             }
         }
         .animation(Theme.stateSpring, value: confirmingDelete)
@@ -213,7 +196,7 @@ struct EventDetailView: View {
 
     // MARK: - Helpers
 
-    private func detailRow<Content: View>(icon: String, @ViewBuilder content: () -> Content) -> some View {
+    private func detailRow(icon: String, @ViewBuilder content: () -> some View) -> some View {
         HStack(alignment: .center, spacing: 10) {
             Image(systemName: icon)
                 .font(Theme.iconSmallFont)
@@ -225,21 +208,16 @@ struct EventDetailView: View {
 
     /// "Tue 15 Sep · 15:00 – 15:30"; a multi-day event names both ends.
     private var whenLine: String {
-        let calendar = service.calendar
-        let day = CalendarService.dayFormatter.string(from: event.start)
+        let days = CalendarService.dayFormatter
+        let day = days.string(from: event.start)
+        let lastDay = event.isAllDay ? event.lastDay(in: service.calendar) : event.end
+        let isOneDay = service.calendar.isDate(lastDay, inSameDayAs: event.start)
         if event.isAllDay {
-            let lastDay = calendar.startOfDay(for: max(event.start, event.end - 1))
-            if calendar.isDate(lastDay, inSameDayAs: event.start) {
-                return "\(day) · \(L10n.t(.calAllDay))"
-            }
-            return "\(day) – \(CalendarService.dayFormatter.string(from: lastDay)) · \(L10n.t(.calAllDay))"
+            return "\(isOneDay ? day : "\(day) – \(days.string(from: lastDay))") · \(L10n.t(.calAllDay))"
         }
         let start = Self.timeFormatter.string(from: event.start)
         let end = Self.timeFormatter.string(from: event.end)
-        if calendar.isDate(event.start, inSameDayAs: event.end) {
-            return "\(day) · \(start) – \(end)"
-        }
-        return "\(day) \(start) – \(CalendarService.dayFormatter.string(from: event.end)) \(end)"
+        return isOneDay ? "\(day) · \(start) – \(end)" : "\(day) \(start) – \(days.string(from: lastDay)) \(end)"
     }
 
     private func openInMaps(_ location: String) {
@@ -263,13 +241,23 @@ struct EventDetailView: View {
         confirmingDelete = false
         let event = event
         Task {
-            do {
-                try await service.delete(event)
-            } catch {
-                service.lastError = error.calendarMessage
-            }
+            await service.attempt { try await service.delete(event) }
         }
     }
 
     private static let timeFormatter = DateFormatter(template: "jmm")
+}
+
+/// Why the last save or delete failed, over the form's or card's buttons.
+struct CalendarErrorText: View {
+    var service: CalendarService
+
+    var body: some View {
+        if let error = service.lastError {
+            Text(error)
+                .font(Theme.subFont)
+                .lineLimit(2)
+                .foregroundStyle(Theme.critical)
+        }
+    }
 }

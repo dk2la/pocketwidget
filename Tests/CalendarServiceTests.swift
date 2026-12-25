@@ -109,7 +109,7 @@ final class CalendarServiceTests: XCTestCase {
         while other.eventRequests.isEmpty { await Task.yield() }
 
         other.storedEvents = []
-        service.step(months: 1)
+        service.select(day: calendar.date(byAdding: .month, value: 1, to: now)!)
         await service.settle()
         await slow.value
 
@@ -291,7 +291,7 @@ final class CalendarServiceTests: XCTestCase {
     func testFailuresWithoutTheProvidersWordsReadAsPlainSentences() {
         let generic: [CalendarSourceError] = [
             .rejected(""), .eventNotFound, .noWritableCalendar, .changedElsewhere,
-            .unavailable(.unreachable),
+            .unavailable,
         ]
         let messages = generic.map(\.message)
         XCTAssertFalse(messages.contains(where: \.isEmpty))

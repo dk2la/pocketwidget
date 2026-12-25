@@ -5,113 +5,59 @@ import SwiftUI
 /// day's events as one grouped card with start and end stacked, closed by
 /// a "New event at 17:00" row. The next joinable event gets an accent
 /// countdown in plain words ("in 12 min", "now") and a Join button when it
-/// has a meeting link. "Now" is read from a `TimelineView` so the countdown
-/// keeps ticking while the panel is open.
+/// has a meeting link.
 struct WeekView: View {
     var service: CalendarService
+    let now: Date
 
     private var calendar: Calendar { service.calendar }
 
-    private var days: [Date] {
-        guard let week = calendar.dateInterval(of: .weekOfYear, for: service.selectedDay) else { return [] }
-        return (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: week.start) }
-    }
-
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 30)) { context in
-            let events = service.shownEvents(forDay: service.selectedDay)
-            let nextID = calendar.isDateInToday(service.selectedDay)
-                ? EventRow.next(in: events, at: context.date)?.id
-                : nil
-            if events.isEmpty {
-                // The week strip and the day's title stay — an empty day
-                // must still let the user move to another one.
-                VStack(alignment: .leading, spacing: 14) {
-                    weekNav
-                    weekStrip(now: context.date)
-                    VStack(alignment: .leading, spacing: 8) {
-                        SectionHeader(title: sectionTitle, trailing: nil)
-                            .padding(.top, 6)
-                        ModuleEmptyScreen(label: L10n.t(.calNoEvents))
-                    }
-                    if canCreate {
-                        EmptyActionBar(
-                            label: L10n.f(.calNewEventAt, Self.slotLabel(on: service.selectedDay, calendar: calendar))
-                        ) {
-                            service.startCreating(on: service.selectedDay)
-                        }
+        let day = service.selectedDay
+        let count = service.shownEvents(forDay: day).count
+        if count == 0 {
+            // The week strip and the day's title stay — an empty day
+            // must still let the user move to another one.
+            VStack(alignment: .leading, spacing: 14) {
+                week
+                VStack(alignment: .leading, spacing: 8) {
+                    SectionHeader(title: sectionTitle)
+                        .padding(.top, 6)
+                    ModuleEmptyScreen(label: L10n.t(.calNoEvents))
+                }
+                if canCreate {
+                    EmptyActionBar(label: newEventLabel) { service.startCreating(on: day) }
                         .padding(.top, -4)
-                    }
                 }
-            } else {
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 14) {
-                        weekNav
-                        weekStrip(now: context.date)
-                        VStack(alignment: .leading, spacing: 8) {
-                            SectionHeader(title: sectionTitle, trailing: "\(events.count)")
-                                .padding(.top, 6)
-                            GroupedCard {
-                                ForEach(Array(events.enumerated()), id: \.element.id) { index, event in
-                                    EventRow(
-                                        event: event,
-                                        isNext: event.id == nextID,
-                                        isLast: index == events.count - 1 && !canCreate,
-                                        stacked: true,
-                                        now: context.date
-                                    ) {
-                                        service.open(event)
-                                    }
-                                }
-                                if canCreate {
-                                    newEventRow
-                                }
-                            }
-                        }
+            }
+        } else {
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 14) {
+                    week
+                    VStack(alignment: .leading, spacing: 8) {
+                        SectionHeader(title: sectionTitle, trailing: "\(count)")
+                            .padding(.top, 6)
+                        EventGroup(
+                            service: service,
+                            day: day,
+                            now: now,
+                            stacked: true,
+                            addRow: canCreate
+                                ? AddRow(label: newEventLabel, iconSlot: 42) { service.startCreating(on: day) }
+                                : nil
+                        )
                     }
                 }
             }
         }
     }
 
-    private func weekStrip(now: Date) -> some View {
+    @ViewBuilder
+    private var week: some View {
+        CalendarRangeBar(service: service, columns: .week)
         HStack(spacing: 6) {
-            ForEach(days, id: \.self) { day in
-                dayTile(day, now: now)
-            }
+            ForEach(WeekGridLayout.week(containing: service.selectedDay, calendar: calendar), id: \.self, content: dayTile)
         }
-    }
-
-    /// "26 Oct – 1 Nov" between the week arrows; the range jumps back to
-    /// today.
-    private var weekNav: some View {
-        HStack(spacing: 2) {
-            Button {
-                service.goToToday()
-            } label: {
-                Text(rangeTitle)
-                    .font(Theme.bodyFont)
-                    .fontWeight(.medium)
-                    .monospacedDigit()
-                    .foregroundStyle(Theme.textSecondary)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(PressableStyle())
-            Spacer(minLength: 0)
-            HeaderIconButton("chevron.left") { step(weeks: -1) }
-            HeaderIconButton("chevron.right") { step(weeks: 1) }
-        }
-        .padding(.leading, 4)
-    }
-
-    private func step(weeks: Int) {
-        guard let day = calendar.date(byAdding: .day, value: 7 * weeks, to: service.selectedDay) else { return }
-        service.select(day: day)
-    }
-
-    private var rangeTitle: String {
-        guard let first = days.first, let last = days.last else { return "" }
-        return "\(Self.rangeFormatter.string(from: first)) – \(Self.rangeFormatter.string(from: last))"
     }
 
     /// "Today · Tue 27 Oct", or just the date further out.
@@ -123,21 +69,20 @@ struct WeekView: View {
 
     /// Weekday, number, up to three event dots. The selected day is the
     /// light tile; today keeps an accent numeral when another day is picked.
-    private func dayTile(_ day: Date, now: Date) -> some View {
+    private func dayTile(_ day: Date) -> some View {
         let isSelected = calendar.isDate(day, inSameDayAs: service.selectedDay)
-        let isToday = calendar.isDateInToday(day)
         let isPast = day < calendar.startOfDay(for: now)
         let count = service.shownEvents(forDay: day).count
         let shape = RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
         let numeral: Color = isSelected ? Theme.inkOnAccent
-            : isToday ? Theme.accent
+            : calendar.isDateInToday(day) ? Theme.accent
             : isPast ? Theme.textTertiary
             : Theme.textPrimary
         return Button {
             service.select(day: day)
         } label: {
             VStack(spacing: 4) {
-                Text(Self.weekdayFormatter.string(from: day))
+                Text(CalendarService.weekdayFormatter.string(from: day))
                     .font(Theme.captionFont)
                     .fontWeight(.medium)
                     .lineLimit(1)
@@ -148,9 +93,10 @@ struct WeekView: View {
                     .foregroundStyle(numeral)
                 HStack(spacing: 3) {
                     ForEach(0..<min(count, 3), id: \.self) { _ in
-                        Circle()
-                            .fill(isSelected ? Theme.inkOnAccent : isPast ? Theme.textQuaternary : Theme.textSecondary)
-                            .frame(width: 4, height: 4)
+                        StatusDot(
+                            color: isSelected ? Theme.inkOnAccent : isPast ? Theme.textQuaternary : Theme.textSecondary,
+                            size: 4
+                        )
                     }
                 }
                 .frame(height: 4)
@@ -166,24 +112,58 @@ struct WeekView: View {
 
     private var canCreate: Bool { !service.writableCalendars.isEmpty }
 
-    /// Dashed "+" and the slot the new event will take — the same one the
-    /// form opens with (next full hour today, 09:00 otherwise).
-    private var newEventRow: some View {
-        AddRow(
-            label: L10n.f(.calNewEventAt, Self.slotLabel(on: service.selectedDay, calendar: calendar)),
-            iconSlot: 42
-        ) {
-            service.startCreating(on: service.selectedDay)
+    /// Names the slot the new event will take — the same one the form opens
+    /// with (next full hour today, 09:00 otherwise).
+    private var newEventLabel: String {
+        let draft = EventDraft.new(on: service.selectedDay, calendarIdentifier: "", calendar: calendar)
+        return L10n.f(.calNewEventAt, EventRow.time(draft.start))
+    }
+}
+
+/// "26 Oct – 1 Nov", or one day, between the arrows that move by that much;
+/// the title jumps back to today.
+struct CalendarRangeBar: View {
+    var service: CalendarService
+    let columns: WeekGridLayout.Columns
+    var showsHelp = false
+
+    var body: some View {
+        HStack(spacing: 2) {
+            Button {
+                service.goToToday()
+            } label: {
+                Text(title)
+                    .font(Theme.bodyFont)
+                    .fontWeight(.medium)
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.textSecondary)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(PressableStyle())
+            .help(help(.weekGridBackToToday))
+            Spacer(minLength: 0)
+            HeaderIconButton("chevron.left", help: help(columns == .week ? .weekGridPreviousWeek : .weekGridPreviousDay)) {
+                service.step(-1, columns: columns)
+            }
+            HeaderIconButton("chevron.right", help: help(columns == .week ? .weekGridNextWeek : .weekGridNextDay)) {
+                service.step(1, columns: columns)
+            }
         }
+        .padding(.leading, 4)
     }
 
-    private static func slotLabel(on day: Date, calendar: Calendar) -> String {
-        let draft = EventDraft.new(on: day, calendarIdentifier: "", calendar: calendar)
-        return EventRow.time(draft.start)
+    private var title: String {
+        let days = WeekGridLayout.shownDays(around: service.selectedDay, columns: columns, calendar: service.calendar)
+        let format = columns == .week ? CalendarService.dateFormatter : CalendarService.dayFormatter
+        return [days.first, days.dropFirst().last]
+            .compactMap(\.self)
+            .map(format.string(from:))
+            .joined(separator: " – ")
     }
 
-    private static let weekdayFormatter = DateFormatter(template: "EEE")
-    private static let rangeFormatter = DateFormatter(template: "d MMM")
+    private func help(_ key: CalendarKey) -> String {
+        showsHelp ? L10n.t(key) : ""
+    }
 }
 
 /// The coming week as one rolling list: the next meeting as a hero card,
@@ -191,45 +171,30 @@ struct WeekView: View {
 /// meeting" the moment the tab opens.
 struct AgendaListView: View {
     var service: CalendarService
-
-    private var sections: [(day: Date, events: [CalendarEvent])] {
-        let start = service.calendar.startOfDay(for: Date())
-        return (0..<8).compactMap { offset in
-            guard let day = service.calendar.date(byAdding: .day, value: offset, to: start)
-            else { return nil }
-            let events = service.shownEvents(forDay: day)
-            return events.isEmpty ? nil : (day, events)
-        }
-    }
-
-    private func todayEvents(in sections: [(day: Date, events: [CalendarEvent])]) -> [CalendarEvent] {
-        guard let today = sections.first, service.calendar.isDateInToday(today.day) else { return [] }
-        return today.events
-    }
+    let now: Date
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 30)) { context in
-            let shown = sections
-            let today = todayEvents(in: shown)
-            let nextID = EventRow.next(in: today, at: context.date)?.id
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 18) {
-                    if let upNext = UpNextCard.event(in: today, at: context.date) {
-                        UpNextCard(event: upNext, now: context.date) {
-                            service.open(upNext)
-                        }
+        let today = service.calendar.startOfDay(for: now)
+        let days = (0..<8)
+            .compactMap { service.calendar.date(byAdding: .day, value: $0, to: today) }
+            .filter { !service.shownEvents(forDay: $0).isEmpty }
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 18) {
+                if let upNext = service.shownEvents(forDay: today).first(where: { !$0.isAllDay && $0.end > now }) {
+                    UpNextCard(event: upNext, now: now) {
+                        service.open(upNext)
                     }
-                    ForEach(shown, id: \.day) { day, events in
-                        VStack(alignment: .leading, spacing: 8) {
-                            SectionHeader(title: service.dayLabel(day), trailing: "\(events.count)")
-                            EventGroup(events: events, nextID: nextID, now: context.date, onOpen: service.open)
-                        }
+                }
+                ForEach(days, id: \.self) { day in
+                    VStack(alignment: .leading, spacing: 8) {
+                        SectionHeader(title: service.dayLabel(day), trailing: "\(service.shownEvents(forDay: day).count)")
+                        EventGroup(service: service, day: day, now: now)
                     }
                 }
             }
-            .emptyScreen(when: shown.isEmpty) {
-                ModuleEmptyScreen(label: L10n.t(.calNoEvents))
-            }
+        }
+        .emptyScreen(when: days.isEmpty) {
+            ModuleEmptyScreen(label: L10n.t(.calNoEvents))
         }
     }
 }
@@ -240,10 +205,6 @@ private struct UpNextCard: View {
     let event: CalendarEvent
     let now: Date
     let onOpen: () -> Void
-
-    static func event(in events: [CalendarEvent], at now: Date) -> CalendarEvent? {
-        events.first { !$0.isAllDay && $0.end > now }
-    }
 
     private var guests: [String] {
         event.attendees.filter { !$0.isCurrentUser }.map(\.displayName)
@@ -268,7 +229,7 @@ private struct UpNextCard: View {
                             .font(Theme.heroFont)
                             .lineLimit(2)
                             .foregroundStyle(Theme.textPrimary)
-                        if let place = place {
+                        if let place {
                             Text(place)
                                 .font(Theme.subFont)
                                 .lineLimit(1)
@@ -297,56 +258,51 @@ private struct UpNextCard: View {
     }
 
     /// The location, else the calendar it lives in.
-    private var place: String? {
-        if let location = event.location, !location.isEmpty { return location }
-        return event.calendarTitle.isEmpty ? nil : event.calendarTitle
-    }
+    private var place: String? { event.location ?? event.calendarTitle.nonBlank }
 }
 
-/// One day's events in a single grouped card.
+/// One day's events in a single grouped card, closed by `addRow`.
 private struct EventGroup: View {
-    let events: [CalendarEvent]
-    let nextID: String?
+    var service: CalendarService
+    let day: Date
     let now: Date
-    let onOpen: (CalendarEvent) -> Void
+    var stacked = false
+    var addRow: AddRow?
 
     var body: some View {
+        let events = service.shownEvents(forDay: day)
+        // The row worth highlighting: upcoming-or-ongoing and close (≤2h).
+        let next = service.calendar.isDateInToday(day)
+            ? events.first { !$0.isAllDay && $0.end > now && $0.start.timeIntervalSince(now) <= 2 * 3600 }
+            : nil
         GroupedCard {
             ForEach(Array(events.enumerated()), id: \.element.id) { index, event in
                 EventRow(
                     event: event,
-                    isNext: event.id == nextID,
-                    isLast: index == events.count - 1,
+                    isNext: event.id == next?.id,
+                    isLast: index == events.count - 1 && addRow == nil,
+                    stacked: stacked,
                     now: now
                 ) {
-                    onOpen(event)
+                    service.open(event)
                 }
             }
+            addRow
         }
     }
 }
 
 /// One event row of a grouped card. Clicking the row opens the detail; the
-/// Join button on the next meeting joins it directly. `now` comes from the
-/// enclosing `TimelineView` so the countdown re-renders without a `Date()`
-/// read.
+/// Join button on the next meeting joins it directly.
 struct EventRow: View {
     let event: CalendarEvent
     let isNext: Bool
-    var isLast = false
+    let isLast: Bool
     /// The week view's layout: start over end in the time column, no
     /// colour bar, place under the title.
-    var stacked = false
+    let stacked: Bool
     let now: Date
     let onOpen: () -> Void
-
-    /// The row worth highlighting: upcoming-or-ongoing and close (≤2h).
-    static func next(in events: [CalendarEvent], at now: Date) -> CalendarEvent? {
-        events.first { event in
-            guard !event.isAllDay, event.end > now else { return false }
-            return event.start.timeIntervalSince(now) <= 2 * 3600
-        }
-    }
 
     /// "in 12 min", "in 1h 05m" or "now".
     static func countdown(to event: CalendarEvent, at now: Date) -> String {
@@ -412,16 +368,10 @@ struct EventRow: View {
     private var subtitle: String {
         if isNext { return Self.countdown(to: event, at: now) }
         if event.isAllDay { return L10n.t(.calAllDay) }
-        if stacked {
-            if let location = event.location, !location.isEmpty { return location }
-            return event.calendarTitle
-        }
+        if stacked { return event.location ?? event.calendarTitle }
         let minutes = Int(event.end.timeIntervalSince(event.start) / 60)
         let duration = minutes >= 60 ? String(format: "%dh%02d", minutes / 60, minutes % 60) : "\(minutes)m"
-        if let location = event.location, !location.isEmpty {
-            return "\(duration) · \(location)"
-        }
-        return duration
+        return event.location.map { "\(duration) · \($0)" } ?? duration
     }
 
     private static let timeFormatter = DateFormatter(format: "HH:mm")

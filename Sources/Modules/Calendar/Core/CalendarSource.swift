@@ -83,28 +83,16 @@ protocol CalendarSource: AnyObject {
     func pageURL(for event: CalendarEvent) -> URL?
 }
 
-enum CalendarSourceError: LocalizedError, Equatable {
+enum CalendarSourceError: Error {
     case eventNotFound
     case noWritableCalendar
     /// The source is not ready (unreachable, no permission).
-    case unavailable(CalendarSourceStatus)
+    case unavailable
     /// The provider refused the change; the text is its own reason, shown
     /// as is in the form, or empty when it gave none.
     case rejected(String)
     /// The event changed at the provider since Pocket read it.
     case changedElsewhere
-
-    // In English; the form shows `message`, in the app's language.
-    var errorDescription: String? {
-        switch self {
-        case .eventNotFound: "The event no longer exists"
-        case .noWritableCalendar: "No calendar accepts new events"
-        case .unavailable(let status): "The calendar is not available (\(status))"
-        case .rejected(let reason) where !reason.isEmpty: reason
-        case .rejected: "The provider refused the change"
-        case .changedElsewhere: "The event changed elsewhere"
-        }
-    }
 
     /// What the form and the detail card show, in the app's language. A
     /// provider's own reason stays in its words.

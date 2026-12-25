@@ -8,15 +8,14 @@ final class CalendarGroupsTests: XCTestCase {
     }
 
     func testCalendarsAreGroupedByAccountSortedByTitle() {
-        let calendars = [
+        let service = CalendarService(sources: [], defaults: UserDefaults(suiteName: "CalendarGroupsTests")!)
+        service.enterDemo(calendars: [
             calendar("Birthdays", account: "iCloud"),
             calendar("Exchange work", account: "Exchange"),
             calendar("Home", account: "iCloud"),
-        ]
+        ], events: [])
 
-        let groups = CalendarGroups.make(calendars)
-
-        XCTAssertEqual(groups.map(\.title), ["Exchange", "iCloud"])
-        XCTAssertEqual(groups[1].calendars.map(\.title), ["Birthdays", "Home"])
+        XCTAssertEqual(service.sourceAccounts, ["Exchange", "iCloud"])
+        XCTAssertEqual(service.calendars(in: "iCloud").map(\.title), ["Birthdays", "Home"])
     }
 }

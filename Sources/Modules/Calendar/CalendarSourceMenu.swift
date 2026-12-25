@@ -8,15 +8,14 @@ struct CalendarSourceMenu: View {
     var service: CalendarService
 
     var body: some View {
-        let filter = service.sourceFilter
-        let accounts = service.sourceAccounts
-        HeaderDropdownMenu(label: label(filter, accounts), help: L10n.t(.calSrcHelp), maxLabelWidth: 110) {
-            item(L10n.t(.calSrcAll), chosen: filter == .all) {
-                service.setSourceFilter(.all)
+        let chosen = service.sourceFilter
+        HeaderDropdownMenu(label: chosen ?? L10n.t(.calSrcAll), help: L10n.t(.calSrcHelp), maxLabelWidth: 110) {
+            MenuChoice(title: L10n.t(.calSrcAll), isChosen: chosen == nil) {
+                service.setSourceFilter(nil)
             }
-            ForEach(accounts) { account in
-                item(account.title, chosen: filter == .account(account.key)) {
-                    service.setSourceFilter(.account(account.key))
+            ForEach(service.sourceAccounts, id: \.self) { account in
+                MenuChoice(title: account, isChosen: chosen == account) {
+                    service.setSourceFilter(account)
                 }
             }
             Divider()
@@ -24,17 +23,17 @@ struct CalendarSourceMenu: View {
             Button(L10n.t(.calSrcChooseCalendars)) { service.showingPicker = true }
         }
     }
+}
 
-    private func label(_ filter: CalendarSourceFilter, _ accounts: [CalendarSourceAccount]) -> String {
-        guard case .account(let key) = filter, let account = accounts.first(where: { $0.key == key })
-        else { return L10n.t(.calSrcAll) }
-        return account.title
-    }
+/// A menu item with a checkmark while it is the choice in force.
+struct MenuChoice: View {
+    let title: String
+    let isChosen: Bool
+    let action: () -> Void
 
-    @ViewBuilder
-    private func item(_ title: String, chosen: Bool, action: @escaping () -> Void) -> some View {
+    var body: some View {
         Button(action: action) {
-            if chosen {
+            if isChosen {
                 Label(title, systemImage: "checkmark")
             } else {
                 Text(title)
