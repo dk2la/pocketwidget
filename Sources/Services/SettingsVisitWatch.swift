@@ -8,7 +8,7 @@ import AppKit
 final class SettingsVisitWatch {
     static let shared = SettingsVisitWatch()
 
-    private nonisolated static let settingsBundleID = "com.apple.systempreferences"
+    nonisolated static let settingsBundleID = "com.apple.systempreferences"
     /// System Settings may take a while to come up cold.
     private static let launchWindow: Duration = .seconds(15)
     /// Same as the permission guide's lifetime.
@@ -26,22 +26,9 @@ final class SettingsVisitWatch {
         let frontmost = NSWorkspace.shared.frontmostApplication?.bundleIdentifier == Self.settingsBundleID
         visit = SettingsVisit(settingsFrontmost: frontmost)
 
-        let center = NSWorkspace.shared.notificationCenter
         observers = [
-            center.addObserver(
-                forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
-            ) { note in
-                let isSettings = Self.bundleID(of: note) == Self.settingsBundleID
-                MainActor.assumeIsolated {
-                    self.handle(isSettings ? .settingsActivated : .otherAppActivated)
-                }
-            },
-            center.addObserver(
-                forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main
-            ) { note in
-                guard Self.bundleID(of: note) == Self.settingsBundleID else { return }
-                MainActor.assumeIsolated { self.handle(.settingsQuit) }
-            },
+            observe(NSWorkspace.didActivateApplicationNotification) { $0 ? .settingsActivated : .otherAppActivated },
+            observe(NSWorkspace.didTerminateApplicationNotification) { $0 ? .settingsQuit : nil },
         ]
         timers = [
             after(Self.launchWindow, .launchWindowPassed),
@@ -50,8 +37,15 @@ final class SettingsVisitWatch {
         apply()
     }
 
-    private nonisolated static func bundleID(of note: Notification) -> String? {
-        (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier
+    /// `event` is told whether the app is System Settings.
+    private func observe(
+        _ name: Notification.Name, _ event: @escaping @Sendable (Bool) -> SettingsVisit.Event?
+    ) -> NSObjectProtocol {
+        NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            guard let event = event(app?.bundleIdentifier == Self.settingsBundleID) else { return }
+            MainActor.assumeIsolated { self.handle(event) }
+        }
     }
 
     private func after(_ delay: Duration, _ event: SettingsVisit.Event) -> Task<Void, Never> {

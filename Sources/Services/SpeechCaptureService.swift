@@ -257,11 +257,7 @@ final class SpeechCaptureService {
         let previousWords = normalizedWords(previous)
         let incomingWords = normalizedWords(incoming)
         guard !previousWords.isEmpty else { return false }
-        var common = 0
-        for (a, b) in zip(previousWords, incomingWords) {
-            guard a == b else { break }
-            common += 1
-        }
+        let common = zip(previousWords, incomingWords).prefix { $0 == $1 }.count
         if gapSinceLastPartial > 0.8, common == 0 {
             return true
         }

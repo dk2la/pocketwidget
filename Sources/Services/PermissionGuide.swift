@@ -44,7 +44,6 @@ final class PermissionGuide {
     private var panel: FloatingPanel?
     private var followTask: Task<Void, Never>?
 
-    private static let settingsBundleID = "com.apple.systempreferences"
     private static let followInterval: Duration = .milliseconds(200)
     /// System Settings may take a while to come up cold.
     private static let launchTimeout: Duration = .seconds(10)
@@ -53,8 +52,6 @@ final class PermissionGuide {
     private static let inset: CGFloat = 14
 
     private init() {}
-
-    var isShowing: Bool { panel != nil }
 
     /// `onGranted` runs once, when the guide sees access come through.
     func show(_ permission: Permission, onGranted: (() -> Void)? = nil) {
@@ -85,21 +82,18 @@ final class PermissionGuide {
                     return
                 }
                 let elapsed = ContinuousClock.now - started
-                if let frame = Self.settingsWindowFrame() {
+                let frame = Self.settingsWindowFrame()
+                if let frame {
                     sawWindow = true
                     self.place(panel, over: frame)
-                } else if sawWindow || elapsed > Self.launchTimeout {
-                    // Closed, or never showed up.
-                    self.dismiss()
-                    return
-                } else {
-                    panel.orderOut(nil)
                 }
-                if elapsed > Self.lifetime {
+                // Closed, or never showed up.
+                let isGone = frame == nil && (sawWindow || elapsed > Self.launchTimeout)
+                if isGone || elapsed > Self.lifetime {
                     self.dismiss()
                     return
                 }
-                try? await Task.sleep(for: Self.followInterval)
+                try? await Task.sleep(for: Self.followInterval, tolerance: .milliseconds(20))
             }
         }
     }
@@ -115,7 +109,7 @@ final class PermissionGuide {
     /// Settings is frontmost — a floating hint over other apps would be
     /// litter.
     private func place(_ panel: NSPanel, over window: CGRect) {
-        guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == Self.settingsBundleID else {
+        guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == SettingsVisitWatch.settingsBundleID else {
             panel.orderOut(nil)
             return
         }
@@ -138,7 +132,7 @@ final class PermissionGuide {
     /// bounds and owners are readable without Screen Recording access —
     /// only titles are not.
     private static func settingsWindowFrame() -> CGRect? {
-        guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: settingsBundleID).first,
+        guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: SettingsVisitWatch.settingsBundleID).first,
               let primary = NSScreen.screens.first,
               let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
                 as? [[String: Any]]
