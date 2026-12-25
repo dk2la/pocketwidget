@@ -9,31 +9,12 @@ struct MailSignInProvider: Sendable, Equatable {
     /// Where the provider sends the browser back to. The listener always
     /// binds to the loopback interface; `host` is only what goes into the
     /// address, because providers match it literally.
-    enum Redirect: Sendable, Equatable {
-        /// A port picked for each attempt.
-        case anyPort(host: String, path: String)
-        /// A port registered with the provider, which matches it exactly.
-        case fixedPort(host: String, port: UInt16, path: String)
-
-        var host: String {
-            switch self {
-            case let .anyPort(host, _), let .fixedPort(host, _, _): host
-            }
-        }
-
-        var path: String {
-            switch self {
-            case let .anyPort(_, path), let .fixedPort(_, _, path): path
-            }
-        }
-
-        /// nil asks the system for a free port.
-        var port: UInt16? {
-            switch self {
-            case .anyPort: nil
-            case let .fixedPort(_, port, _): port
-            }
-        }
+    struct Redirect: Sendable, Equatable {
+        let host: String
+        /// The port registered with the provider, which matches it exactly;
+        /// nil asks the system for a free one for each attempt.
+        var port: UInt16?
+        let path: String
     }
 
     /// How Pocket learns the mailbox address.
@@ -49,10 +30,10 @@ struct MailSignInProvider: Sendable, Equatable {
     }
 
     let name: String
-    let clientID: String
-    /// Google's, and Yandex's if renewal needs it; neither is confidential
-    /// (see `MailSignInIdentifiers`).
-    let clientSecret: String?
+    var clientID: String
+    /// Google's, and Yandex's if renewal needs it; empty where there is none.
+    /// Neither is confidential (see `MailSignInIdentifiers`).
+    var clientSecret = ""
     let authorizationURL: URL
     let tokenURL: URL
     let scopes: [String]
@@ -64,22 +45,6 @@ struct MailSignInProvider: Sendable, Equatable {
     /// Only a provider Pocket is registered with can sign anyone in; the
     /// setup screen hides the button otherwise.
     var isSignInCapable: Bool { !clientID.isEmpty }
-
-    /// The same provider under another identifier, for tests and for a
-    /// build that registers its own app.
-    func withClientID(_ clientID: String, secret: String? = nil) -> MailSignInProvider {
-        MailSignInProvider(
-            name: name,
-            clientID: clientID,
-            clientSecret: secret ?? clientSecret,
-            authorizationURL: authorizationURL,
-            tokenURL: tokenURL,
-            scopes: scopes,
-            authorizationParameters: authorizationParameters,
-            redirect: redirect,
-            addressSource: addressSource
-        )
-    }
 }
 
 // The provider rules below were checked against each provider's documentation
@@ -100,12 +65,12 @@ extension MailSignInProvider {
     static let google = MailSignInProvider(
         name: "Google",
         clientID: MailSignInIdentifiers.googleClientID,
-        clientSecret: MailSignInIdentifiers.googleClientSecret.isEmpty ? nil : MailSignInIdentifiers.googleClientSecret,
+        clientSecret: MailSignInIdentifiers.googleClientSecret,
         authorizationURL: URL(string: "https://accounts.google.com/o/oauth2/v2/auth")!,
         tokenURL: URL(string: "https://oauth2.googleapis.com/token")!,
         scopes: ["https://mail.google.com/", "openid", "email"],
         authorizationParameters: ["access_type": "offline", "prompt": "consent"],
-        redirect: .anyPort(host: "127.0.0.1", path: "/"),
+        redirect: Redirect(host: "127.0.0.1", path: "/"),
         addressSource: .idToken
     )
 
@@ -128,7 +93,6 @@ extension MailSignInProvider {
     static let microsoft = MailSignInProvider(
         name: "Microsoft",
         clientID: MailSignInIdentifiers.microsoftClientID,
-        clientSecret: nil,
         authorizationURL: URL(string: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize")!,
         tokenURL: URL(string: "https://login.microsoftonline.com/common/oauth2/v2.0/token")!,
         scopes: [
@@ -140,7 +104,7 @@ extension MailSignInProvider {
             "profile",
         ],
         authorizationParameters: ["prompt": "select_account"],
-        redirect: .anyPort(host: "localhost", path: "/"),
+        redirect: Redirect(host: "localhost", path: "/"),
         addressSource: .idToken
     )
 
@@ -169,12 +133,12 @@ extension MailSignInProvider {
     static let yandex = MailSignInProvider(
         name: "Yandex",
         clientID: MailSignInIdentifiers.yandexClientID,
-        clientSecret: MailSignInIdentifiers.yandexClientSecret.isEmpty ? nil : MailSignInIdentifiers.yandexClientSecret,
+        clientSecret: MailSignInIdentifiers.yandexClientSecret,
         authorizationURL: URL(string: "https://oauth.yandex.com/authorize")!,
         tokenURL: URL(string: "https://oauth.yandex.com/token")!,
         scopes: ["mail:imap_full", "mail:smtp", "login:email"],
         authorizationParameters: ["force_confirm": "yes"],
-        redirect: .fixedPort(host: "127.0.0.1", port: 47823, path: "/oauth/callback"),
+        redirect: Redirect(host: "127.0.0.1", port: 47823, path: "/oauth/callback"),
         addressSource: .userInfo(URL(string: "https://login.yandex.ru/info?format=json")!)
     )
 }

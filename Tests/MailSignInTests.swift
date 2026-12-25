@@ -1,6 +1,16 @@
 import CryptoKit
 import XCTest
 
+extension MailSignInProvider {
+    /// The same provider under another identifier.
+    func withClientID(_ clientID: String, secret: String? = nil) -> MailSignInProvider {
+        var provider = self
+        provider.clientID = clientID
+        provider.clientSecret = secret ?? clientSecret
+        return provider
+    }
+}
+
 /// Sign-in at a mail provider, driven through its two ports: a fake browser
 /// that plays the provider's page by calling the real loopback listener, and
 /// a fake HTTP transport that plays the token endpoint.
@@ -244,7 +254,7 @@ final class MailSignInTests: XCTestCase {
 
     func testListenerServesTheReturnPageAndIgnoresOtherPaths() async throws {
         let listener = LoopbackRedirectListener(
-            redirect: .anyPort(host: "127.0.0.1", path: "/"),
+            redirect: .init(host: "127.0.0.1", path: "/"),
             timeout: .seconds(10),
             returnMessage: "Закройте вкладку & вернитесь в <Pocket>."
         )

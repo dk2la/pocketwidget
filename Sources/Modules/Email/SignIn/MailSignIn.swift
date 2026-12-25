@@ -128,7 +128,7 @@ actor MailSignIn {
     func signIn(
         provider: MailSignInProvider,
         loginHint: String? = nil,
-        returnMessage: String = LoopbackRedirectListener.defaultReturnMessage
+        returnMessage: String = "You can close this tab and return to Pocket."
     ) async throws -> MailSignInResult {
         guard provider.isSignInCapable else { throw MailSignInError.notSignInCapable }
         let hint = loginHint?.trimmingCharacters(in: .whitespaces) ?? ""
@@ -260,26 +260,37 @@ actor MailSignIn {
     private func address(at url: URL, provider: MailSignInProvider, accessKey: String) async throws -> String {
         var request = URLRequest(url: url)
         request.setValue("OAuth \(accessKey)", forHTTPHeaderField: "Authorization")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        let data: Data
-        let response: HTTPURLResponse
-        do {
-            (data, response) = try await transport(request)
-        } catch {
-            log.error("\(provider.name, privacy: .public) account endpoint unreachable")
-            throw MailSignInError.unreachable
-        }
-        let decoder = JSONDecoder()
-        decoder.keyDecodingStrategy = .convertFromSnakeCase
-        guard response.statusCode == 200, let answer = try? decoder.decode(UserInfoAnswer.self, from: data) else {
+        let (data, response) = try await send(request, to: "account", of: provider)
+        guard response.statusCode == 200, let answer = Self.decode(UserInfoAnswer.self, from: data) else {
             log.error("\(provider.name, privacy: .public) account endpoint answered \(response.statusCode)")
             throw MailSignInError.addressUnknown
         }
-        let candidates = [answer.defaultEmail] + (answer.emails ?? []).map(Optional.some)
-        guard let address = candidates.compactMap({ $0?.trimmingCharacters(in: .whitespaces) }).first(where: { $0.contains("@") }) else {
-            throw MailSignInError.addressUnknown
+        let candidates = [answer.defaultEmail].compactMap { $0 } + (answer.emails ?? [])
+        guard let address = candidates.first(where: { $0.contains("@") }) else { throw MailSignInError.addressUnknown }
+        return address.trimmingCharacters(in: .whitespaces)
+    }
+
+    // MARK: - HTTP
+
+    /// One round trip to the provider; one that fails on the way says
+    /// nothing about the keys.
+    private func send(
+        _ request: URLRequest, to endpoint: String, of provider: MailSignInProvider
+    ) async throws -> (Data, HTTPURLResponse) {
+        var request = request
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        do {
+            return try await transport(request)
+        } catch {
+            log.error("\(provider.name, privacy: .public) \(endpoint, privacy: .public) endpoint unreachable")
+            throw MailSignInError.unreachable
         }
-        return address
+    }
+
+    private static func decode<Answer: Decodable>(_ type: Answer.Type, from data: Data) -> Answer? {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return try? decoder.decode(type, from: data)
     }
 
     // MARK: - Token endpoint
@@ -295,54 +306,33 @@ actor MailSignIn {
         var error: String
     }
 
-    private struct Tokens {
-        var accessToken: MailAccessToken
-        var refreshToken: String?
-        var idToken: String?
-    }
-
     /// Error codes that mean the refresh key itself is dead.
     private static let revokedCodes: Set<String> = ["invalid_grant", "interaction_required"]
 
     private func requestTokens(
         provider: MailSignInProvider, fields: [String: String], isRenewal: Bool
-    ) async throws -> Tokens {
+    ) async throws -> (accessToken: MailAccessToken, refreshToken: String?, idToken: String?) {
         var fields = fields
         fields["client_id"] = provider.clientID
-        if let secret = provider.clientSecret, !secret.isEmpty {
-            fields["client_secret"] = secret
+        if !provider.clientSecret.isEmpty {
+            fields["client_secret"] = provider.clientSecret
         }
         var request = URLRequest(url: provider.tokenURL)
         request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.httpBody = Data(Self.formEncoded(fields).utf8)
-
-        let data: Data
-        let response: HTTPURLResponse
-        do {
-            (data, response) = try await transport(request)
-        } catch {
-            log.error("\(provider.name, privacy: .public) token endpoint unreachable")
-            throw MailSignInError.unreachable
-        }
-        let decoder = JSONDecoder()
-        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let (data, response) = try await send(request, to: "token", of: provider)
         if response.statusCode == 200 {
-            guard let answer = try? decoder.decode(TokenAnswer.self, from: data), !answer.accessToken.isEmpty else {
+            guard let answer = Self.decode(TokenAnswer.self, from: data), !answer.accessToken.isEmpty else {
                 throw MailSignInError.unreachable
             }
             let expiresAt = now().addingTimeInterval(answer.expiresIn ?? 3600)
-            return Tokens(
-                accessToken: MailAccessToken(value: answer.accessToken, expiresAt: expiresAt),
-                refreshToken: answer.refreshToken,
-                idToken: answer.idToken
-            )
+            return (MailAccessToken(value: answer.accessToken, expiresAt: expiresAt), answer.refreshToken, answer.idToken)
         }
         // OAuth refusals are 400 or 401 with an error code; anything else
         // (a 5xx, a 429, a proxy page) says nothing about the keys.
         guard [400, 401].contains(response.statusCode),
-              let refusal = try? decoder.decode(ErrorAnswer.self, from: data)
+              let refusal = Self.decode(ErrorAnswer.self, from: data)
         else {
             log.error("\(provider.name, privacy: .public) token endpoint answered \(response.statusCode)")
             throw MailSignInError.unreachable
