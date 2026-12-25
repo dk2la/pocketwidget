@@ -42,8 +42,6 @@ final class LiveEventPillController {
         }
         model.onHover = { [weak self] inside in self?.hoverChanged(inside) }
         let hostingView = PanelHostingView(rootView: LiveEventPillView(model: model, settings: settings))
-        hostingView.wantsLayer = true
-        hostingView.layer?.backgroundColor = .clear
         panel.contentView = hostingView.makeWindowContentView()
     }
 
@@ -77,7 +75,7 @@ final class LiveEventPillController {
     func dismiss() {
         showTask?.cancel()
         dismissTask?.cancel()
-        withInstantTransaction { model.event = nil }
+        withoutAnimation { model.event = nil }
         panel.ignoresMouseEvents = true
         panel.orderOut(nil)
     }
@@ -110,12 +108,6 @@ final class LiveEventPillController {
             guard !Task.isCancelled else { return }
             self?.panel.orderOut(nil)
         }
-    }
-
-    private func withInstantTransaction(_ body: () -> Void) {
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction, body)
     }
 }
 

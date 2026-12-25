@@ -1,46 +1,25 @@
 import Carbon.HIToolbox
 import Foundation
 
-/// Apps that keep their shortcuts out of the menu bar's reach (DaVinci
-/// Resolve handles keys itself, so its menu items carry none) but can
-/// export them to a file. Each has a parser for that file and a built-in
-/// copy of its default set, shown until the user imports their own.
-enum KeyPreset {
-    case davinciResolve
-
-    static func forApp(_ bundleID: String) -> KeyPreset? {
-        switch bundleID {
-        case "com.blackmagic-design.DaVinciResolve": .davinciResolve
-        default: nil
-        }
-    }
-
-    /// The app's default set, bundled with Pocket.
-    var builtIn: [AppShortcut] {
-        guard let url = Bundle.main.url(forResource: resourceName, withExtension: "txt"),
-              let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
-        return parse(text) ?? []
-    }
-
-    /// nil when the text is not this app's export.
-    func parse(_ text: String) -> [AppShortcut]? {
-        switch self {
-        case .davinciResolve: ResolveKeyPreset.parse(text)
-        }
-    }
-
-    private var resourceName: String {
-        switch self {
-        case .davinciResolve: "DaVinciResolve"
-        }
-    }
-}
-
-/// DaVinci Resolve's "Export Preset" text: `# Section` headings, then
+/// DaVinci Resolve handles keys itself, so its menu items carry none, but it
+/// can export them to a file. This is the parser for that file; a copy of the
+/// default set is bundled and shown until the user imports their own.
+///
+/// The "Export Preset" text: `# Section` headings, then
 /// `actionId := Ctrl+Shift+N | Alt+N` per line. "Ctrl" means ⌘, "Alt" ⌥ and
 /// "Meta" ⌃ (the file says so); the first alternative is the one Resolve
 /// shows in its menus, so it is the one shown here.
 enum ResolveKeyPreset {
+    static let bundleID = "com.blackmagic-design.DaVinciResolve"
+
+    /// The app's default set, parsed when it is first shown.
+    static let builtIn: [AppShortcut] = {
+        guard let url = Bundle.main.url(forResource: "DaVinciResolve", withExtension: "txt"),
+              let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
+        return parse(text) ?? []
+    }()
+
+    /// nil when the text is not this app's export.
     static func parse(_ text: String) -> [AppShortcut]? {
         var shortcuts: [AppShortcut] = []
         var seen: Set<String> = []
@@ -87,38 +66,19 @@ enum ResolveKeyPreset {
         let scoped = action.contains(".")
         var name = String(action.split(separator: ".").last ?? Substring(action))
         if name.hasPrefix("Context_") { name.removeFirst("Context_".count) }
-        var words = splitWords(name)
+        // camelCase, ACRONYMRuns, digit runs and snake_case into words.
+        let spaced = name.replacingOccurrences(of: "_", with: " ")
+        var words = wordStart.stringByReplacingMatches(
+            in: spaced, range: NSRange(spaced.startIndex..., in: spaced), withTemplate: " "
+        ).split(separator: " ")
         if !scoped, words.count > 1 { words.removeFirst() }
         return words.map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " ")
     }
 
-    /// camelCase, ACRONYMRuns and digit runs into words.
-    private static func splitWords(_ name: String) -> [String] {
-        var words: [String] = []
-        var current = ""
-        let characters = Array(name.replacingOccurrences(of: "_", with: " "))
-        for (index, character) in characters.enumerated() {
-            if character == " " {
-                if !current.isEmpty { words.append(current) }
-                current = ""
-                continue
-            }
-            if let previous = current.last {
-                let next = index + 1 < characters.count ? characters[index + 1] : nil
-                let startsWord =
-                    (character.isUppercase && previous.isLowercase)
-                    || (character.isUppercase && previous.isUppercase && (next?.isLowercase ?? false))
-                    || (character.isNumber != previous.isNumber)
-                if startsWord {
-                    words.append(current)
-                    current = ""
-                }
-            }
-            current.append(character)
-        }
-        if !current.isEmpty { words.append(current) }
-        return words
-    }
+    // swiftlint:disable:next force_try
+    private static let wordStart = try! NSRegularExpression(
+        pattern: #"(?<=\p{Ll})(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll})|(?<=\P{N})(?=\p{N})|(?<=\p{N})(?=\P{N})"#
+    )
 
     // MARK: - Keys
 

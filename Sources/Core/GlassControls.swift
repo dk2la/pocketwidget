@@ -67,34 +67,19 @@ struct GlassCapsuleButton: View {
     var systemName: String?
     var isPrimary = false
     var enabled = true
-    /// Label colour override for ghost buttons — critical red for Delete.
     var tint: Color?
     let action: () -> Void
 
-    private var shape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous)
-    }
-
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                if let systemName {
-                    Image(systemName: systemName)
-                        .font(.system(size: 11, weight: .semibold))
-                }
-                Text(label)
-                    .font(Theme.subFont)
-                    .fontWeight(isPrimary ? .semibold : .medium)
-            }
-            .foregroundStyle(isPrimary ? Theme.inkOnAccent : (tint ?? Theme.textPrimary))
-            .padding(.horizontal, 14)
-            .padding(.vertical, 7)
-            .background(shape.fill(isPrimary ? Theme.accent : Theme.raisedFill))
-            .contentShape(shape)
-        }
-        .buttonStyle(PressableStyle())
-        .opacity(enabled ? 1 : 0.35)
-        .disabled(!enabled)
+        ModuleButton(
+            label: label,
+            systemName: systemName,
+            kind: isPrimary ? .accent : .ghost,
+            isCapsule: true,
+            enabled: enabled,
+            tint: isPrimary ? nil : tint,
+            action: action
+        )
     }
 }
 
@@ -142,13 +127,11 @@ struct ScrubberBar: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let shown = dragFraction ?? max(0, min(1, fraction))
+            let fraction = { (x: CGFloat) in max(0, min(1, x / max(proxy.size.width, 1))) }
+            let shown = dragFraction ?? max(0, min(1, self.fraction))
             let x = proxy.size.width * shown
             ZStack(alignment: .leading) {
-                Capsule().fill(Color.white.opacity(0.18))
-                    .frame(height: 4)
-                Capsule().fill(fillColor)
-                    .frame(width: max(4, x), height: 4)
+                GlassProgressBar(fraction: shown, fillColor: fillColor)
                 Circle().fill(Color.white)
                     .frame(width: 11, height: 11)
                     // The knob grows while held — "picked up", like a real
@@ -161,12 +144,10 @@ struct ScrubberBar: View {
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0)
-                    .onChanged { value in
-                        dragFraction = max(0, min(1, value.location.x / max(proxy.size.width, 1)))
-                    }
-                    .onEnded { value in
+                    .onChanged { dragFraction = fraction($0.location.x) }
+                    .onEnded {
                         dragFraction = nil
-                        onSeek(max(0, min(1, value.location.x / max(proxy.size.width, 1))))
+                        onSeek(fraction($0.location.x))
                     }
             )
         }
@@ -182,15 +163,11 @@ struct GlassProgressBar: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let clamped = max(0, min(1, fraction))
-            let x = proxy.size.width * clamped
             ZStack(alignment: .leading) {
                 Capsule().fill(Color.white.opacity(0.18))
-                    .frame(height: 4)
                 Capsule().fill(fillColor)
-                    .frame(width: max(4, x), height: 4)
+                    .frame(width: max(4, proxy.size.width * max(0, min(1, fraction))))
             }
-            .frame(maxHeight: .infinity, alignment: .center)
         }
         .frame(height: 4)
     }

@@ -20,20 +20,9 @@ enum CLIToolProtocol {
     /// marker buried in prose is far more likely quoted text — an email or
     /// note the model is relaying — than an intent to act.
     static func parse(_ text: String) -> Call? {
-        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let start = text.range(of: marker), start.lowerBound == text.startIndex,
-              let end = text.range(of: ">>", range: start.upperBound..<text.endIndex)
-        else { return nil }
-        let body = text[start.upperBound..<end.lowerBound]
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !body.isEmpty else { return nil }
-        guard let split = body.firstIndex(where: { $0 == " " || $0 == "{" }) else {
-            return Call(name: body, argumentsJSON: "{}")
-        }
-        let name = String(body[..<split]).trimmingCharacters(in: .whitespaces)
-        let arguments = String(body[split...]).trimmingCharacters(in: .whitespaces)
-        guard !name.isEmpty else { return nil }
-        return Call(name: name, argumentsJSON: arguments.isEmpty ? "{}" : arguments)
+        let turn = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let call = turn.prefixMatch(of: /<<TOOL\s+([^\s{>]+)\s*(.*?)\s*>>/.dotMatchesNewlines()) else { return nil }
+        return Call(name: String(call.1), argumentsJSON: call.2.isEmpty ? "{}" : String(call.2))
     }
 }
 
@@ -50,9 +39,10 @@ struct CLIAssistantClient: Sendable {
     var model: String
     /// Decides where the CLI is found and which `PATH` it is started with.
     var commandLine: CommandLineEnvironment = .shared
+    /// Seconds the CLI gets to answer before it is stopped.
+    var timeLimit: TimeInterval = 180
 
     private static let log = Logger(subsystem: "com.dk2la.pocket", category: "assistant")
-    private static let timeout: Duration = .seconds(180)
 
     enum CLIError: Error, LocalizedError {
         case notInstalled(String)
@@ -73,66 +63,51 @@ struct CLIAssistantClient: Sendable {
         }
     }
 
-    // MARK: - Binary discovery
-
-    var isInstalled: Bool {
-        guard let name = provider.executableName else { return false }
-        return commandLine.locate(name) != nil
-    }
-
     // MARK: - Chat
 
     /// Runs one turn. `prompt` already contains the flattened transcript.
     func send(system: String, prompt: String) async throws -> String {
-        // Off the cooperative pool: the first lookup after launch waits for
-        // the login shell, which can take seconds.
-        let commandLine = commandLine
-        guard let name = provider.executableName,
-              let executable = await Task.detached(operation: { commandLine.locate(name) }).value
-        else { throw CLIError.notInstalled(provider.executableName ?? "CLI") }
-
-        // Looked up before the hop to the worker thread; the shell behind it
-        // is asked at most once per launch.
-        let path = commandLine.path(for: executable)
-        let safeMode = !Self.withoutSafeMode.withLock { $0.contains(executable) }
-        var result = try await Self.run(
-            executable: executable,
-            arguments: try arguments(system: system, prompt: prompt, safeMode: safeMode),
-            path: path
-        )
+        let program = try await program()
+        let safeMode = !Self.withoutSafeMode.withLock { $0.contains(program.executable) }
+        var result = try await run(program, arguments(system: system, prompt: prompt, safeMode: safeMode))
         // `claude` before 2.1.169 does not know `--safe-mode` and refuses to
         // start. An older program still answers, just without that guard.
         if safeMode, provider == .claudeCode, result.exitCode != 0, Self.rejectsSafeMode(stderr: result.stderr) {
             Self.log.info("claude does not know --safe-mode, running without it")
             // Remembered until relaunch, so later turns start once, not twice.
-            Self.withoutSafeMode.withLock { _ = $0.insert(executable) }
-            result = try await Self.run(
-                executable: executable,
-                arguments: try arguments(system: system, prompt: prompt, safeMode: false),
-                path: path
-            )
+            Self.withoutSafeMode.withLock { _ = $0.insert(program.executable) }
+            result = try await run(program, arguments(system: system, prompt: prompt, safeMode: false))
         }
+        let events = events(in: result.stdout)
         // Both CLIs write the conversation to disk under the user's home.
         // The widget is an ephemeral surface, so its own trace is removed
         // before the answer is even shown.
-        discardStoredTranscript(from: result)
-        let text = try parseOutput(result)
+        discardStoredTranscript(of: events)
+        let text = try answer(in: events, of: result).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { throw CLIError.emptyOutput }
         return text
     }
 
-    private func arguments(system: String, prompt: String, safeMode: Bool) throws -> [String] {
-        switch provider {
-        case .claudeCode:
-            return Self.claudeArguments(system: system, prompt: prompt, model: model, safeMode: safeMode)
-        case .codex:
-            var flags = ["exec", "--json"]
-            if !model.isEmpty { flags += ["--model", model] }
-            flags.append(system + "\n\n" + prompt)
-            return flags
-        case .api:
-            throw CLIError.notInstalled("CLI")
+    private typealias Program = (executable: URL, path: String)
+
+    /// Where the CLI is and the `PATH` it starts with. Looked up off the
+    /// cooperative pool: the first lookup after launch waits for the login
+    /// shell, which can take seconds. The shell is asked once per launch.
+    private func program() async throws -> Program {
+        let commandLine = commandLine
+        guard let name = provider.executableName,
+              let program = await Task.detached(operation: {
+                  commandLine.locate(name).map { ($0, commandLine.path(for: $0)) }
+              }).value
+        else { throw CLIError.notInstalled(provider.executableName ?? "CLI") }
+        return program
+    }
+
+    private func arguments(system: String, prompt: String, safeMode: Bool) -> [String] {
+        guard provider == .claudeCode else {
+            return ["exec", "--json"] + (model.isEmpty ? [] : ["--model", model]) + [system + "\n\n" + prompt]
         }
+        return Self.claudeArguments(system: system, prompt: prompt, model: model, safeMode: safeMode)
     }
 
     static func claudeArguments(system: String, prompt: String, model: String, safeMode: Bool) -> [String] {
@@ -159,9 +134,9 @@ struct CLIAssistantClient: Sendable {
     }
 
     /// Probe for the setup form: cheapest possible round-trip.
-    func check() async throws -> String {
-        try await requireCodexSignIn()
-        return try await send(system: "Answer with a single word.", prompt: "Say: ok")
+    func check() async throws {
+        if provider == .codex { try await requireCodexSignIn() }
+        _ = try await send(system: "Answer with a single word.", prompt: "Say: ok")
     }
 
     /// `codex exec` without a sign-in retries the network for some twenty
@@ -169,14 +144,7 @@ struct CLIAssistantClient: Sendable {
     /// from local files. Only its plain "Not logged in" counts: an older
     /// program without the command falls through to the real request.
     private func requireCodexSignIn() async throws {
-        guard provider == .codex else { return }
-        let commandLine = commandLine
-        guard let executable = await Task.detached(operation: { commandLine.locate("codex") }).value else { return }
-        let status = try await Self.run(
-            executable: executable,
-            arguments: ["login", "status"],
-            path: commandLine.path(for: executable)
-        )
+        let status = try await run(program(), ["login", "status"])
         if status.exitCode != 0, (status.stderr + status.stdout).contains("Not logged in") {
             throw CLIError.notSignedIn
         }
@@ -187,29 +155,25 @@ struct CLIAssistantClient: Sendable {
     /// Finds the session id in the CLI's own output and deletes the log it
     /// just wrote. Only the file named after that id is touched, so sessions
     /// the user started themselves are never at risk.
-    private func discardStoredTranscript(from result: ProcessResult) {
-        guard let id = sessionID(in: result), !id.isEmpty else { return }
+    private func discardStoredTranscript(of events: [[String: Any]]) {
+        guard let id = Self.sessionID(in: events), !id.isEmpty else { return }
         let home = FileManager.default.homeDirectoryForCurrentUser
-        let root: URL
-        switch provider {
-        case .claudeCode: root = home.appendingPathComponent(".claude/projects")
-        case .codex: root = home.appendingPathComponent(".codex/sessions")
-        case .api: return
+        guard provider == .claudeCode else {
+            return Self.removeFiles(named: id, under: home.appendingPathComponent(".codex/sessions"))
         }
         // Fast path first: Claude Code shards logs by a slug of the cwd we
         // pinned, so the file's location is deterministic. The recursive walk
         // is the fallback — for a heavy CLI user that tree holds thousands
         // of entries, too many to scan after every widget turn.
-        if provider == .claudeCode {
-            let direct = root
-                .appendingPathComponent(Self.claudeProjectSlug(for: FileManager.default.temporaryDirectory))
-                .appendingPathComponent("\(id).jsonl")
-            if (try? FileManager.default.removeItem(at: direct)) != nil {
-                Self.log.info("discarded cli transcript")
-                return
-            }
+        let root = home.appendingPathComponent(".claude/projects")
+        let direct = root
+            .appendingPathComponent(Self.claudeProjectSlug(for: FileManager.default.temporaryDirectory))
+            .appendingPathComponent("\(id).jsonl")
+        if (try? FileManager.default.removeItem(at: direct)) != nil {
+            Self.log.info("discarded cli transcript")
+        } else {
+            Self.removeFiles(named: id, under: root)
         }
-        Self.removeFiles(named: id, under: root)
     }
 
     /// Claude Code names a project folder by its cwd with every
@@ -225,24 +189,13 @@ struct CLIAssistantClient: Sendable {
         return String(resolved.map { $0.isLetter || $0.isNumber ? $0 : "-" })
     }
 
-    private func sessionID(in result: ProcessResult) -> String? {
-        switch provider {
-        case .claudeCode:
-            let object = try? JSONSerialization.jsonObject(with: Data(result.stdout.utf8))
-            return (object as? [String: Any])?["session_id"] as? String
-        case .codex:
-            for line in result.stdout.split(separator: "\n") {
-                guard let object = try? JSONSerialization.jsonObject(with: Data(line.utf8)),
-                      let json = object as? [String: Any]
-                else { continue }
-                if let id = (json["thread_id"] ?? json["session_id"]) as? String { return id }
-                if let nested = json["item"] as? [String: Any],
-                   let id = (nested["thread_id"] ?? nested["session_id"]) as? String { return id }
+    private static func sessionID(in events: [[String: Any]]) -> String? {
+        for event in events {
+            for holder in [event, event["item"] as? [String: Any] ?? [:]] {
+                if let id = (holder["thread_id"] ?? holder["session_id"]) as? String { return id }
             }
-            return nil
-        case .api:
-            return nil
         }
+        return nil
     }
 
     /// Removes every file whose name contains `id` beneath `root`. Both CLIs
@@ -269,43 +222,32 @@ struct CLIAssistantClient: Sendable {
 
     // MARK: - Output parsing
 
-    private func parseOutput(_ result: ProcessResult) throws -> String {
-        switch provider {
-        case .claudeCode:
-            // `--output-format json` yields one object with `result` holding
-            // either the answer or, when is_error is set, the failure text.
-            guard let object = try? JSONSerialization.jsonObject(with: Data(result.stdout.utf8)),
-                  let json = object as? [String: Any]
-            else {
-                guard result.exitCode == 0 else { throw CLIError.failed(Self.failureText(result)) }
-                return result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-            }
+    /// `claude --output-format json` prints one object, `codex --json` one
+    /// event per line. Anything else in the output is skipped.
+    private func events(in stdout: String) -> [[String: Any]] {
+        (provider == .claudeCode ? [stdout[...]] : stdout.split(separator: "\n")).compactMap {
+            (try? JSONSerialization.jsonObject(with: Data($0.utf8))) as? [String: Any]
+        }
+    }
+
+    private func answer(in events: [[String: Any]], of result: ProcessResult) throws -> String {
+        if provider == .claudeCode, let json = events.first {
+            // `result` holds either the answer or, when is_error is set, the
+            // failure text.
             let text = (json["result"] as? String) ?? ""
             if (json["is_error"] as? Bool) == true || result.exitCode != 0 {
                 throw CLIError.failed(text.isEmpty ? Self.failureText(result) : text)
             }
-            return text.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        case .codex, .api:
-            guard result.exitCode == 0 else { throw CLIError.failed(Self.failureText(result)) }
-            // Codex streams JSONL events; the answer is the last agent
-            // message. Shapes differ between versions, so this walks for a
-            // text-bearing agent event and falls back to raw stdout.
-            var answer = ""
-            for line in result.stdout.split(separator: "\n") {
-                guard let object = try? JSONSerialization.jsonObject(with: Data(line.utf8)),
-                      let json = object as? [String: Any]
-                else { continue }
-                if let text = Self.agentText(in: json) {
-                    answer = text
-                }
-            }
-            if answer.isEmpty {
-                answer = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-                Self.log.info("codex: no JSON event matched, using raw stdout")
-            }
-            return answer.trimmingCharacters(in: .whitespacesAndNewlines)
+            return text
         }
+        guard result.exitCode == 0 else { throw CLIError.failed(Self.failureText(result)) }
+        guard provider == .codex else { return result.stdout }
+        // The answer is the last agent message. Shapes differ between
+        // versions, so this walks for a text-bearing agent event and falls
+        // back to raw stdout.
+        if let text = events.lazy.reversed().compactMap(Self.agentText).first, !text.isEmpty { return text }
+        Self.log.info("codex: no JSON event matched, using raw stdout")
+        return result.stdout
     }
 
     /// Finds an assistant-authored text payload in one Codex event.
@@ -319,9 +261,9 @@ struct CLIAssistantClient: Sendable {
         guard itemType.contains("agent") || itemType.contains("assistant") || itemType.contains("message") else {
             return nil
         }
-        if let text = item["text"] as? String, !text.isEmpty { return text }
-        if let message = item["message"] as? String, !message.isEmpty { return message }
-        if let content = item["content"] as? String, !content.isEmpty { return content }
+        for key in ["text", "message", "content"] {
+            if let text = item[key] as? String, !text.isEmpty { return text }
+        }
         if let blocks = item["content"] as? [[String: Any]] {
             let joined = blocks.compactMap { $0["text"] as? String }.joined()
             if !joined.isEmpty { return joined }
@@ -344,45 +286,21 @@ struct CLIAssistantClient: Sendable {
         var stderr: String
     }
 
-    /// Runs to completion off the main actor, with a hard timeout. No
-    /// termination handler: a blocking wait on a detached thread keeps every
-    /// Apple callback out of an isolated context.
-    private static func run(executable: URL, arguments: [String], path: String) async throws -> ProcessResult {
-        let box = ProcessBox()
-        return try await withThrowingTaskGroup(of: ProcessResult.self) { group in
-            group.addTask {
-                try await withCheckedThrowingContinuation { continuation in
-                    Thread.detachNewThread {
-                        continuation.resume(with: Result { try runBlocking(executable, arguments, path, box) })
-                    }
-                }
+    /// Runs to completion off the main actor. No termination handler: a
+    /// blocking wait on a detached thread keeps every Apple callback out of
+    /// an isolated context.
+    private func run(_ program: Program, _ arguments: [String]) async throws -> ProcessResult {
+        let timeLimit = timeLimit
+        return try await withCheckedThrowingContinuation { continuation in
+            Thread.detachNewThread {
+                continuation.resume(with: Result { try Self.runBlocking(program, arguments, timeLimit: timeLimit) })
             }
-            group.addTask {
-                try await Task.sleep(for: timeout)
-                box.terminate()
-                // A child that ignores SIGTERM keeps its pipes open and the
-                // worker thread blocked forever. SIGKILL cannot be ignored:
-                // the pipes close, the reads return, `send()` finishes.
-                Task.detached {
-                    try? await Task.sleep(for: .seconds(3))
-                    box.kill()
-                }
-                throw CLIError.timedOut
-            }
-            guard let first = try await group.next() else { throw CLIError.timedOut }
-            group.cancelAll()
-            return first
         }
     }
 
-    private static func runBlocking(
-        _ executable: URL,
-        _ arguments: [String],
-        _ path: String,
-        _ box: ProcessBox
-    ) throws -> ProcessResult {
+    private static func runBlocking(_ program: Program, _ arguments: [String], timeLimit: TimeInterval) throws -> ProcessResult {
         let process = Process()
-        process.executableURL = executable
+        process.executableURL = program.executable
         process.arguments = arguments
         // Neutral working directory: never inherit a project context.
         process.currentDirectoryURL = FileManager.default.temporaryDirectory
@@ -390,7 +308,7 @@ struct CLIAssistantClient: Sendable {
         environment["CLAUDE_CODE_ENTRYPOINT"] = "pocket"
         // The person's real PATH, not the short one Finder gives an app:
         // an npm-installed CLI needs it to find `node`.
-        environment["PATH"] = path
+        environment["PATH"] = program.path
         process.environment = environment
 
         let out = Pipe()
@@ -400,90 +318,39 @@ struct CLIAssistantClient: Sendable {
         process.standardInput = FileHandle.nullDevice
 
         try process.run()
-        box.adopt(process)
+        let finished = DispatchGroup()
+        finished.enter()
+        let isLate = OSAllocatedUnfairLock(initialState: false)
+        let queue = DispatchQueue.global(qos: .userInitiated)
+        // Wall time: a Mac that slept through the limit has waited it out.
+        let stop = DispatchSource.makeTimerSource(queue: queue)
+        stop.schedule(wallDeadline: .now() + timeLimit)
+        stop.setEventHandler {
+            isLate.withLock { $0 = true }
+            process.terminate()
+            // A child that ignores SIGTERM keeps its pipes open and this
+            // thread blocked forever. SIGKILL cannot be ignored.
+            if finished.wait(timeout: .now() + 3) == .timedOut {
+                kill(process.processIdentifier, SIGKILL)
+            }
+        }
+        stop.resume()
         // Drain both pipes before waiting, and drain them at the same time:
         // a full pipe buffer (64 KB) blocks the child, and reading stdout to
         // EOF first would never return for a child stuck writing to stderr.
-        let outDrain = PipeDrain(out.fileHandleForReading)
-        let errDrain = PipeDrain(err.fileHandleForReading)
-        let drains = DispatchGroup()
-        outDrain.start(in: drains)
-        errDrain.start(in: drains)
-        drains.wait()
+        // `drained` orders these writes before the reads below.
+        nonisolated(unsafe) var (stdout, stderr) = (Data(), Data())
+        let drained = DispatchGroup()
+        queue.async(group: drained) { stdout = out.fileHandleForReading.readDataToEndOfFile() }
+        queue.async(group: drained) { stderr = err.fileHandleForReading.readDataToEndOfFile() }
+        drained.wait()
+        // On the thread that started the child: anywhere else this can miss
+        // the exit and never return.
         process.waitUntilExit()
-        box.release()
-
-        return ProcessResult(
-            exitCode: process.terminationStatus,
-            stdout: outDrain.text,
-            stderr: errDrain.text
-        )
-    }
-
-    /// Reads one pipe to EOF on a background queue. The buffer is locked so
-    /// the worker thread may read it back once the group has finished.
-    private final class PipeDrain: @unchecked Sendable {
-        private let handle: FileHandle
-        private let lock = NSLock()
-        private var data = Data()
-
-        init(_ handle: FileHandle) {
-            self.handle = handle
-        }
-
-        func start(in group: DispatchGroup) {
-            DispatchQueue.global(qos: .userInitiated).async(group: group) { [self] in
-                let read = handle.readDataToEndOfFile()
-                lock.lock()
-                defer { lock.unlock() }
-                data = read
-            }
-        }
-
-        var text: String {
-            lock.lock()
-            defer { lock.unlock() }
-            return String(decoding: data, as: UTF8.self)
-        }
-    }
-
-    /// Lets the timeout task reach a process the worker thread owns. The pid
-    /// is kept alongside so a polite terminate can be escalated to SIGKILL.
-    private final class ProcessBox: @unchecked Sendable {
-        private let lock = NSLock()
-        private var process: Process?
-        private var pid: pid_t?
-
-        func adopt(_ process: Process) {
-            lock.lock()
-            defer { lock.unlock() }
-            self.process = process
-            pid = process.processIdentifier
-        }
-
-        /// Called once the process has exited and been reaped; after this
-        /// neither signal path touches the (possibly reused) pid.
-        func release() {
-            lock.lock()
-            defer { lock.unlock() }
-            process = nil
-            pid = nil
-        }
-
-        func terminate() {
-            lock.lock()
-            defer { lock.unlock() }
-            process?.terminate()
-        }
-
-        /// SIGKILL, only if the worker has not released the process yet. A
-        /// child that already exited is still a zombie until reaped, so the
-        /// pid cannot have been reused and the extra signal is harmless.
-        func kill() {
-            lock.lock()
-            defer { lock.unlock() }
-            guard let pid else { return }
-            Darwin.kill(pid, SIGKILL)
-        }
+        finished.leave()
+        stop.cancel()
+        guard !isLate.withLock({ $0 }) else { throw CLIError.timedOut }
+        let texts = [stdout, stderr].map { String(decoding: $0, as: UTF8.self) }
+        return ProcessResult(exitCode: process.terminationStatus, stdout: texts[0], stderr: texts[1])
     }
 }

@@ -77,6 +77,13 @@ struct CalendarEvent: Identifiable, Equatable, Sendable {
     let eventIdentifier: String
     /// The `CalendarSource` that owns the event.
     var sourceID: String = CalendarSourceID.eventKit
+
+    /// Midnight starting the last day the event covers: the day of
+    /// (end − 1s), since an event ending exactly at midnight — which is how
+    /// EventKit ends all-day events — must not spill onto the next day.
+    func lastDay(in calendar: Calendar) -> Date {
+        calendar.startOfDay(for: max(start, end - 1))
+    }
 }
 
 /// Form values for a new or edited event. `id == nil` creates.
@@ -118,6 +125,25 @@ struct EventDraft: Equatable, Sendable {
         guard !trimmedTitle.isEmpty else { return false }
         return isAllDay ? end >= start : end > start
     }
+
+    /// The dates to store. All-day spans whole days: midnight to the last
+    /// second of the last day, which is how Calendar.app stores them.
+    func storedRange(in calendar: Calendar) -> (start: Date, end: Date) {
+        guard isAllDay else { return (start, end) }
+        let last = calendar.startOfDay(for: max(start, end))
+        return (
+            calendar.startOfDay(for: start),
+            calendar.date(byAdding: DateComponents(day: 1, second: -1), to: last) ?? last
+        )
+    }
+}
+
+extension String {
+    /// The text without the blanks around it; nil when nothing is left.
+    var nonBlank: String? {
+        let text = trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
+    }
 }
 
 extension EventDraft {
@@ -129,9 +155,7 @@ extension EventDraft {
             title: event.title,
             calendarIdentifier: event.calendarIdentifier,
             start: event.start,
-            end: event.isAllDay
-                ? calendar.startOfDay(for: max(event.start, event.end - 1))
-                : event.end,
+            end: event.isAllDay ? event.lastDay(in: calendar) : event.end,
             isAllDay: event.isAllDay,
             location: event.location ?? "",
             notes: event.notes ?? "",

@@ -2,21 +2,26 @@ import Foundation
 
 /// What the Calendar service derives for display without touching its
 /// state: the source switcher's accounts and the choice in force, which
-/// screen shows, day labels, and how a form's dates and texts are stored.
+/// screen shows, and day labels.
 extension CalendarService {
-    /// The accounts the switcher lists after "All calendars".
-    var sourceAccounts: [CalendarSourceAccount] {
-        CalendarSourceAccount.list(calendars)
+    /// The accounts the switcher lists after "All calendars", sorted: a
+    /// system account goes by the name macOS gives it ("iCloud", often the
+    /// address for Google).
+    var sourceAccounts: [String] {
+        Set(calendars.map(\.sourceTitle)).sorted()
     }
 
-    /// The remembered choice while its account still has calendars; "All
-    /// calendars" once it is gone, so the module is never empty for no
-    /// reason. The choice itself stays stored.
-    var sourceFilter: CalendarSourceFilter {
-        guard let chosenAccount,
-              calendars.contains(where: { CalendarSourceAccount.key(of: $0) == chosenAccount })
-        else { return .all }
-        return .account(chosenAccount)
+    func calendars(in account: String) -> [CalendarInfo] {
+        calendars.filter { $0.sourceTitle == account }
+    }
+
+    /// The account the module's own views are narrowed to, nil for "All
+    /// calendars": the remembered choice while its account still has
+    /// calendars, so the module is never empty for no reason. The choice
+    /// itself stays stored. The assistant reads every enabled calendar
+    /// whatever it says.
+    var sourceFilter: String? {
+        calendars.contains { $0.sourceTitle == chosenAccount } ? chosenAccount : nil
     }
 
     /// The module shows its events: no card, form, picker or "Add
@@ -25,33 +30,15 @@ extension CalendarService {
         selectedEvent == nil && editingEvent == nil && !isCreating && !showingPicker && !showsAddCalendar
     }
 
+    // In the system's locale.
     static let dayFormatter = DateFormatter(template: "EEE d MMM")
+    static let dateFormatter = DateFormatter(template: "d MMM")
+    static let weekdayFormatter = DateFormatter(template: "EEE")
 
     /// "Today", "Tomorrow" or "Fri 4 Sep".
     func dayLabel(_ day: Date) -> String {
         if calendar.isDateInToday(day) { return L10n.t(.calToday) }
         if calendar.isDateInTomorrow(day) { return L10n.t(.calTomorrow) }
         return Self.dayFormatter.string(from: day)
-    }
-
-    /// All-day spans whole days: midnight to the last second of the last
-    /// day, which is how Calendar.app stores them.
-    func storedRange(of draft: EventDraft) -> (start: Date, end: Date) {
-        Self.storedRange(of: draft, calendar: calendar)
-    }
-
-    nonisolated static func storedRange(of draft: EventDraft, calendar: Calendar) -> (start: Date, end: Date) {
-        guard draft.isAllDay else { return (draft.start, draft.end) }
-        let last = calendar.startOfDay(for: max(draft.start, draft.end))
-        return (
-            calendar.startOfDay(for: draft.start),
-            calendar.date(byAdding: DateComponents(day: 1, second: -1), to: last) ?? last
-        )
-    }
-
-    nonisolated static func nonEmpty(_ text: String?) -> String? {
-        guard let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty
-        else { return nil }
-        return text
     }
 }

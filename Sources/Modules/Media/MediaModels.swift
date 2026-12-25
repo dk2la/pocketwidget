@@ -1,28 +1,19 @@
 import Foundation
 
-/// A playback context. Dedicated players are controlled via AppleScript;
-/// everything else (browsers, VLC, …) goes through MediaRemote.
-enum MediaSourceKind: Hashable, Identifiable {
-    case spotify
-    case appleMusic
-    case client(bundleID: String)
+/// A playback context, named by its app's bundle ID. The music providers are
+/// controlled via AppleScript; everything else (browsers, VLC, …) goes
+/// through MediaRemote.
+struct MediaSourceKind: Hashable, Identifiable {
+    let id: String
 
-    var id: String {
-        switch self {
-        case .spotify: "com.spotify.client"
-        case .appleMusic: "com.apple.Music"
-        case .client(let bundleID): bundleID
-        }
+    var provider: MusicProvider? { MusicProvider(bundleID: id) }
+
+    init(id: String) {
+        self.id = id
     }
 
-    /// Maps a MediaRemote client bundle ID onto a source, preferring the
-    /// dedicated AppleScript-driven players.
-    init(bundleID: String) {
-        switch bundleID {
-        case SpotifySource.bundleID: self = .spotify
-        case MusicSource.bundleID: self = .appleMusic
-        default: self = .client(bundleID: bundleID)
-        }
+    init(_ provider: MusicProvider) {
+        id = provider.bundleID
     }
 }
 
@@ -86,23 +77,11 @@ enum TimeFormat {
 /// carrying `[AnyHashable: Any]` across isolation.
 struct PlayerInfoPayload: Sendable {
     let strings: [String: String]
-    let numbers: [String: Double]
+    let numbers: [String: NSNumber]
 
     init(_ info: [AnyHashable: Any]?) {
-        var strings: [String: String] = [:]
-        var numbers: [String: Double] = [:]
-        for (key, value) in info ?? [:] {
-            guard let key = key as? String else { continue }
-            if let text = value as? String {
-                strings[key] = text
-            } else if let number = value as? NSNumber {
-                numbers[key] = number.doubleValue
-            }
-        }
-        self.strings = strings
-        self.numbers = numbers
+        let info = info as? [String: Any] ?? [:]
+        strings = info.compactMapValues { $0 as? String }
+        numbers = info.compactMapValues { $0 as? NSNumber }
     }
-
-    func string(_ key: String) -> String? { strings[key] }
-    func number(_ key: String) -> Double? { numbers[key] }
 }

@@ -144,48 +144,31 @@ final class HotkeyService {
     /// combination lands, Esc cancels, or `cancelRecording` is called.
     func startRecording(_ action: Action) {
         cancelRecording()
-        clearRejection()
+        rejectionTask?.cancel()
+        rejection = nil
         recording = action
         for registered in Array(hotkeyRefs.keys) {
             deactivate(registered)
         }
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            let keyCode = event.keyCode
-            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            MainActor.assumeIsolated {
-                self?.capture(keyCode: keyCode, flags: flags)
-            }
-            return nil
-        }
-    }
-
-    func cancelRecording() {
-        guard recording != nil else { return }
-        finishRecording()
-    }
-
-    private func capture(keyCode: UInt16, flags: NSEvent.ModifierFlags) {
-        guard let action = recording else { return }
-        if Int(keyCode) == kVK_Escape, flags.isDisjoint(with: [.control, .option, .command, .shift]) {
-            finishRecording()
-            return
-        }
-        guard let combo = KeyCombo(keyCode: keyCode, flags: flags) else { return }
-        finishRecording()
-        if let error = setCombo(combo, for: action) {
-            reject(action, error)
-        }
+        keyMonitor = KeyCombo.monitorKeys { [weak self] in self?.capture($0) }
     }
 
     /// Ends capture and brings every shortcut back.
-    private func finishRecording() {
-        if let keyMonitor {
-            NSEvent.removeMonitor(keyMonitor)
-        }
+    func cancelRecording() {
+        guard recording != nil else { return }
+        keyMonitor.map(NSEvent.removeMonitor)
         keyMonitor = nil
         recording = nil
         for action in Action.allCases {
             activate(action)
+        }
+    }
+
+    private func capture(_ combo: KeyCombo?) {
+        guard let action = recording else { return }
+        cancelRecording()
+        if let combo, let error = setCombo(combo, for: action) {
+            reject(action, error)
         }
     }
 
@@ -197,11 +180,6 @@ final class HotkeyService {
             guard !Task.isCancelled else { return }
             self?.rejection = nil
         }
-    }
-
-    private func clearRejection() {
-        rejectionTask?.cancel()
-        rejection = nil
     }
 
     // MARK: - Carbon
@@ -267,7 +245,7 @@ final class HotkeyService {
 
 /// C callback for Carbon. Fired on the main run loop, hence the assumption.
 private func hotkeyEventCallback(
-    _ handler: EventHandlerCallRef?,
+    _: EventHandlerCallRef?,
     _ event: EventRef?,
     _ userData: UnsafeMutableRawPointer?
 ) -> OSStatus {

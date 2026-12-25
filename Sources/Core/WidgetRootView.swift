@@ -11,6 +11,8 @@ struct WidgetRootView: View {
 
     @Environment(\.colorScheme) private var colorScheme
 
+    private var controller: WidgetWindowController? { viewModel.controller }
+
     private var stripShape: RoundedRectangle {
         RoundedRectangle(cornerRadius: WidgetMetrics.radius, style: .continuous)
     }
@@ -78,7 +80,7 @@ struct WidgetRootView: View {
             // Minimized: a click on the dots brings the icons back. The drag
             // gesture keeps priority, so moving the widget still works.
             .onTapGesture {
-                if viewModel.isMinimized { viewModel.onRestore?() }
+                if viewModel.isMinimized { controller?.setMinimized(false) }
             }
             .help(viewModel.isMinimized ? L10n.t(.setHideWidget) : "")
             .contextMenu {
@@ -102,40 +104,16 @@ struct WidgetRootView: View {
             ? AnyLayout(VStackLayout(spacing: WidgetMetrics.spacing))
             : AnyLayout(HStackLayout(spacing: WidgetMetrics.spacing))
         return layout {
-            gripDots
+            GripDots(vertical: viewModel.edge.isVertical)
+                .contentShape(Rectangle())
             if viewModel.isLocked {
                 lockButton
             }
             ForEach(visibleTabs) { tab in
-                RailIconButton(
-                    tab: tab,
-                    isActive: viewModel.panelContent?.highlightedTab == tab,
-                    showsBadge: UnreadDot.shows(
-                        for: tab,
-                        emailUnread: services.emailService.unreadCount,
-                        // Summing every chat is for the one icon that shows it.
-                        chatsUnread: tab == .chats ? services.chatsService.totalUnread : 0
-                    ),
-                    liveBadge: liveBadge(for: tab)
-                ) {
-                    viewModel.onTabTapped?(tab)
-                }
+                RailIconButton(tab: tab, viewModel: viewModel, services: services)
             }
         }
         .padding(viewModel.edge.isVertical ? .vertical : .horizontal, WidgetMetrics.endPadding)
-    }
-
-    /// Badges ride on the icons, so a minimized strip shows only the first
-    /// icon's badge and never a floating one.
-    private func liveBadge(for tab: ModuleTab) -> IconBadge? {
-        let timer = services.timerService
-        let track = services.mediaCenter.track
-        return IconBadge.badge(
-            for: tab,
-            enabled: settings.enabledTabs.contains(tab),
-            timer: .init(isRunning: timer.isRunning, remaining: timer.remaining, duration: timer.duration),
-            playback: track.map { $0.isPlaying ? .playing : .paused } ?? .none
-        )
     }
 
     /// Minimized the strip keeps its first module button — the widget still
@@ -151,7 +129,7 @@ struct WidgetRootView: View {
     private var lockButton: some View {
         Button {
             if let tab = settings.orderedEnabledTabs.first {
-                viewModel.onTabTapped?(tab)
+                controller?.toggleTab(tab)
             }
         } label: {
             Image(systemName: "lock.fill")
@@ -164,30 +142,10 @@ struct WidgetRootView: View {
         .help(L10n.t(.licLockedTooltip))
     }
 
-    /// Drag handle at the strip's leading end. Dots run across the strip's
-    /// axis, like a hardware grip.
-    private var gripDots: some View {
-        let layout = viewModel.edge.isVertical
-            ? AnyLayout(HStackLayout(spacing: 3))
-            : AnyLayout(VStackLayout(spacing: 3))
-        return layout {
-            ForEach(0..<3, id: \.self) { _ in
-                Circle()
-                    .fill(Theme.textPrimary.opacity(0.4))
-                    .frame(width: 3, height: 3)
-            }
-        }
-        .frame(
-            width: viewModel.edge.isVertical ? WidgetMetrics.cell : WidgetMetrics.gripSize,
-            height: viewModel.edge.isVertical ? WidgetMetrics.gripSize : WidgetMetrics.cell
-        )
-        .contentShape(Rectangle())
-    }
-
     private var dragGesture: some Gesture {
         DragGesture(minimumDistance: 3)
-            .onChanged { _ in viewModel.onDragChanged?() }
-            .onEnded { _ in viewModel.onDragEnded?() }
+            .onChanged { _ in controller?.dragChanged() }
+            .onEnded { _ in controller?.dragEnded() }
     }
 
     // MARK: - Panel window
@@ -206,7 +164,7 @@ struct WidgetRootView: View {
                 case .module(let module):
                     VStack(spacing: 0) {
                         PanelHeaderView(tab: module, services: services) {
-                            viewModel.onClose?()
+                            controller?.closePanel()
                         }
                         ModuleContentView(tab: module, services: services)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -219,8 +177,8 @@ struct WidgetRootView: View {
                 }
             }
             .clipShape(panelShape)
-            .overlay(alignment: widthGripAlignment) { widthGrip }
-            .overlay(alignment: heightGripAlignment) { heightGrip }
+            .overlay(alignment: widthGripAlignment) { resizeGrip(.horizontal) }
+            .overlay(alignment: heightGripAlignment) { resizeGrip(.vertical) }
     }
 
     /// The Settings module: the settings pages with their own title, so no
@@ -232,12 +190,12 @@ struct WidgetRootView: View {
             pageSelection: viewModel.settingsPage,
             // A detour out of the tour (connecting an account) keeps the
             // way back to the page it left.
-            onBack: viewModel.cameFromOnboarding ? { viewModel.onResumeOnboarding?() } : nil
+            onBack: viewModel.cameFromOnboarding ? { controller?.openOnboarding(resume: true) } : nil
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay(alignment: .topTrailing) {
             GlassCloseButton {
-                viewModel.onClose?()
+                controller?.closePanel()
             }
             .keyboardShortcut(.cancelAction)
             .padding(.top, 18)
@@ -255,7 +213,7 @@ struct WidgetRootView: View {
             services: services,
             settings: settings
         ) {
-            viewModel.onClose?()
+            controller?.closePanel()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .transition(.opacity)
@@ -273,22 +231,11 @@ struct WidgetRootView: View {
         viewModel.edge == .bottom ? .top : .bottom
     }
 
-    private var widthGrip: some View {
-        resizeGrip(vertical: true) { viewModel.onResizeChanged?() } ended: { viewModel.onResizeEnded?() }
-    }
-
-    private var heightGrip: some View {
-        resizeGrip(vertical: false) { viewModel.onHeightResizeChanged?() } ended: { viewModel.onHeightResizeEnded?() }
-    }
-
-    /// A 3×34 bar in a 14pt hit strip along one panel edge; `vertical` is
-    /// the width grip on a side edge.
-    private func resizeGrip(
-        vertical: Bool,
-        changed: @escaping () -> Void,
-        ended: @escaping () -> Void
-    ) -> some View {
-        RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+    /// A 3×34 bar in a 14pt hit strip along one panel edge: the width grip
+    /// on a side edge, the height grip on the top or bottom one.
+    private func resizeGrip(_ axis: Axis) -> some View {
+        let vertical = axis == .horizontal
+        return RoundedRectangle(cornerRadius: 1.5, style: .continuous)
             .fill(Theme.textPrimary.opacity(0.22))
             .frame(width: vertical ? 3 : 34, height: vertical ? 34 : 3)
             .frame(width: vertical ? 14 : nil, height: vertical ? nil : 14)
@@ -296,8 +243,8 @@ struct WidgetRootView: View {
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 2)
-                    .onChanged { _ in changed() }
-                    .onEnded { _ in ended() }
+                    .onChanged { _ in controller?.resizeChanged(axis) }
+                    .onEnded { _ in controller?.resizeEnded() }
             )
             .accessibilityElement()
             .accessibilityIdentifier(vertical ? "panel.grip.width" : "panel.grip.height")
@@ -311,19 +258,41 @@ struct WidgetRootView: View {
     }
 
     /// One rail cell. A struct, not a builder func — hover feedback needs
-    /// its own state per cell.
+    /// its own state per cell, and a badge that ticks (the running timer)
+    /// redraws its own cell instead of the whole widget. Badges ride on the
+    /// icons, so a minimized strip shows only the first icon's badge.
     private struct RailIconButton: View {
         let tab: ModuleTab
-        let isActive: Bool
-        let showsBadge: Bool
-        var liveBadge: IconBadge?
-        let action: () -> Void
+        var viewModel: WidgetViewModel
+        var services: ModuleServices
 
         @State private var hovered = false
 
+        private var showsUnreadDot: Bool {
+            // Reads only what this icon shows.
+            UnreadDot.shows(
+                for: tab,
+                emailUnread: tab == .email ? services.emailService.unreadCount : 0,
+                chatsUnread: tab == .chats ? services.chatsService.totalUnread : 0
+            )
+        }
+
+        private var liveBadge: IconBadge? {
+            let timer = services.timerService
+            return IconBadge.badge(
+                for: tab,
+                timerRemaining: tab == .timer && timer.isRunning ? timer.remaining : nil,
+                isPlaying: tab == .media && services.mediaCenter.track?.isPlaying == true
+            )
+        }
+
         var body: some View {
+            let isActive = viewModel.panelContent?.highlightedTab == tab
+            let liveBadge = liveBadge
             let cellShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-            Button(action: action) {
+            Button {
+                viewModel.controller?.toggleTab(tab)
+            } label: {
                 Image(systemName: tab.icon)
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(isActive ? Theme.accent : Theme.textSecondary)
@@ -333,7 +302,7 @@ struct WidgetRootView: View {
                         cellShape.fill(isActive ? Theme.accentWash : hovered ? Theme.raisedFill : .clear)
                     )
                     .overlay(alignment: .topTrailing) {
-                        if showsBadge {
+                        if showsUnreadDot {
                             Circle()
                                 .fill(Theme.critical)
                                 .frame(width: 5, height: 5)
@@ -352,5 +321,26 @@ struct WidgetRootView: View {
             .help(tab.title)
             .accessibilityIdentifier("strip.icon.\(tab.rawValue)")
         }
+    }
+}
+
+/// Drag handle at the strip's leading end. Dots run across the strip's axis,
+/// like a hardware grip.
+struct GripDots: View {
+    let vertical: Bool
+
+    var body: some View {
+        let dots = vertical ? AnyLayout(HStackLayout(spacing: 3)) : AnyLayout(VStackLayout(spacing: 3))
+        dots {
+            ForEach(0..<3, id: \.self) { _ in
+                Circle()
+                    .fill(Theme.textPrimary.opacity(0.4))
+                    .frame(width: 3, height: 3)
+            }
+        }
+        .frame(
+            width: vertical ? WidgetMetrics.cell : WidgetMetrics.gripSize,
+            height: vertical ? WidgetMetrics.gripSize : WidgetMetrics.cell
+        )
     }
 }

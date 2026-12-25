@@ -19,13 +19,6 @@ enum MattermostStrings {
         ])
     }
 
-    static var cancel: String {
-        ChatsL10n.pick([
-            "Cancel", "Отмена", "Annuler", "Cancelar", "取消",
-            "Cancelar", "Abbrechen", "Annulla", "キャンセル", "취소"
-        ])
-    }
-
     static var invalidAddress: String {
         ChatsL10n.pick([
             "Enter the server address, like chat.example.com.",
@@ -38,13 +31,6 @@ enum MattermostStrings {
             "Inserisci l’indirizzo del server, ad esempio chat.example.com.",
             "サーバーのアドレスを入力してください（例: chat.example.com）。",
             "서버 주소를 입력하세요. 예: chat.example.com."
-        ])
-    }
-
-    static var open: String {
-        ChatsL10n.pick([
-            "Open", "Открыть", "Ouvrir", "Abrir", "打开",
-            "Abrir", "Öffnen", "Apri", "開く", "열기"
         ])
     }
 

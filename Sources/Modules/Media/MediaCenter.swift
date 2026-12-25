@@ -1,5 +1,4 @@
 import AppKit
-import CoreImage
 import Observation
 import OSLog
 import SwiftUI
@@ -30,20 +29,16 @@ final class MediaCenter {
     private(set) var activeSource: MediaSourceKind?
 
     /// Demo mode: one scripted player stands in for every real source.
-    private(set) var isDemo = false
-    @ObservationIgnored private var demoSource: DemoMediaSource?
+    private var demoSource: DemoMediaSource?
 
     /// Songs heard on this Mac — "recently played" and "on repeat".
-    @ObservationIgnored let history = PlayHistory()
+    var history: PlayHistory { demoSource?.history ?? ownHistory }
+    private let ownHistory = PlayHistory()
     /// Title and artist of the song last counted as a play.
     @ObservationIgnored private var lastCountedKey: String?
 
-    @ObservationIgnored private let spotify = SpotifySource()
-    @ObservationIgnored private let music = MusicSource()
-    @ObservationIgnored private let system = SystemNowPlayingSource()
-    /// Slow safety-net poll, only when MediaRemote notifications are
-    /// unavailable.
-    @ObservationIgnored private var pollTask: Task<Void, Never>?
+    private let players: [MusicProvider: ScriptedPlayer] = [.spotify: SpotifySource(), .appleMusic: MusicSource()]
+    private let system = SystemNowPlayingSource()
     /// Debounce for notification bursts (a track change fires several).
     @ObservationIgnored private var pendingRefresh: Task<Void, Never>?
     @ObservationIgnored private var artworkTask: Task<Void, Never>?
@@ -51,26 +46,19 @@ final class MediaCenter {
     /// Explicit user choice — auto-follow never overrides it while the
     /// source stays available.
     @ObservationIgnored private var pinnedSource: MediaSourceKind?
-    /// Bundle ID of the app MediaRemote currently reports as now-playing.
-    @ObservationIgnored private var activeClientBundleID: String?
-    /// The MediaRemote item from the latest refresh — lends timing and
-    /// artwork bytes to a dedicated player that is the now-playing app.
-    @ObservationIgnored private var systemTrack: MediaTrack?
     /// Dedicated players currently running, kept current by NSWorkspace
     /// launch/quit notifications instead of a scan per refresh. Observed:
     /// the provider chooser shows it, and it changes rarely.
-    private var runningPlayers: Set<String> = []
-    @ObservationIgnored private let log = Logger(subsystem: "com.dk2la.pocket", category: "media")
+    private var runningPlayers: Set<MusicProvider> = []
+    private let log = Logger(subsystem: "com.dk2la.pocket", category: "media")
     @ObservationIgnored private var lastLoggedSources: [String] = []
     /// Last known automation-permission statuses, refreshed off-thread.
     /// Observed for the provider chooser; written only on real changes.
-    private var permissionCache: [String: AutomationPermission.Status] = [:]
-    /// Per player: when its latest probe started. Drives the 60 s "stop
-    /// waiting on a hung probe" rule; cleared when the player quits so a
-    /// relaunch is probed at once.
-    @ObservationIgnored private var permissionProbeStarted: [String: Date] = [:]
-    /// Players whose latest probe has not returned yet.
-    @ObservationIgnored private var permissionProbesInFlight: Set<String> = []
+    private var permissionCache: [MusicProvider: AutomationPermission.Status] = [:]
+    /// Players whose latest probe has not returned yet, and when it started.
+    /// Drives the 60 s "stop waiting on a hung probe" rule; cleared when the
+    /// player quits so a relaunch is probed at once.
+    @ObservationIgnored private var permissionProbes: [MusicProvider: Date] = [:]
     /// Off until the welcome tour is over: reading Spotify or Music through
     /// AppleScript raises the Automation prompt. Meanwhile MediaRemote data
     /// stands in; a user command may still ask.
@@ -85,27 +73,22 @@ final class MediaCenter {
     /// the same state, not a change worth invalidating views for.
     private static let positionDriftTolerance: TimeInterval = 1
 
-    nonisolated private static let playerBundleIDs: Set<String> = [SpotifySource.bundleID, MusicSource.bundleID]
-
     init() {
         let onChange: @MainActor () -> Void = { [weak self] in self?.scheduleRefresh() }
-        spotify.startObserving(onChange)
-        music.startObserving(onChange)
+        players.values.forEach { $0.startObserving(onChange) }
         if !system.startObserving(onChange) {
-            // No change notifications — the old poll, at a lazy cadence.
-            pollTask = Task { [weak self] in
-                while !Task.isCancelled {
-                    try? await Task.sleep(for: MediaCenter.fallbackPollInterval)
+            // No change notifications — a slow safety-net poll instead.
+            Task { [weak self] in
+                while true {
+                    try? await Task.sleep(for: Self.fallbackPollInterval)
                     await self?.refresh()
                 }
             }
         }
 
         // One scan at start-up; launch/quit notifications keep it current.
-        runningPlayers = Self.playerBundleIDs.intersection(
-            NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier)
-        )
-        for bundleID in runningPlayers { probePermission(for: bundleID) }
+        runningPlayers = Set(NSWorkspace.shared.runningApplications.compactMap(MusicProvider.init(app:)))
+        runningPlayers.forEach(probePermission)
         observeWorkspace()
 
         Task { await refresh() }
@@ -117,40 +100,26 @@ final class MediaCenter {
             NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
                 // Extract the plain values before hopping: the notification
                 // itself is not Sendable.
-                let bundleID = Self.playerBundleID(in: note)
+                let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                guard let provider = app.flatMap(MusicProvider.init(app:)) else { return }
                 let launched = note.name == NSWorkspace.didLaunchApplicationNotification
                 MainActor.assumeIsolated {
-                    guard let self, let bundleID else { return }
-                    if launched { self.playerDidLaunch(bundleID) } else { self.playerDidTerminate(bundleID) }
+                    if launched { self?.playerDidLaunch(provider) } else { self?.playerDidTerminate(provider) }
                 }
             }
         }
     }
 
-    /// Bundle ID from a workspace launch/quit notification, if it concerns
-    /// one of the dedicated players.
-    nonisolated private static func playerBundleID(in note: Notification) -> String? {
-        guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
-              let bundleID = app.bundleIdentifier, playerBundleIDs.contains(bundleID)
-        else { return nil }
-        return bundleID
-    }
-
-    private func playerDidLaunch(_ bundleID: String) {
-        runningPlayers.insert(bundleID)
-        probePermission(for: bundleID)
+    private func playerDidLaunch(_ provider: MusicProvider) {
+        runningPlayers.insert(provider)
+        probePermission(for: provider)
         scheduleRefresh()
     }
 
-    private func playerDidTerminate(_ bundleID: String) {
-        runningPlayers.remove(bundleID)
-        permissionProbeStarted[bundleID] = nil
-        permissionProbesInFlight.remove(bundleID)
-        switch MediaSourceKind(bundleID: bundleID) {
-        case .spotify: spotify.forget()
-        case .appleMusic: music.forget()
-        case .client: break
-        }
+    private func playerDidTerminate(_ provider: MusicProvider) {
+        runningPlayers.remove(provider)
+        permissionProbes[provider] = nil
+        players[provider]?.forget()
         scheduleRefresh()
     }
 
@@ -160,13 +129,13 @@ final class MediaCenter {
         scheduleRefresh()
     }
 
-    /// Passive reads of a dedicated player go through AppleScript only once
-    /// allowed, or when Automation was granted already (nothing to prompt).
-    private func mayScript(_ kind: MediaSourceKind) -> Bool {
-        switch kind {
-        case .spotify, .appleMusic: playerScriptsAllowed || permissionCache[kind.id] == .granted
-        case .client: true
-        }
+    /// The dedicated player behind a source, for passive reads: those go
+    /// through AppleScript only once allowed, or when Automation was granted
+    /// already (nothing to prompt).
+    private func readablePlayer(for kind: MediaSourceKind) -> ScriptedPlayer? {
+        guard let provider = kind.provider, playerScriptsAllowed || permissionCache[provider] == .granted
+        else { return nil }
+        return players[provider]
     }
 
     func select(_ kind: MediaSourceKind) {
@@ -176,10 +145,12 @@ final class MediaCenter {
     }
 
     func label(for kind: MediaSourceKind) -> String {
-        switch kind {
+        switch kind.provider {
         case .spotify: "Spotify"
         case .appleMusic: "Music"
-        case .client(let bundleID): NowPlayingClients.displayName(for: bundleID)
+        case nil:
+            NSRunningApplication.runningApplications(withBundleIdentifier: kind.id).first?.localizedName
+                ?? kind.id.components(separatedBy: ".").last?.capitalized ?? kind.id
         }
     }
 
@@ -187,10 +158,7 @@ final class MediaCenter {
     /// only accepts commands for the active now-playing app, so inactive
     /// browser contexts are read-only until they start playing again.
     func canControl(_ kind: MediaSourceKind) -> Bool {
-        switch kind {
-        case .spotify, .appleMusic: true
-        case .client(let bundleID): bundleID == activeClientBundleID
-        }
+        kind.provider != nil || kind.id == system.nowPlayingBundleID
     }
 
     var canControlActive: Bool {
@@ -198,7 +166,7 @@ final class MediaCenter {
     }
 
     var supportsLike: Bool {
-        activeSource == .appleMusic
+        activeSource?.provider == .appleMusic
     }
 
     // MARK: - Commands
@@ -216,32 +184,19 @@ final class MediaCenter {
             scheduleRefresh()
             return
         }
-        guard let playID = entry.playID, let provider = MusicProvider(bundleID: entry.sourceID) else { return }
-        let kind = entry.source
+        guard let playID = entry.playID, let provider = MusicProvider(bundleID: entry.sourceID),
+              let player = players[provider] else { return }
         Task {
-            let wasRunning = runningPlayers.contains(provider.bundleID)
+            let wasRunning = runningPlayers.contains(provider)
             guard await launch(provider) else { return }
             // A player that has just started takes a moment before it
             // accepts Apple Events — retry for a few seconds.
             for attempt in 0..<(wasRunning ? 1 : 5) {
                 if attempt > 0 { try? await Task.sleep(for: .seconds(1)) }
-                if await play(playID, in: kind) { break }
+                await player.play(playID)
+                if !player.lastCommandFailed { break }
             }
-            select(kind)
-        }
-    }
-
-    /// Whether the play command reached the player.
-    private func play(_ playID: String, in kind: MediaSourceKind) async -> Bool {
-        switch kind {
-        case .spotify:
-            await spotify.play(uri: playID)
-            return !spotify.lastCommandFailed
-        case .appleMusic:
-            await music.play(persistentID: playID)
-            return !music.lastCommandFailed
-        case .client:
-            return true
+            select(MediaSourceKind(provider))
         }
     }
 
@@ -261,27 +216,17 @@ final class MediaCenter {
 
     private func command(_ operation: @escaping @MainActor (any MediaSource) async -> Void) {
         guard let activeSource, canControl(activeSource) else { return }
-        let source = source(for: activeSource)
+        let player: (any MediaSource)? = demoSource ?? activeSource.provider.flatMap { players[$0] }
+        let source = player ?? system
         Task {
             await operation(source)
-            if source.lastCommandFailed {
+            if source.lastCommandFailed, let provider = activeSource.provider {
                 // Most likely a revoked Automation permission — re-probe now.
-                probePermission(for: activeSource.id)
+                probePermission(for: provider)
             }
             // Give the player a moment to apply the command before re-reading.
             try? await Task.sleep(for: .milliseconds(150))
             await refresh()
-        }
-    }
-
-    // MARK: - Refresh
-
-    private func source(for kind: MediaSourceKind) -> any MediaSource {
-        if let demoSource { return demoSource }
-        return switch kind {
-        case .spotify: spotify
-        case .appleMusic: music
-        case .client: system
         }
     }
 
@@ -290,24 +235,17 @@ final class MediaCenter {
     /// Swaps every real player for the scripted one. Player notifications
     /// keep arriving; each refresh simply reads the demo source instead.
     func enterDemo() {
-        guard !isDemo else { return }
-        isDemo = true
-        let source = DemoMediaSource()
-        source.onChange = { [weak self] in self?.scheduleRefresh() }
-        demoSource = source
-        let demo = DemoMediaSource.demoHistory()
-        history.enterDemo(entries: demo.entries, covers: demo.covers)
+        guard demoSource == nil else { return }
+        demoSource = DemoMediaSource { [weak self] in self?.scheduleRefresh() }
         lastCountedKey = nil
         pinnedSource = nil
         Task { await refresh() }
     }
 
     func exitDemo() {
-        guard isDemo else { return }
-        isDemo = false
-        demoSource?.stop()
-        demoSource = nil
-        history.exitDemo()
+        guard let demoSource else { return }
+        demoSource.stop()
+        self.demoSource = nil
         lastCountedKey = nil
         apply(nil)
         availableSources = []
@@ -315,14 +253,16 @@ final class MediaCenter {
         Task { await refresh() }
     }
 
-    private func refreshDemo(generation: Int) async {
-        guard let demoSource else { return }
-        if availableSources != [.spotify] { availableSources = [.spotify] }
-        if activeSource != .spotify { activeSource = .spotify }
+    private func refreshDemo(_ demoSource: DemoMediaSource, generation: Int) async {
+        let demo = MediaSourceKind(.spotify)
+        if availableSources != [demo] { availableSources = [demo] }
+        if activeSource != demo { activeSource = demo }
         let track = await demoSource.fetchTrack()
         guard generation == refreshGeneration else { return }
         apply(track)
     }
+
+    // MARK: - Refresh
 
     /// Notification entry point. A single event tends to arrive as a burst
     /// (MediaRemote posts info/app/is-playing changes back to back, the
@@ -330,9 +270,9 @@ final class MediaCenter {
     private func scheduleRefresh() {
         pendingRefresh?.cancel()
         pendingRefresh = Task { [weak self] in
-            try? await Task.sleep(for: MediaCenter.refreshDebounce)
-            guard !Task.isCancelled, let self else { return }
-            await self.refresh()
+            try? await Task.sleep(for: Self.refreshDebounce)
+            guard !Task.isCancelled else { return }
+            await self?.refresh()
         }
     }
 
@@ -345,20 +285,18 @@ final class MediaCenter {
         refreshGeneration &+= 1
         let generation = refreshGeneration
 
-        if isDemo {
-            await refreshDemo(generation: generation)
+        if let demoSource {
+            await refreshDemo(demoSource, generation: generation)
             return
         }
 
         let systemTrack = await system.fetchTrack()
         guard generation == refreshGeneration else { return }
-        self.systemTrack = systemTrack
-        activeClientBundleID = system.nowPlayingBundleID
-
         let sources = await discoverSources()
         guard generation == refreshGeneration else { return }
         if sources != availableSources { availableSources = sources }
-        resolveActiveSource(systemIsPlaying: systemTrack?.isPlaying ?? false)
+        let client = system.nowPlayingBundleID.map(MediaSourceKind.init(id:))
+        resolveActiveSource(playing: systemTrack?.isPlaying == true ? client : nil)
 
         let ids = availableSources.map(\.id)
         if ids != lastLoggedSources {
@@ -366,7 +304,7 @@ final class MediaCenter {
             log.info("""
             sources=[\(ids.joined(separator: ","), privacy: .public)] \
             active=\(self.activeSource?.id ?? "nil", privacy: .public) \
-            systemClient=\(self.activeClientBundleID ?? "nil", privacy: .public)
+            systemClient=\(client?.id ?? "nil", privacy: .public)
             """)
         }
 
@@ -374,60 +312,39 @@ final class MediaCenter {
             apply(nil)
             return
         }
-
-        var newTrack: MediaTrack?
-        switch activeSource {
-        case .spotify, .appleMusic:
-            guard mayScript(activeSource) else {
-                newTrack = activeClientBundleID == activeSource.id ? systemTrack : nil
-                break
-            }
-            let source = source(for: activeSource)
-            // The player's own notification may be unavailable (permission
-            // pending, no notification yet) — fall back to system data when
-            // this player is the active one.
-            newTrack = await source.fetchTrack()
-                ?? (activeClientBundleID == activeSource.id ? systemTrack : nil)
+        // MediaRemote's item, when the active source is the now-playing app.
+        // It stands in for a player whose own state is unavailable
+        // (permission pending, no notification yet).
+        let shared = client == activeSource ? systemTrack : nil
+        var newTrack = shared
+        if let player = readablePlayer(for: activeSource) {
+            let own = await player.fetchTrack()
             guard generation == refreshGeneration else { return }
-            if var track = newTrack {
-                if let systemTrack, activeClientBundleID == activeSource.id, systemTrack.title == track.title {
+            if var own {
+                if let shared, shared.title == own.title {
                     // MediaRemote has the freshest sample for the now-playing
                     // app (it sees seeks the player's notification does not).
-                    track.playback = systemTrack.playback
-                    track.isPlaying = systemTrack.isPlaying
-                } else if track.playback == nil {
-                    track.playback = await source.fetchPlayback()
+                    own.playback = shared.playback
+                    own.isPlaying = shared.isPlaying
+                } else if own.playback == nil {
+                    own.playback = await player.fetchPlayback()
                     guard generation == refreshGeneration else { return }
                 }
-                newTrack = track
+                newTrack = own
             }
-        case .client(let bundleID):
-            newTrack = bundleID == activeClientBundleID ? systemTrack : nil
         }
-        apply(newTrack.map { track in
-            var track = track
-            track.source = activeSource
-            return track
-        })
+        apply(newTrack)
     }
 
     /// Every app publishing media state, plus running dedicated players that
-    /// have not published anything yet.
+    /// have not published anything yet, without the players that refused.
     private func discoverSources() async -> [MediaSourceKind] {
-        var sources: [MediaSourceKind] = []
-        for bundleID in await NowPlayingClients.bundleIDs() {
-            let kind = MediaSourceKind(bundleID: bundleID)
-            if !sources.contains(kind) { sources.append(kind) }
+        let clients = await system.clients().map(MediaSourceKind.init(id:))
+        let running = MusicProvider.allCases.filter(runningPlayers.contains).map { MediaSourceKind($0) }
+        return (clients + running).reduce(into: []) { sources, kind in
+            let isDenied = kind.provider.map { permissionCache[$0] == .denied } ?? false
+            if !isDenied, !sources.contains(kind) { sources.append(kind) }
         }
-        if runningPlayers.contains(SpotifySource.bundleID), !sources.contains(.spotify) {
-            sources.append(.spotify)
-        }
-        if runningPlayers.contains(MusicSource.bundleID), !sources.contains(.appleMusic) {
-            sources.append(.appleMusic)
-        }
-        // Only the dedicated players are ever probed, so a client never
-        // has an entry and always passes.
-        return sources.filter { permissionCache[$0.id] != .denied }
     }
 
     /// Probes a player's Automation permission — on first sight of it
@@ -441,122 +358,112 @@ final class MediaCenter {
     /// thread, and a hung probe must not freeze the cache: after 60 s a new
     /// probe may start alongside it, and only the latest probe's answer is
     /// kept.
-    private func probePermission(for bundleID: String) {
-        guard Self.playerBundleIDs.contains(bundleID), runningPlayers.contains(bundleID) else { return }
+    private func probePermission(for provider: MusicProvider) {
+        guard runningPlayers.contains(provider) else { return }
         let now = Date()
-        if permissionProbesInFlight.contains(bundleID), let started = permissionProbeStarted[bundleID],
-           now.timeIntervalSince(started) < Self.permissionProbeTimeout {
+        if let started = permissionProbes[provider], now.timeIntervalSince(started) < Self.permissionProbeTimeout {
             return
         }
-        permissionProbeStarted[bundleID] = now
-        permissionProbesInFlight.insert(bundleID)
+        permissionProbes[provider] = now
         Task { [weak self] in
-            let status = await Task.detached {
-                AutomationPermission.status(towardsBundleID: bundleID)
-            }.value
-            guard let self, self.permissionProbeStarted[bundleID] == now else { return }
-            self.permissionProbesInFlight.remove(bundleID)
-            if self.permissionCache[bundleID] != status {
-                self.permissionCache[bundleID] = status
-                // The answer decides whether the source is listed at all.
-                self.scheduleRefresh()
-            }
+            let status = await Self.permission(for: provider)
+            guard let self, self.permissionProbes[provider] == now else { return }
+            self.permissionProbes[provider] = nil
+            self.remember(status, for: provider)
         }
     }
 
-    private func resolveActiveSource(systemIsPlaying: Bool) {
-        let playingKind: MediaSourceKind? = if systemIsPlaying, let bundleID = activeClientBundleID {
-            MediaSourceKind(bundleID: bundleID)
-        } else {
-            nil
-        }
+    private static func permission(for provider: MusicProvider, asking: Bool = false) async -> AutomationPermission.Status {
+        await Task.detached {
+            AutomationPermission.status(towardsBundleID: provider.bundleID, asking: asking)
+        }.value
+    }
 
+    private func remember(_ status: AutomationPermission.Status, for provider: MusicProvider) {
+        guard permissionCache[provider] != status else { return }
+        permissionCache[provider] = status
+        // The answer decides whether the source is listed at all.
+        scheduleRefresh()
+    }
+
+    private func resolveActiveSource(playing: MediaSourceKind?) {
         if let pinned = pinnedSource, !availableSources.contains(pinned) {
             pinnedSource = nil
         }
         // Resolved locally and stored once — assigning the observable on
         // every refresh would invalidate views even when nothing changed.
-        var resolved = activeSource
-        if let active = resolved, !availableSources.contains(active) {
-            resolved = nil
-        }
-
+        var resolved = activeSource.flatMap { availableSources.contains($0) ? $0 : nil }
         if let pinned = pinnedSource {
             resolved = pinned
         } else if resolved == nil {
-            resolved = playingKind ?? availableSources.first
-        } else if let playingKind, playingKind != resolved, !(track?.isPlaying ?? false) {
+            resolved = playing ?? availableSources.first
+        } else if let playing, !(track?.isPlaying ?? false) {
             // No explicit pin, the current context is silent and something
             // else is playing — follow the sound.
-            resolved = playingKind
+            resolved = playing
         }
         if resolved != activeSource { activeSource = resolved }
     }
 
     private func apply(_ newTrack: MediaTrack?) {
-        let now = Date()
-        if let newTrack, let current = track, current.isSameItem(as: newTrack),
-           abs(current.position(at: now) - newTrack.position(at: now)) < Self.positionDriftTolerance {
-            // Same item, same state, progress within tolerance of what the
-            // stored sample already predicts — keep the observable as is.
-        } else if newTrack != track {
-            track = newTrack
-        }
-
-        if let newTrack, newTrack.isPlaying {
-            // A song counts as played once it is heard playing; pausing and
-            // resuming it does not count again.
-            let key = PlayHistoryEntry.key(title: newTrack.title, artist: newTrack.artist)
-            if key != lastCountedKey {
-                lastCountedKey = key
-                history.recordPlay(newTrack)
-                if let artwork, newTrack.artworkKey == lastArtworkKey {
-                    history.attachArtwork(artwork, to: newTrack)
-                }
-            }
-        }
-
-        if let newTrack {
-            if newTrack.artworkKey != lastArtworkKey {
-                lastArtworkKey = newTrack.artworkKey
-                artworkTask?.cancel()
-                artworkTask = Task { [weak self] in
-                    guard let self else { return }
-                    let image = await self.loadArtwork(for: newTrack)
-                    guard !Task.isCancelled else { return }
-                    if image != nil || self.artwork != nil {
-                        self.artwork = image
-                        self.artworkAccent = image?.averageColor
-                    }
-                    if let image {
-                        self.history.attachArtwork(image, to: newTrack)
-                    }
-                    // Artwork often lands a beat after the metadata (the
-                    // player publishes it once loaded) — an empty result is
-                    // retried on the next event rather than never.
-                    if image == nil { self.lastArtworkKey = nil }
-                }
-            }
-        } else {
+        guard let newTrack else {
+            if track != nil { track = nil }
             if artwork != nil { artwork = nil }
             if artworkAccent != nil { artworkAccent = nil }
             lastArtworkKey = nil
+            return
+        }
+        let now = Date()
+        // Same item, same state, progress within tolerance of what the
+        // stored sample already predicts — keep the observable as is.
+        let isKnown = track.map { current in
+            current.isSameItem(as: newTrack)
+                && abs(current.position(at: now) - newTrack.position(at: now)) < Self.positionDriftTolerance
+        } ?? false
+        if !isKnown, newTrack != track { track = newTrack }
+
+        // A song counts as played once it is heard playing; pausing and
+        // resuming it does not count again.
+        let key = PlayHistoryEntry.key(title: newTrack.title, artist: newTrack.artist)
+        if newTrack.isPlaying, key != lastCountedKey {
+            lastCountedKey = key
+            history.recordPlay(newTrack)
+            if let artwork, newTrack.artworkKey == lastArtworkKey {
+                history.attachArtwork(artwork, to: newTrack)
+            }
+        }
+
+        guard newTrack.artworkKey != lastArtworkKey else { return }
+        lastArtworkKey = newTrack.artworkKey
+        artworkTask?.cancel()
+        artworkTask = Task { [weak self] in
+            guard let self else { return }
+            let image = await self.loadArtwork(for: newTrack)
+            guard !Task.isCancelled else { return }
+            if image != nil || self.artwork != nil {
+                self.artwork = image
+                self.artworkAccent = image?.averageColor
+            }
+            if let image {
+                self.history.attachArtwork(image, to: newTrack)
+            } else {
+                // Artwork often lands a beat after the metadata (the
+                // player publishes it once loaded) — an empty result is
+                // retried on the next event rather than never.
+                self.lastArtworkKey = nil
+            }
         }
     }
 
     /// The system item carries the artwork bytes whenever the player is the
     /// now-playing app — no osascript/temp file (Music) or download
-    /// (Spotify) needed. Otherwise ask the source.
+    /// (Spotify) needed. Otherwise ask the player.
     private func loadArtwork(for track: MediaTrack) async -> NSImage? {
-        if let demoSource {
-            return await demoSource.fetchArtwork(for: track)
-        }
-        if activeClientBundleID == track.source.id, system.lastTitle == track.title,
-           let image = await system.fetchArtwork(for: track) {
+        if let demoSource { return await demoSource.fetchArtwork(for: track) }
+        if system.nowPlayingBundleID == track.source.id, let image = await system.fetchArtwork(for: track) {
             return image
         }
-        guard mayScript(track.source) else { return nil }
-        return await source(for: track.source).fetchArtwork(for: track)
+        return await readablePlayer(for: track.source)?.fetchArtwork(for: track)
     }
 }
 
@@ -568,24 +475,22 @@ extension MediaCenter {
     /// A dedicated music app is among the sources — something the buttons
     /// can drive even while it is silent.
     var hasProviderSource: Bool {
-        availableSources.contains { MusicProvider(bundleID: $0.id) != nil }
+        availableSources.contains { $0.provider != nil }
     }
 
     func status(of provider: MusicProvider) -> MusicProviderStatus {
         .of(
-            installed: NSWorkspace.shared.urlForApplication(withBundleIdentifier: provider.bundleID) != nil,
-            running: runningPlayers.contains(provider.bundleID),
-            automationDenied: permissionCache[provider.bundleID] == .denied
+            installed: provider.appURL != nil,
+            running: runningPlayers.contains(provider),
+            automationDenied: permissionCache[provider] == .denied
         )
     }
 
     /// Players a history entry may be replayed in: installed and not
     /// refused. Running is not required — replay launches the player.
     var replayableSourceIDs: Set<String> {
-        let providers = MusicProvider.allCases.filter { provider in
-            if isDemo { return true }
-            let status = status(of: provider)
-            return status != .notInstalled && status != .needsPermission
+        let providers = MusicProvider.allCases.filter {
+            demoSource != nil || [.notRunning, .ready].contains(status(of: $0))
         }
         return Set(providers.map(\.bundleID))
     }
@@ -602,7 +507,7 @@ extension MediaCenter {
         case .notRunning, .ready:
             Task {
                 guard await launch(provider) else { return }
-                select(MediaSourceKind(bundleID: provider.bundleID))
+                select(MediaSourceKind(provider))
                 requestPermission(for: provider)
             }
         }
@@ -610,70 +515,64 @@ extension MediaCenter {
 
     /// Opens the player without taking focus. True once it is running.
     private func launch(_ provider: MusicProvider) async -> Bool {
-        let bundleID = provider.bundleID
-        if runningPlayers.contains(bundleID) { return true }
-        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return false }
+        if runningPlayers.contains(provider) { return true }
+        guard let url = provider.appURL else { return false }
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = false
         configuration.addsToRecentItems = false
         do {
             _ = try await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
         } catch {
-            log.error("launch \(bundleID, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
+            log.error("launch \(provider.bundleID, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
             return false
         }
         // The launch notification may land later; the source is listed now.
-        if !runningPlayers.contains(bundleID) { playerDidLaunch(bundleID) }
+        if !runningPlayers.contains(provider) { playerDidLaunch(provider) }
         return true
     }
 
     /// Raises the Automation consent dialog once the user picked the
-    /// provider. Off the main thread: the check round-trips to the player
-    /// and can hang (see `probePermission`).
+    /// provider.
     private func requestPermission(for provider: MusicProvider) {
-        let bundleID = provider.bundleID
-        guard permissionCache[bundleID] != .granted else { return }
+        guard permissionCache[provider] != .granted else { return }
         Task { [weak self] in
             // The consent dialog belongs above the widget. The call may hang
             // (see `probePermission`); the yield's timeout covers that.
-            let status = await PanelHold.shared.yielding {
-                await Task.detached {
-                    AutomationPermission.request(towardsBundleID: bundleID)
-                }.value
-            }
-            guard let self, self.permissionCache[bundleID] != status else { return }
-            self.permissionCache[bundleID] = status
-            self.scheduleRefresh()
+            let status = await PanelHold.shared.yielding { await Self.permission(for: provider, asking: true) }
+            self?.remember(status, for: provider)
         }
     }
 }
 
-extension NSImage {
-    /// 1x1 CIAreaAverage reduction — cheap enough to run on artwork changes.
-    var averageColor: Color? {
-        guard let tiff = tiffRepresentation,
-              let ciImage = CIImage(data: tiff),
-              let filter = CIFilter(name: "CIAreaAverage", parameters: [
-                  kCIInputImageKey: ciImage,
-                  kCIInputExtentKey: CIVector(cgRect: ciImage.extent),
-              ]),
-              let output = filter.outputImage
-        else { return nil }
+extension MusicProvider {
+    init?(app: NSRunningApplication) {
+        guard let bundleID = app.bundleIdentifier else { return nil }
+        self.init(bundleID: bundleID)
+    }
 
-        var bitmap = [UInt8](repeating: 0, count: 4)
-        let context = CIContext(options: [.workingColorSpace: NSNull()])
-        context.render(
-            output,
-            toBitmap: &bitmap,
-            rowBytes: 4,
-            bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
-            format: .RGBA8,
-            colorSpace: nil
-        )
-        return Color(
-            red: Double(bitmap[0]) / 255,
-            green: Double(bitmap[1]) / 255,
-            blue: Double(bitmap[2]) / 255
-        )
+    /// Where the app is installed.
+    var appURL: URL? { NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) }
+}
+
+extension NSImage {
+    /// Mean of the raw pixel values. Core Image has a filter for it, but
+    /// then keeps a Metal device and its caches in memory for good.
+    var averageColor: Color? {
+        guard let image = cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        let side = 64
+        let own = image.colorSpace.flatMap { $0.model == .rgb ? $0 : nil }
+        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        guard let context = CGContext(
+            data: &pixels, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+            space: own ?? CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+        let mean = (0..<3).map { channel in
+            let sum = stride(from: channel, to: pixels.count, by: 4).reduce(0) { $0 + Int(pixels[$1]) }
+            return Double(sum) / Double(side * side * 255)
+        }
+        return Color(red: mean[0], green: mean[1], blue: mean[2])
     }
 }

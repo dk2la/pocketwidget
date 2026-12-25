@@ -17,12 +17,20 @@ struct KeyCombo: Equatable, Sendable {
     /// The combination of a key press; nil for a bare modifier.
     init?(keyCode: UInt16, flags: NSEvent.ModifierFlags) {
         guard !Self.modifierKeyCodes.contains(Int(keyCode)) else { return nil }
-        var mask: UInt32 = 0
-        if flags.contains(.control) { mask |= UInt32(controlKey) }
-        if flags.contains(.option) { mask |= UInt32(optionKey) }
-        if flags.contains(.shift) { mask |= UInt32(shiftKey) }
-        if flags.contains(.command) { mask |= UInt32(cmdKey) }
-        self.init(keyCode: UInt32(keyCode), modifiers: mask)
+        let mask = Self.modifierKeys.reduce(0) { flags.contains($1.flag) ? $0 | $1.mask : $0 }
+        self.init(keyCode: UInt32(keyCode), modifiers: UInt32(mask))
+    }
+
+    /// Hands key presses in our own windows to `onKey` instead of the window,
+    /// until the returned monitor is removed. nil is Esc alone: cancel.
+    @MainActor static func monitorKeys(_ onKey: @escaping @MainActor (KeyCombo?) -> Void) -> Any? {
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            if let combo = KeyCombo(keyCode: event.keyCode, flags: event.modifierFlags) {
+                let isEscape = Int(combo.keyCode) == kVK_Escape && combo.modifiers == 0
+                MainActor.assumeIsolated { onKey(isEscape ? nil : combo) }
+            }
+            return nil
+        }
     }
 
     /// A global shortcut must not swallow typing: it needs ⌃, ⌥ or ⌘ —
@@ -34,13 +42,11 @@ struct KeyCombo: Equatable, Sendable {
 
     /// Key caps in the system's order: ⌃ ⌥ ⇧ ⌘, then the key.
     @MainActor var keyCaps: [String] {
-        var caps: [String] = []
-        if modifiers & UInt32(controlKey) != 0 { caps.append("⌃") }
-        if modifiers & UInt32(optionKey) != 0 { caps.append("⌥") }
-        if modifiers & UInt32(shiftKey) != 0 { caps.append("⇧") }
-        if modifiers & UInt32(cmdKey) != 0 { caps.append("⌘") }
-        caps.append(keyLabel)
-        return caps
+        Self.modifierCaps(modifiers) + [keyLabel]
+    }
+
+    static func modifierCaps(_ modifiers: UInt32) -> [String] {
+        modifierKeys.filter { Int(modifiers) & $0.mask != 0 }.map(\.cap)
     }
 
     @MainActor private var keyLabel: String {
@@ -91,6 +97,10 @@ struct KeyCombo: Equatable, Sendable {
             return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
         }
     }
+
+    private static let modifierKeys: [(mask: Int, flag: NSEvent.ModifierFlags, cap: String)] = [
+        (controlKey, .control, "⌃"), (optionKey, .option, "⌥"), (shiftKey, .shift, "⇧"), (cmdKey, .command, "⌘"),
+    ]
 
     private static let modifierKeyCodes: Set<Int> = [
         kVK_Command, kVK_RightCommand, kVK_Shift, kVK_RightShift,

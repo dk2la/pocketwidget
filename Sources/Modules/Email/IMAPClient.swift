@@ -111,41 +111,23 @@ actor IMAPClient {
     /// LIST and the roles are guessed from the usual folder names.
     func listSpecialUse() async throws -> SpecialFolders {
         let caps = capabilities ?? []
-        let text: String
-        if caps.contains("SPECIAL-USE") || caps.contains("LIST-EXTENDED") {
-            text = "LIST \"\" \"*\" RETURN (SPECIAL-USE)"
-        } else if isGmail {
-            text = "XLIST \"\" \"*\""
-        } else {
-            text = "LIST \"\" \"*\""
-        }
-        let entries = try await command(text).compactMap(IMAPParser.parseList)
-        var folders = SpecialFolders()
-        for entry in entries where !entry.has("\\Noselect") {
-            if entry.has("\\Junk") || entry.has("\\Spam") {
-                folders.junk = folders.junk ?? entry.name
-            }
-            if entry.has("\\Sent") {
-                folders.sent = folders.sent ?? entry.name
-            }
-            if entry.has("\\Important") {
-                folders.important = folders.important ?? entry.name
-            }
-        }
+        let hasSpecialUse = caps.contains("SPECIAL-USE") || caps.contains("LIST-EXTENDED")
+        let list = !hasSpecialUse && isGmail ? "XLIST" : "LIST"
+        let entries = try await command("\(list) \"\" \"*\"\(hasSpecialUse ? " RETURN (SPECIAL-USE)" : "")")
+            .compactMap(IMAPParser.parseList)
+            .filter { !$0.has("\\Noselect") }
         // No attributes (or none for a role): fall back to the names the
         // rest of the world uses.
-        for entry in entries where !entry.has("\\Noselect") {
-            let name = entry.name.lowercased()
-            if folders.junk == nil, Self.junkNames.contains(name) {
-                folders.junk = entry.name
-            }
-            if folders.sent == nil, Self.sentNames.contains(name) {
-                folders.sent = entry.name
-            }
-            if folders.important == nil, name == "[gmail]/important" {
-                folders.important = entry.name
-            }
+        func folder(_ attributes: [String], or names: Set<String>) -> String? {
+            let entry = entries.first { attributes.contains(where: $0.has) }
+                ?? entries.first { names.contains($0.name.lowercased()) }
+            return entry?.name
         }
+        let folders = SpecialFolders(
+            junk: folder(["\\Junk", "\\Spam"], or: Self.junkNames),
+            sent: folder(["\\Sent"], or: Self.sentNames),
+            important: folder(["\\Important"], or: ["[gmail]/important"])
+        )
         // swiftlint:disable:next line_length
         log.info("folders junk=\(folders.junk ?? "-", privacy: .public) sent=\(folders.sent ?? "-", privacy: .public) important=\(folders.important ?? "-", privacy: .public)")
         return folders
@@ -170,21 +152,13 @@ actor IMAPClient {
     /// messages of the selected mailbox, which holds `exists` messages.
     func fetchHeaders(exists: Int, limit: Int) async throws -> [EmailMessage] {
         guard exists > 0 else { return [] }
-        let from = max(1, exists - limit + 1)
-        let units = try await command(
-            "FETCH \(from):* (UID FLAGS INTERNALDATE ENVELOPE BODYSTRUCTURE)"
-        )
-        return Self.buildMessages(from: units, mailbox: selectedMailbox ?? "INBOX", log: log)
+        return try await fetchHeaders("FETCH \(max(1, exists - limit + 1)):*")
     }
 
     /// Same header fetch, addressed by UID — search results come as UIDs.
     func fetchHeaders(uids: [UInt32]) async throws -> [EmailMessage] {
         guard !uids.isEmpty else { return [] }
-        let set = uids.map(String.init).joined(separator: ",")
-        let units = try await command(
-            "UID FETCH \(set) (UID FLAGS INTERNALDATE ENVELOPE BODYSTRUCTURE)"
-        )
-        return Self.buildMessages(from: units, mailbox: selectedMailbox ?? "INBOX", log: log)
+        return try await fetchHeaders("UID FETCH \(uids.map(String.init).joined(separator: ","))")
     }
 
     /// Headers of the newest `limit` messages matching a UID SEARCH key
@@ -192,30 +166,28 @@ actor IMAPClient {
     /// mailbox: the search picks the UIDs, then they are fetched as a set
     /// instead of the last-N range.
     func fetchHeaders(searching criteria: String, limit: Int) async throws -> [EmailMessage] {
-        let uids = try await searchUIDs(criteria: criteria, limit: limit)
-        return try await fetchHeaders(uids: uids)
+        try await fetchHeaders(uids: searchUIDs(criteria: criteria, limit: limit))
     }
 
-    private static func buildMessages(from units: [Data], mailbox: String, log: Logger) -> [EmailMessage] {
+    private func fetchHeaders(_ fetch: String) async throws -> [EmailMessage] {
         var messages: [EmailMessage] = []
-        for unit in units {
+        for unit in try await command("\(fetch) (UID FLAGS INTERNALDATE ENVELOPE BODYSTRUCTURE)") {
             guard let item = IMAPParser.parseFetch(unit), let uid = item.uid else { continue }
-            let envelope = item.envelope
+            let envelope = item.envelope ?? IMAPParser.Envelope()
             messages.append(EmailMessage(
                 uid: uid,
-                mailbox: mailbox,
-                subject: envelope?.subject ?? "",
-                fromName: envelope?.fromName ?? "",
-                fromAddress: envelope?.fromAddress ?? "",
-                replyTo: envelope?.replyTo,
-                to: envelope?.to ?? [],
-                toName: envelope?.toName,
-                cc: envelope?.cc ?? [],
-                date: envelope?.date ?? item.internalDate ?? .distantPast,
+                mailbox: selectedMailbox ?? "INBOX",
+                subject: envelope.subject,
+                fromName: envelope.fromName,
+                fromAddress: envelope.fromAddress,
+                replyTo: envelope.replyTo,
+                to: envelope.to,
+                toName: envelope.toName,
+                cc: envelope.cc,
+                date: envelope.date ?? item.internalDate.flatMap(MIMEDecode.parseDate) ?? .distantPast,
                 isUnread: !item.flags.contains { $0.caseInsensitiveCompare("\\Seen") == .orderedSame },
-                messageID: envelope?.messageID,
-                references: [envelope?.inReplyTo].compactMap { $0 },
-                bodyPlain: nil,
+                messageID: envelope.messageID,
+                references: envelope.inReplyTo.map { [$0] } ?? [],
                 textPart: item.textPart
             ))
         }
@@ -228,31 +200,25 @@ actor IMAPClient {
     }
 
     /// Newest `limit` UIDs matching a raw UID SEARCH key in the selected
-    /// mailbox.
-    func searchUIDs(criteria: String, limit: Int) async throws -> [UInt32] {
-        Self.newestUIDs(in: try await command("UID SEARCH \(criteria)"), limit: limit)
-    }
-
-    private static func newestUIDs(in units: [Data], limit: Int) -> [UInt32] {
-        Array((units.compactMap(IMAPParser.parseSearch).first ?? []).sorted(by: >).prefix(limit))
+    /// mailbox. A `literal` rides as the key's last argument.
+    func searchUIDs(criteria: String, literal: Data? = nil, limit: Int) async throws -> [UInt32] {
+        let units = try await command("UID SEARCH \(criteria)", literal: literal)
+        return Array((units.compactMap(IMAPParser.parseSearch).first ?? []).sorted(by: >).prefix(limit))
     }
 
     /// Server-side full-text search over the selected mailbox; newest
     /// `limit` UIDs. The local list only ever holds 30 headers, so "find
     /// yesterday's mail" has to ask the server.
     func searchUIDs(query: String, limit: Int) async throws -> [UInt32] {
-        let bytes = Data(query.utf8)
-        let isPlainASCII = bytes.allSatisfy { $0 >= 32 && $0 < 127 }
-        let units: [Data]
-        if isPlainASCII {
-            units = try await command("UID SEARCH CHARSET UTF-8 TEXT \(quote(query))")
-        } else {
-            // Non-ASCII (Cyrillic…) cannot ride in a quoted string — RFC
-            // requires a literal. The non-synchronizing `{n+}` form goes out
-            // in one write; Gmail/Yandex/iCloud all speak LITERAL+.
-            units = try await command("UID SEARCH CHARSET UTF-8 TEXT ", literal: bytes)
-        }
-        return Self.newestUIDs(in: units, limit: limit)
+        // Non-ASCII (Cyrillic…) cannot ride in a quoted string — RFC
+        // requires a literal. The non-synchronizing `{n+}` form goes out
+        // in one write; Gmail/Yandex/iCloud all speak LITERAL+.
+        let isPlainASCII = query.utf8.allSatisfy { $0 >= 32 && $0 < 127 }
+        return try await searchUIDs(
+            criteria: "CHARSET UTF-8 TEXT \(isPlainASCII ? quote(query) : "")",
+            literal: isPlainASCII ? nil : Data(query.utf8),
+            limit: limit
+        )
     }
 
     /// RFC 6851 UID MOVE — archive is "move out of INBOX" everywhere; on
@@ -266,8 +232,7 @@ actor IMAPClient {
     /// folder (Gmail's Important) has to be re-found in INBOX before it can
     /// be moved out of it.
     func findUID(messageID: String) async throws -> UInt32? {
-        let uids = try await searchUIDs(criteria: "HEADER Message-ID \(quote(messageID))", limit: 1)
-        return uids.first
+        try await searchUIDs(criteria: "HEADER Message-ID \(quote(messageID))", limit: 1).first
     }
 
     /// Fetches and decodes the readable text of one message: the part that
@@ -287,11 +252,10 @@ actor IMAPClient {
                 // Senders routinely mislabel HTML as text/plain — detect by
                 // content, not just by the declared subtype.
                 let isHTML = part.isHTML || MIMEDecode.looksLikeHTML(decoded)
-                let text = isHTML ? MIMEDecode.htmlToPlainText(decoded) : decoded
                 // swiftlint:disable:next line_length
-                log.info("body uid=\(uid, privacy: .public) section=\(part.section, privacy: .public) enc=\(part.encoding, privacy: .public) chars=\(text.count, privacy: .public) html=\(isHTML, privacy: .public)")
+                log.info("body uid=\(uid, privacy: .public) section=\(part.section, privacy: .public) enc=\(part.encoding, privacy: .public) bytes=\(decoded.utf8.count, privacy: .public) html=\(isHTML, privacy: .public)")
                 return MessageBody(
-                    text: text,
+                    text: isHTML ? "" : decoded,
                     references: Self.references(in: item),
                     html: isHTML ? decoded : nil
                 )
@@ -309,25 +273,27 @@ actor IMAPClient {
         )
         for unit in units {
             guard let item = IMAPParser.parseFetch(unit), let body = item.bodyPayloads["TEXT"] else { continue }
-            let rawHeaders = item.bodyPayloads.first { $0.key.hasPrefix("HEADER.FIELDS") }?.value ?? Data()
-            let headers = MIMEDecode.parseHeaders(rawHeaders)
-            let readable = MIMEDecode.extractReadable(
+            let headers = Self.headerFields(in: item)
+            var readable = MIMEDecode.extractReadable(
                 rawBody: body,
                 contentType: headers["content-type"] ?? "text/plain",
                 transferEncoding: headers["content-transfer-encoding"] ?? "7bit"
             )
             log.info("body fallback uid=\(uid, privacy: .public) bytes=\(body.count, privacy: .public) chars=\(readable.text.count, privacy: .public)")
-            return MessageBody(text: readable.text, references: Self.references(in: item), html: readable.html)
+            readable.references = Self.references(in: item)
+            return readable
         }
-        return MessageBody(text: "", references: [])
+        return MessageBody()
     }
 
-    /// "<a@x> <b@y>" from whichever HEADER.FIELDS payload came back.
+    /// Whichever HEADER.FIELDS payload came back.
+    private static func headerFields(in item: IMAPParser.FetchItem) -> [String: String] {
+        MIMEDecode.parseHeaders(item.bodyPayloads.first { $0.key.hasPrefix("HEADER.FIELDS") }?.value ?? Data())
+    }
+
+    /// "References: <a@x> <b@y>" → ["<a@x>", "<b@y>"]
     private static func references(in item: IMAPParser.FetchItem) -> [String] {
-        guard let raw = item.bodyPayloads.first(where: { $0.key.hasPrefix("HEADER.FIELDS") })?.value,
-              let value = MIMEDecode.parseHeaders(raw)["references"]
-        else { return [] }
-        return value.split(whereSeparator: \.isWhitespace)
+        (headerFields(in: item)["references"] ?? "").split(whereSeparator: \.isWhitespace)
             .map(String.init)
             .filter { $0.hasPrefix("<") && $0.hasSuffix(">") }
     }
@@ -388,17 +354,6 @@ actor IMAPClient {
     /// this is only how often a cancelled idle notices.
     private static let idleReadTimeout: Duration = .seconds(60)
 
-    var isIdling: Bool { idleTag != nil }
-
-    /// IDLE start to finish: sends the command, then reports mailbox changes
-    /// through `onEvent` until `stopIdle()` ends it (returns) or the server
-    /// goes away (throws). The actor is reentrant at the read, which is
-    /// exactly how `stopIdle` gets in while this is blocked.
-    func idle(onEvent: @escaping @Sendable (IdleEvent) -> Void) async throws {
-        try await beginIdle()
-        try await awaitIdle(onEvent: onEvent)
-    }
-
     /// Sends IDLE and waits for the server's `+` continuation. Split from
     /// `awaitIdle` so a caller can serialize the start against other commands
     /// and then leave the open-ended wait to a side task.
@@ -412,17 +367,13 @@ actor IMAPClient {
         do {
             try await transport.send(Data("\(tag) IDLE\r\n".utf8))
             while true {
-                let unit = try await readUnit()
-                let line = String(decoding: unit.prefix(200), as: UTF8.self)
+                let line = try await readIdleLine()
                 if line.hasPrefix("+") {
                     return
                 }
                 if line.hasPrefix("\(tag) ") {
                     // OK without a continuation is as wrong as NO/BAD.
                     throw MailError.badResponse(Self.taggedMessage(line, tag: tag))
-                }
-                if Self.isBye(line) {
-                    throw MailError.connectionClosed
                 }
                 if let event = Self.idleEvent(in: line) {
                     pendingIdleEvents.append(event)
@@ -434,8 +385,10 @@ actor IMAPClient {
         }
     }
 
-    /// The wait half of IDLE: reads until the tagged completion that DONE
-    /// provokes. `* BYE` is the server hanging up.
+    /// The wait half of IDLE: reports mailbox changes through `onEvent` until
+    /// `stopIdle()` ends it (returns on the tagged completion that DONE
+    /// provokes) or the server goes away (throws). The actor is reentrant at
+    /// the read, which is exactly how `stopIdle` gets in while this is blocked.
     func awaitIdle(onEvent: @escaping @Sendable (IdleEvent) -> Void) async throws {
         guard let tag = idleTag else { return }
         defer { idleTag = nil }
@@ -444,22 +397,18 @@ actor IMAPClient {
         }
         pendingIdleEvents = []
         while true {
-            let unit: Data
+            let line: String
             do {
-                unit = try await readUnit(timeout: Self.idleReadTimeout)
+                line = try await readIdleLine(timeout: Self.idleReadTimeout)
             } catch MailError.timeout {
                 try Task.checkCancellation()
                 continue
             }
-            let line = String(decoding: unit.prefix(200), as: UTF8.self)
             if line.hasPrefix("\(tag) ") {
                 if line.uppercased().hasPrefix("\(tag) OK") {
                     return
                 }
                 throw MailError.badResponse(Self.taggedMessage(line, tag: tag))
-            }
-            if Self.isBye(line) {
-                throw MailError.connectionClosed
             }
             if let event = Self.idleEvent(in: line) {
                 onEvent(event)
@@ -475,8 +424,11 @@ actor IMAPClient {
         try await transport.send(Data("DONE\r\n".utf8))
     }
 
-    private static func isBye(_ line: String) -> Bool {
-        line.uppercased().hasPrefix("* BYE")
+    /// The start of one unit. `* BYE` is the server hanging up.
+    private func readIdleLine(timeout: Duration = .seconds(15)) async throws -> String {
+        let line = String(decoding: try await readUnit(timeout: timeout).prefix(200), as: UTF8.self)
+        if line.uppercased().hasPrefix("* BYE") { throw MailError.connectionClosed }
+        return line
     }
 
     private static func taggedMessage(_ line: String, tag: String) -> String {
@@ -517,10 +469,10 @@ actor IMAPClient {
         let tag = "A\(tagCounter)"
         var payload = Data("\(tag) \(text)".utf8)
         if let literal {
-            payload.append(Data("{\(literal.count)+}\r\n".utf8))
+            payload.append(contentsOf: "{\(literal.count)+}\r\n".utf8)
             payload.append(literal)
         }
-        payload.append(Data("\r\n".utf8))
+        payload.append(contentsOf: "\r\n".utf8)
         try await transport.send(payload)
         return try await readResponse(tag: tag, answeringContinuations: answeringContinuations, timeout: timeout)
     }
@@ -536,8 +488,7 @@ actor IMAPClient {
             }
             noteCapabilities(in: unit)
             if line.hasPrefix("\(tag) ") {
-                let upper = line.uppercased()
-                if upper.hasPrefix("\(tag) OK") {
+                if line.uppercased().hasPrefix("\(tag) OK") {
                     return units
                 }
                 throw MailError.badResponse(Self.taggedMessage(line, tag: tag))
@@ -557,8 +508,7 @@ actor IMAPClient {
             guard let size = trailingLiteralSize(of: line) else {
                 return unit
             }
-            let payload = try await transport.read(exactly: size)
-            unit.append(payload)
+            unit.append(try await transport.read(exactly: size))
         }
     }
 
@@ -568,32 +518,17 @@ actor IMAPClient {
     private func noteCapabilities(in unit: Data) {
         let head = String(decoding: unit.prefix(200), as: UTF8.self).uppercased()
         guard head.hasPrefix("* CAPABILITY ") || head.contains("[CAPABILITY ") else { return }
-        let end = unit.firstIndex(of: 13) ?? unit.endIndex
-        let line = String(decoding: unit[unit.startIndex..<end], as: UTF8.self).uppercased()
-        let list: Substring
-        if line.hasPrefix("* CAPABILITY ") {
-            list = line.dropFirst("* CAPABILITY ".count)
-        } else if let open = line.range(of: "[CAPABILITY "),
-                  let close = line[open.upperBound...].firstIndex(of: "]") {
-            list = line[open.upperBound..<close]
-        } else {
-            return
-        }
-        capabilities = Set(list.split(separator: " ").map(String.init))
+        let line = String(decoding: unit.prefix { $0 != 13 }, as: UTF8.self).uppercased()
+        guard let start = line.range(of: "CAPABILITY ")?.upperBound else { return }
+        capabilities = Set(line[start...].prefix { $0 != "]" }.split(separator: " ").map(String.init))
     }
 
     /// "… {123}\r\n" → 123
     private func trailingLiteralSize(of line: Data) -> Int? {
-        // Strip CRLF.
-        var content = line
-        while let last = content.last, last == 13 || last == 10 {
-            content.removeLast()
-        }
-        guard content.last == UInt8(ascii: "}"),
-              let open = content.lastIndex(of: UInt8(ascii: "{"))
+        guard let close = line.lastIndex(where: { $0 != 13 && $0 != 10 }), line[close] == UInt8(ascii: "}"),
+              let open = line[..<close].lastIndex(of: UInt8(ascii: "{"))
         else { return nil }
-        let digits = content[content.index(after: open)..<content.index(before: content.endIndex)]
-        return Int(String(decoding: digits, as: UTF8.self))
+        return Int(String(decoding: line[(open + 1)..<close], as: UTF8.self))
     }
 
     /// IMAP quoted string: escape backslash and double quote.

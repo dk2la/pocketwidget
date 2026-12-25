@@ -32,11 +32,7 @@ final class LoopbackRedirectListener: @unchecked Sendable {
 
     /// - Parameter returnMessage: the line on the return page, in the app's
     ///   language.
-    init(
-        redirect: MailSignInProvider.Redirect,
-        timeout: Duration,
-        returnMessage: String = LoopbackRedirectListener.defaultReturnMessage
-    ) {
+    init(redirect: MailSignInProvider.Redirect, timeout: Duration, returnMessage: String) {
         self.redirect = redirect
         self.timeout = timeout
         page = Self.page(returnMessage)
@@ -101,9 +97,7 @@ final class LoopbackRedirectListener: @unchecked Sendable {
             self?.accept(connection)
         }
         listener.start(queue: queue)
-        let (seconds, attoseconds) = timeout.components
-        let delay = Double(seconds) + Double(attoseconds) / 1e18
-        queue.asyncAfter(deadline: .now() + delay) { [weak self] in
+        queue.asyncAfter(deadline: .now() + timeout / .seconds(1)) { [weak self] in
             self?.finish(.failure(Failure.timedOut))
         }
     }
@@ -234,8 +228,6 @@ final class LoopbackRedirectListener: @unchecked Sendable {
         """
         return Data(head.utf8) + bytes
     }
-
-    static let defaultReturnMessage = "You can close this tab and return to Pocket."
 
     /// Plain: the browser part is over, whatever the outcome; Pocket itself
     /// says how it went.

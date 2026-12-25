@@ -35,12 +35,9 @@ struct MenuShortcutReader {
     /// The app's shortcuts in menu order; nil when the menu bar could not be
     /// read (no access, the app hung or quit) — not cached, tried again later.
     static func read(pid: pid_t) -> [AppShortcut]? {
+        let app = AXUIElementCreateApplication(pid)
         var reader = MenuShortcutReader()
-        return reader.run(app: AXUIElementCreateApplication(pid))
-    }
-
-    private mutating func run(app: AXUIElement) -> [AppShortcut]? {
-        AXUIElementSetMessagingTimeout(app, Self.timeout)
+        AXUIElementSetMessagingTimeout(app, timeout)
         var value: CFTypeRef?
         switch AXUIElementCopyAttributeValue(app, kAXMenuBarAttribute as CFString, &value) {
         case .success:
@@ -54,14 +51,14 @@ struct MenuShortcutReader {
         guard let menuBar = value, CFGetTypeID(menuBar) == AXUIElementGetTypeID() else { return [] }
         // The first bar item is the Apple menu — the system's, not the app's.
         // swiftlint:disable:next force_cast
-        for barItem in children(of: menuBar as! AXUIElement).dropFirst() {
-            guard let title = string(barItem, kAXTitleAttribute), !title.isEmpty else { continue }
-            for menu in children(of: barItem) {
-                collect(menu: menu, path: [title], depth: 1)
+        for barItem in reader.children(of: menuBar as! AXUIElement).dropFirst() {
+            guard let title = barItem.value(kAXTitleAttribute) as? String, !title.isEmpty else { continue }
+            for menu in reader.children(of: barItem) {
+                reader.collect(menu: menu, path: [title], depth: 1)
             }
-            if failed { return nil }
+            if reader.failed { return nil }
         }
-        return shortcuts
+        return reader.shortcuts
     }
 
     private mutating func collect(menu: AXUIElement, path: [String], depth: Int) {
@@ -98,18 +95,13 @@ struct MenuShortcutReader {
 
     // MARK: - AX plumbing
 
+    /// Unlike `AXUIElement.children`, notices that the app hangs.
     private mutating func children(of element: AXUIElement) -> [AXUIElement] {
         AXUIElementSetMessagingTimeout(element, Self.timeout)
         var value: CFTypeRef?
         let error = AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &value)
         if error == .cannotComplete { failed = true }
         return (value as? [AXUIElement]) ?? []
-    }
-
-    private func string(_ element: AXUIElement, _ attribute: String) -> String? {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else { return nil }
-        return value as? String
     }
 
     // MARK: - Key decoding

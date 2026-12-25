@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The blocks under the player card, built from what Pocket heard play on
-/// this Mac: the song on repeat and a shelf of recently played covers.
+/// this Mac: the song on repeat and a grid of recently played covers.
 /// Clicking one starts it again in its player (Spotify, Music). Only songs
 /// that can be started again are listed; with none, the section is gone.
 struct MediaHistorySection: View {
@@ -18,24 +18,21 @@ struct MediaHistorySection: View {
                     OnRepeatCard(media: media, entry: onRepeat)
                 }
                 if !recent.isEmpty {
-                    recentShelf(recent)
+                    recentGrid(recent)
                 }
             }
         }
     }
 
-    private func recentShelf(_ recent: [PlayHistoryEntry]) -> some View {
+    /// As many covers in a row as the panel's width takes; the rest go below.
+    private func recentGrid(_ recent: [PlayHistoryEntry]) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             SectionHeader(title: L10n.t(.mediaRecent), trailing: "\(recent.count)")
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 12) {
-                    ForEach(recent) { entry in
-                        RecentCover(media: media, entry: entry)
-                    }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), spacing: 12, alignment: .top)], spacing: 14) {
+                ForEach(recent) { entry in
+                    RecentCover(media: media, entry: entry)
                 }
-                .padding(.horizontal, 2)
             }
-            .scrollClipDisabled()
         }
     }
 }
@@ -52,7 +49,8 @@ private struct OnRepeatCard: View {
         let shape = RoundedRectangle(cornerRadius: Theme.heroRadius, style: .continuous)
         let tint = media.history.accent(for: entry) ?? Theme.accent
         HStack(spacing: 14) {
-            HistoryCover(image: media.history.cover(for: entry), size: 72)
+            HistoryCover(image: media.history.cover(for: entry))
+                .frame(width: 72)
                 .shadow(color: tint.opacity(0.45), radius: isHovered ? 14 : 8, y: 4)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 5) {
@@ -83,15 +81,9 @@ private struct OnRepeatCard: View {
             Button {
                 media.replay(entry)
             } label: {
-                Image(systemName: "play.fill")
-                    .font(Theme.iconSmallFont)
-                    .foregroundStyle(Theme.inkOnAccent)
-                    .offset(x: 1)
-                    .frame(width: 38, height: 38)
-                    .background(Circle().fill(tint))
+                PlayDisc(size: 38, color: tint)
                     .shadow(color: tint.opacity(0.5), radius: isHovered ? 10 : 4)
                     .scaleEffect(isHovered ? 1.06 : 1)
-                    .contentShape(Circle())
             }
             .buttonStyle(PressableStyle())
             .help(L10n.t(.mediaPlay))
@@ -113,13 +105,13 @@ private struct OnRepeatCard: View {
     }
 }
 
-/// One cover on the "recently played" shelf; hover shows a play button.
+/// One cover in the "recently played" grid, as wide as its column; hover
+/// shows a play button.
 private struct RecentCover: View {
     var media: MediaCenter
     let entry: PlayHistoryEntry
 
     @State private var isHovered = false
-    private static let side: CGFloat = 92
 
     var body: some View {
         Button {
@@ -127,14 +119,9 @@ private struct RecentCover: View {
         } label: {
             VStack(alignment: .leading, spacing: 6) {
                 ZStack {
-                    HistoryCover(image: media.history.cover(for: entry), size: Self.side)
+                    HistoryCover(image: media.history.cover(for: entry))
                         .scaleEffect(isHovered ? 1.03 : 1)
-                    Image(systemName: "play.fill")
-                        .font(Theme.iconSmallFont)
-                        .foregroundStyle(Theme.inkOnAccent)
-                        .offset(x: 1)
-                        .frame(width: 32, height: 32)
-                        .background(Circle().fill(Color.white))
+                    PlayDisc(size: 32, color: .white)
                         .shadow(color: .black.opacity(0.35), radius: 6)
                         .opacity(isHovered ? 1 : 0)
                         .scaleEffect(isHovered ? 1 : 0.6)
@@ -151,7 +138,7 @@ private struct RecentCover: View {
                         .foregroundStyle(Theme.textTertiary)
                         .lineLimit(1)
                 }
-                .frame(width: Self.side, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .contentShape(Rectangle())
         }
@@ -163,29 +150,15 @@ private struct RecentCover: View {
     }
 }
 
-/// A square cover, or a note on a raised tile when none was saved.
 private struct HistoryCover: View {
     let image: NSImage?
-    let size: CGFloat
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Theme.cardRadius * 0.8, style: .continuous)
-        Group {
-            if let image {
-                Image(nsImage: image)
-                    .resizable()
-                    .scaledToFill()
-            } else {
-                ZStack {
-                    Theme.raisedFill
-                    Image(systemName: "music.note")
-                        .font(Theme.iconLargeFont)
-                        .foregroundStyle(Theme.textTertiary)
-                }
-            }
-        }
-        .frame(width: size, height: size)
-        .clipShape(shape)
-        .overlay(shape.stroke(Color.white.opacity(0.08), lineWidth: 1))
+        Color.clear
+            .aspectRatio(1, contentMode: .fit)
+            .overlay { CoverImage(image: image) }
+            .clipShape(shape)
+            .overlay(shape.stroke(Color.white.opacity(0.08), lineWidth: 1))
     }
 }

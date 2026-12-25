@@ -4,16 +4,14 @@ import Foundation
 /// can start a remembered song in them again. Everything else (browsers,
 /// VLC, …) is only shown while it plays.
 enum MusicProvider: String, CaseIterable, Identifiable, Sendable {
-    case spotify
-    case appleMusic
+    case spotify = "com.spotify.client"
+    case appleMusic = "com.apple.Music"
 
     var id: String { rawValue }
+    var bundleID: String { rawValue }
 
-    var bundleID: String {
-        switch self {
-        case .spotify: "com.spotify.client"
-        case .appleMusic: "com.apple.Music"
-        }
+    init?(bundleID: String) {
+        self.init(rawValue: bundleID)
     }
 
     /// Where to get it when missing. Apple Music ships with macOS, so it
@@ -30,11 +28,6 @@ enum MusicProvider: String, CaseIterable, Identifiable, Sendable {
         case .spotify: "Spotify"
         case .appleMusic: "Apple Music"
         }
-    }
-
-    init?(bundleID: String) {
-        guard let match = Self.allCases.first(where: { $0.bundleID == bundleID }) else { return nil }
-        self = match
     }
 }
 

@@ -16,12 +16,7 @@ struct TrialServerClient: TrialServer {
 
     let baseURL: URL?
 
-    private static let session: URLSession = {
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 10
-        config.timeoutIntervalForResource = 10
-        return URLSession(configuration: config)
-    }()
+    private static let session = URLSession.ephemeral(timeout: 10, total: 10)
 
     func trial(macID: String) async throws -> TrialStatus {
         guard let baseURL else { throw Failure.notConfigured }

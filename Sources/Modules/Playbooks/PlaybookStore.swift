@@ -12,12 +12,7 @@ final class PlaybookStore {
     @ObservationIgnored private let log = Logger(subsystem: "com.dk2la.pocket", category: "playbooks")
 
     /// The user's playbooks in Application Support.
-    static let defaultFileURL: URL = {
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return support
-            .appendingPathComponent("Pocket", isDirectory: true)
-            .appendingPathComponent("playbooks.json")
-    }()
+    static let defaultFileURL = URL.applicationSupportDirectory.appending(path: "Pocket/playbooks.json")
 
     @ObservationIgnored private let fileURL: URL
 
@@ -46,37 +41,31 @@ final class PlaybookStore {
     private func load() {
         guard let data = try? Data(contentsOf: fileURL) else {
             // First launch: seed the one universally safe playbook.
-            playbooks = [Playbook(name: "Clear", icon: "moon.zzz.fill", steps: [.closeOtherApps(id: UUID())])]
+            playbooks = [Playbook(name: "Clear", icon: "moon.zzz.fill", steps: [PlaybookStep(kind: .closeOtherApps)])]
             save()
             return
         }
         let decoder = JSONDecoder()
-        let decodeError: Error
         do {
             playbooks = try decoder.decode([Playbook].self, from: data)
-            return
         } catch {
-            decodeError = error
+            // Pre-steps shape (flat fields): convert once and write the new
+            // shape back so the file only ever migrates a single time.
+            if let legacy = try? decoder.decode([LegacyPlaybook].self, from: data) {
+                playbooks = legacy.map(\.migrated)
+                log.info("migrated \(legacy.count, privacy: .public) playbook(s) to the step model")
+                save()
+            } else {
+                log.error("failed to decode playbooks.json: \(error, privacy: .public)")
+                quarantineCorruptFile()
+            }
         }
-        // Pre-steps shape (flat fields): convert once and write the new
-        // shape back so the file only ever migrates a single time.
-        if let legacy = try? decoder.decode([LegacyPlaybook].self, from: data) {
-            playbooks = legacy.map(\.migrated)
-            log.info("migrated \(legacy.count, privacy: .public) playbook(s) to the step model")
-            save()
-            return
-        }
-        log.error("failed to decode playbooks.json: \(decodeError, privacy: .public)")
-        quarantineCorruptFile()
-        playbooks = []
     }
 
     /// Sets the unreadable file aside as "playbooks.corrupt-<timestamp>.json"
     /// so the next save never silently destroys the user's data.
     private func quarantineCorruptFile() {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyyMMdd-HHmmss"
-        let stamp = formatter.string(from: Date())
+        let stamp = DateFormatter(format: "yyyyMMdd-HHmmss").string(from: Date())
         let name = fileURL.deletingPathExtension().lastPathComponent
         let target = fileURL
             .deletingLastPathComponent()
@@ -91,27 +80,24 @@ final class PlaybookStore {
 
     // MARK: - Demo mode
 
-    /// Scripted playbooks; edits made on camera stay in memory and the
-    /// user's file is untouched.
-    private(set) var isDemo = false
-    @ObservationIgnored private var parkedPlaybooks: [Playbook] = []
+    /// The user's playbooks while scripted ones are shown; edits made on
+    /// camera stay in memory and the user's file is untouched.
+    @ObservationIgnored private var parked: [Playbook]?
 
     func enterDemo(playbooks demoPlaybooks: [Playbook]) {
-        guard !isDemo else { return }
-        isDemo = true
-        parkedPlaybooks = playbooks
+        guard parked == nil else { return }
+        parked = playbooks
         playbooks = demoPlaybooks
     }
 
     func exitDemo() {
-        guard isDemo else { return }
-        isDemo = false
-        playbooks = parkedPlaybooks
-        parkedPlaybooks = []
+        guard let parked else { return }
+        playbooks = parked
+        self.parked = nil
     }
 
     private func save() {
-        guard !isDemo else { return }
+        guard parked == nil else { return }
         do {
             let directory = fileURL.deletingLastPathComponent()
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -139,16 +125,16 @@ private struct LegacyPlaybook: Decodable {
     var migrated: Playbook {
         var steps: [PlaybookStep] = []
         if closeOthers == true {
-            steps.append(.closeOtherApps(id: UUID()))
+            steps.append(PlaybookStep(kind: .closeOtherApps))
         }
         if let openBundleIDs, !openBundleIDs.isEmpty {
-            steps.append(.openApps(id: UUID(), bundleIDs: openBundleIDs, layout: .none))
+            steps.append(PlaybookStep(kind: .openApps, bundleIDs: openBundleIDs))
         }
         if let shortcutName, !shortcutName.isEmpty {
-            steps.append(.runShortcut(id: UUID(), name: shortcutName))
+            steps.append(PlaybookStep(kind: .runShortcut, shortcut: shortcutName))
         }
         if let timerMinutes, timerMinutes > 0 {
-            steps.append(.startTimer(id: UUID(), minutes: timerMinutes))
+            steps.append(PlaybookStep(kind: .startTimer, minutes: timerMinutes))
         }
         return Playbook(id: id ?? UUID(), name: name, icon: icon ?? "bolt.fill", steps: steps)
     }

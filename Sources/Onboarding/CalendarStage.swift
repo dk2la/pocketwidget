@@ -27,9 +27,9 @@ struct CalendarStage: View {
     var body: some View {
         StagePanel(title: ModuleTab.calendar.title) {
             sourceSwitcher
-            StageGlyph("plus", active: adding)
+            StageGlyph(systemName: "plus", active: adding)
             ForEach(CalendarDisplayMode.allCases) { mode in
-                StageGlyph(mode.icon, active: mode == .listOnly)
+                StageGlyph(systemName: mode.icon, active: mode == .listOnly)
             }
         } content: {
             VStack(alignment: .leading, spacing: 0) {
@@ -65,19 +65,15 @@ struct CalendarStage: View {
             RoundedRectangle(cornerRadius: 2, style: .continuous)
                 .fill(event.color)
                 .frame(width: 3, height: 30)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(L10n.t(event.title))
-                    .font(Theme.bodyFont)
-                    .fontWeight(isNext ? .semibold : .medium)
-                    .lineLimit(1)
-                    .foregroundStyle(isNext ? Theme.textPrimary : Theme.textSecondary)
-                Text(isNext
-                     ? "\(event.start) · \(L10n.f(.calStartsInMinutes, minutes))"
-                     : "\(event.start) – \(event.end)")
-                    .font(Theme.subFont)
-                    .lineLimit(1)
-                    .foregroundStyle(isNext ? Theme.accent : Theme.textTertiary)
-            }
+            StageRowText(
+                title: L10n.t(event.title),
+                weight: isNext ? .semibold : .medium,
+                color: isNext ? Theme.textPrimary : Theme.textSecondary,
+                detail: isNext
+                    ? "\(event.start) · \(L10n.f(.calStartsInMinutes, minutes))"
+                    : "\(event.start) – \(event.end)",
+                detailColor: isNext ? Theme.accent : Theme.textTertiary
+            )
             Spacer(minLength: 0)
             if isNext {
                 joinLabel
@@ -116,34 +112,23 @@ struct CalendarStage: View {
             .animation(.easeOut(duration: joinFlash ? 0.06 : 0.3), value: joinFlash)
     }
 
-    private func play() async -> Bool {
+    private func play() async throws {
         minutes = 12
-        guard await beat(0.4) else { return false }
-        for index in 1...Self.events.count {
-            shown = index
-            guard await beat(0.12) else { return false }
-        }
+        try await beat(0.4)
+        try await count(to: Self.events.count, every: 0.12) { shown = $0 }
         // Readouts jump, like the real countdown.
-        for _ in 0..<2 {
-            guard await beat(1.1) else { return false }
-            minutes -= 1
-        }
-        guard await beat(0.7) else { return false }
-        joinFlash = true
-        guard await beat(0.18) else { return false }
-        joinFlash = false
-        guard await beat(1.0) else { return false }
-        adding = true
-        guard await beat(0.35) else { return false }
-        withAnimation(Theme.stateSpring) { added = true }
-        guard await beat(0.3) else { return false }
-        adding = false
-        guard await beat(2.8) else { return false }
-        withAnimation(.easeIn(duration: 0.3)) {
+        try await beat(1.1) { minutes -= 1 }
+        try await beat(1.1) { minutes -= 1 }
+        try await beat(0.7) { joinFlash = true }
+        try await beat(0.18) { joinFlash = false }
+        try await beat(1.0) { adding = true }
+        try await beat(0.35, Theme.stateSpring) { added = true }
+        try await beat(0.3) { adding = false }
+        try await beat(2.8, .easeIn(duration: 0.3)) {
             shown = 0
             added = false
         }
-        return await beat(0.6)
+        try await beat(0.6)
     }
 }
 

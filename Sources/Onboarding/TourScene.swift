@@ -33,9 +33,6 @@ struct MiniWidget: View {
     /// Built at the widget's true size, shown at this scale.
     static let scale: CGFloat = 0.84
     static let panelSize = CGSize(width: 320, height: 356)
-    static let tabs: [ModuleTab] = [.calendar, .email, .playbooks, .notes, .assistant]
-
-    @Namespace private var selection
 
     private var size: CGSize {
         CGSize(
@@ -46,12 +43,7 @@ struct MiniWidget: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: WidgetMetrics.panelGap) {
-            MiniStrip(
-                tabs: Self.tabs,
-                active: step.tab,
-                appeared: appeared,
-                namespace: selection
-            )
+            MiniStrip(active: step.tab, appeared: appeared)
             panel
         }
         .frame(width: size.width, height: size.height)
@@ -67,7 +59,12 @@ struct MiniWidget: View {
         return ZStack {
             stage
                 .id(step)
-                .transition(Self.swap)
+                // The old page gets out of the way fast, the new one settles
+                // in a beat later.
+                .transition(.tourSwap(
+                    .scale(scale: 0.97, anchor: .top),
+                    .easeOut(duration: 0.28).delay(0.08)
+                ))
         }
         .frame(width: Self.panelSize.width, height: Self.panelSize.height)
         .background(GlassSurface(shape: shape, dark: true))
@@ -89,17 +86,17 @@ struct MiniWidget: View {
         case .ready: EmptyView()
         }
     }
+}
 
-    /// Page swap: the old page gets out of the way fast, the new one
-    /// settles in a beat later.
-    private static var swap: AnyTransition {
-        Theme.reduceMotion
-            ? .opacity
-            : .asymmetric(
-                insertion: .opacity.combined(with: .scale(scale: 0.97, anchor: .top))
-                    .animation(.easeOut(duration: 0.28).delay(0.08)),
-                removal: .opacity.animation(.easeOut(duration: 0.12))
-            )
+extension AnyTransition {
+    /// Turns a tour page: the new part fades in with `entry`, the old one
+    /// fades out quickly.
+    static func tourSwap(_ entry: AnyTransition, _ animation: Animation) -> AnyTransition {
+        guard !Theme.reduceMotion else { return .opacity }
+        return .asymmetric(
+            insertion: .opacity.combined(with: entry).animation(animation),
+            removal: .opacity.animation(.easeOut(duration: 0.12))
+        )
     }
 }
 
@@ -107,11 +104,13 @@ struct MiniWidget: View {
 /// open one washed in the accent. Vertical or horizontal, like the real
 /// one on a side or on the top/bottom edge.
 struct MiniStrip: View {
-    let tabs: [ModuleTab]
+    static let tabs = OnboardingStep.allCases.compactMap(\.tab)
+
     let active: ModuleTab?
     var vertical = true
     var appeared = true
-    var namespace: Namespace.ID?
+
+    @Namespace private var selection
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: WidgetMetrics.radius, style: .continuous)
@@ -119,8 +118,8 @@ struct MiniStrip: View {
             ? AnyLayout(VStackLayout(spacing: WidgetMetrics.spacing))
             : AnyLayout(HStackLayout(spacing: WidgetMetrics.spacing))
         return layout {
-            gripDots
-            ForEach(Array(tabs.enumerated()), id: \.element) { index, tab in
+            GripDots(vertical: vertical)
+            ForEach(Array(Self.tabs.enumerated()), id: \.element) { index, tab in
                 cell(tab)
                     .scaleEffect(appeared || Theme.reduceMotion ? 1 : 0.4)
                     .opacity(appeared ? 1 : 0)
@@ -137,38 +136,17 @@ struct MiniStrip: View {
         .animation(.easeOut(duration: 0.2), value: appeared)
     }
 
-    private var gripDots: some View {
-        let dots = vertical
-            ? AnyLayout(HStackLayout(spacing: 3))
-            : AnyLayout(VStackLayout(spacing: 3))
-        return dots {
-            ForEach(0..<3, id: \.self) { _ in
-                Circle()
-                    .fill(Theme.textPrimary.opacity(0.4))
-                    .frame(width: 3, height: 3)
-            }
-        }
-        .frame(
-            width: vertical ? WidgetMetrics.cell : WidgetMetrics.gripSize,
-            height: vertical ? WidgetMetrics.gripSize : WidgetMetrics.cell
-        )
-    }
-
     private func cell(_ tab: ModuleTab) -> some View {
         let isActive = tab == active
-        let cellShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         return Image(systemName: tab.icon)
             .font(.system(size: 13, weight: .medium))
             .foregroundStyle(isActive ? Theme.accent : Theme.textSecondary)
             .frame(width: WidgetMetrics.cell, height: WidgetMetrics.cell)
             .background {
                 if isActive {
-                    if let namespace {
-                        cellShape.fill(Theme.accentWash)
-                            .matchedGeometryEffect(id: "active", in: namespace)
-                    } else {
-                        cellShape.fill(Theme.accentWash)
-                    }
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Theme.accentWash)
+                        .matchedGeometryEffect(id: "active", in: selection)
                 }
             }
     }

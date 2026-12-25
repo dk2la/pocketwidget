@@ -11,7 +11,12 @@ import OSLog
 @MainActor
 @Observable
 final class NotesStore {
-    private(set) var notes: [NoteFile] = []
+    /// Newest first.
+    private(set) var notes: [NoteFile] = [] {
+        didSet { sections = NoteSections.build(notes) }
+    }
+    /// The list's groups: root notes, then one per folder holding notes.
+    private(set) var sections: [NoteSection] = []
     private(set) var folderURL: URL
     private(set) var openNote: NoteFile?
     var editorText: String = ""
@@ -30,8 +35,6 @@ final class NotesStore {
     /// "Select" and the list read the same value.
     var selection = NoteSelection()
 
-    /// The list's groups: root notes, then one per folder holding notes.
-    var sections: [NoteSection] { NoteSections.build(notes, in: folderURL) }
     /// The folder is read and watched only after `activate()` or a folder
     /// pick: the default one lives in Documents, which macOS guards with a
     /// prompt that must not land on top of the welcome tour.
@@ -48,7 +51,10 @@ final class NotesStore {
     /// Buffer as last read from / written to disk. `editorChanged()` compares
     /// against it so programmatic loads never count as user edits.
     @ObservationIgnored private var savedText = ""
-    @ObservationIgnored private var scanInFlight = false
+    /// The walk in progress. Tests wait for it.
+    @ObservationIgnored private(set) var scanTask: Task<Void, Never>?
+    /// Another walk is due: right after the one in progress, or else when
+    /// the editor closes.
     @ObservationIgnored private var rescanRequested = false
     @ObservationIgnored private var undoSerial = 0
     /// Bumped by every change Pocket makes to the folder itself. A walk
@@ -99,18 +105,11 @@ final class NotesStore {
     func setFolder(_ url: URL) {
         // The demo folder is temporary; a choice made now would be lost.
         guard !isDemo else { return }
-        flush()
-        closeEditor()
-        isShowingTrash = false
-        pendingUndo = nil
         selection.clear()
-        folderURL = url
-        loadCollapsedGroups()
         defaults.set(url.path, forKey: Self.folderKey)
         log.info("folder -> \(url.path, privacy: .public)")
         isActive = true
-        rescan()
-        startWatcher()
+        switchFolder(to: url)
     }
 
     /// Folder chooser. The widget is a non-activating panel; `activating`
@@ -142,6 +141,7 @@ final class NotesStore {
         isDemo = true
         parkedFolderURL = folderURL
         switchFolder(to: url)
+        forgetNotes()
     }
 
     func exitDemo() {
@@ -149,23 +149,25 @@ final class NotesStore {
         isDemo = false
         self.parkedFolderURL = nil
         switchFolder(to: parkedFolderURL)
+        forgetNotes()
+    }
+
+    /// Neither side of the demo shows the other's notes, not even until
+    /// the walk is back.
+    private func forgetNotes() {
+        notes = []
+        trashedNotes = []
     }
 
     private func switchFolder(to url: URL) {
-        flush()
         closeEditor()
         isShowingTrash = false
         pendingUndo = nil
         folderURL = url
         loadCollapsedGroups()
-        notes = []
-        trashedNotes = []
+        watcher = nil
         // Back from the demo before the real folder was ever opened.
-        guard isActive || isDemo else {
-            watcher?.stop()
-            watcher = nil
-            return
-        }
+        guard isActive || isDemo else { return }
         rescan()
         startWatcher()
     }
@@ -183,11 +185,9 @@ final class NotesStore {
         }
     }
 
-    /// Replaces the FSEvents stream with one on the current folder. The old
-    /// stream stops on release. No folder yet: `ensureFolder` retries.
+    /// Starts the FSEvents stream on the current folder. No folder yet:
+    /// `ensureFolder` retries.
     private func startWatcher() {
-        watcher?.stop()
-        watcher = nil
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: folderURL.path, isDirectory: &isDirectory),
               isDirectory.boolValue
@@ -204,54 +204,29 @@ final class NotesStore {
 
     /// Kicks off a recursive walk off the main actor; the result lands in
     /// `applyScan`. Overlapping requests collapse into one follow-up walk.
-    /// Called on every FSEvents burst, including the ones our own writes
-    /// raise — `reloadOpenNoteIfChangedExternally` tells those apart by
+    /// Called on every FSEvents burst and after Pocket's own changes, which
+    /// raise none. A walk may still find our own write of the open note:
+    /// `reloadOpenNoteIfChangedExternally` tells it from an external one by
     /// mtime, which `flush` refreshes right after writing.
     func rescan() {
-        guard !scanInFlight else {
+        guard scanTask == nil else {
             rescanRequested = true
             return
         }
-        scanInFlight = true
         rescanRequested = false
         trash.adoptLegacyTrash(in: folderURL)
         let folder = folderURL
         let changes = localChanges
         let trash = trash
-        Task.detached(priority: .utility) { [weak self] in
+        scanTask = Task.detached(priority: .utility) { [weak self] in
             let scanned = Self.scanFolder(folder)
             let trashed = trash.scan(notesFolder: folder)
             await self?.applyScan(scanned, trashed: trashed, for: folder, changes: changes)
         }
     }
 
-    /// "A, B" for an error that names notes.
-    static func titles(_ titles: [String]) -> String {
-        titles.joined(separator: ", ")
-    }
-
-    /// Scans now and returns once the result is applied: what `rescan` does
-    /// on its own schedule, for callers that need the result (tests, the
-    /// trash after a batch).
-    func reload() async {
-        trash.adoptLegacyTrash(in: folderURL)
-        while true {
-            let folder = folderURL
-            let changes = localChanges
-            let trash = trash
-            let (scanned, trashed) = await Task.detached(priority: .utility) {
-                (Self.scanFolder(folder), trash.scan(notesFolder: folder))
-            }.value
-            guard folder == folderURL else { return }
-            if changes == localChanges {
-                apply(scanned, trashed: trashed)
-                return
-            }
-        }
-    }
-
     private func applyScan(_ scanned: [NoteFile], trashed: [TrashedNote], for folder: URL, changes: Int) {
-        scanInFlight = false
+        scanTask = nil
         defer {
             if rescanRequested {
                 rescan()
@@ -263,15 +238,6 @@ final class NotesStore {
             rescanRequested = true
             return
         }
-        apply(scanned, trashed: trashed)
-    }
-
-    /// Call after Pocket moved, renamed or created a file.
-    fileprivate func noteLocalChange() {
-        localChanges += 1
-    }
-
-    private func apply(_ scanned: [NoteFile], trashed: [TrashedNote]) {
         if scanned != notes {
             notes = scanned
             log.debug("scan notes=\(scanned.count, privacy: .public)")
@@ -283,14 +249,23 @@ final class NotesStore {
         purgeTrashIfDue()
     }
 
+    /// Call after Pocket moved, renamed or created a file.
+    fileprivate func noteLocalChange() {
+        localChanges += 1
+    }
+
     /// Recursive .md walk, sorted by mtime desc. Runs off the main actor.
     nonisolated private static func scanFolder(_ folder: URL) -> [NoteFile] {
-        let keys: Set<URLResourceKey> = [.contentModificationDateKey, .isDirectoryKey]
+        let keys: Set<URLResourceKey> = [.contentModificationDateKey, .isDirectoryKey, .isSymbolicLinkKey]
         guard let enumerator = FileManager.default.enumerator(
             at: folder,
             includingPropertiesForKeys: Array(keys),
             options: [.skipsHiddenFiles]
         ) else { return [] }
+        let root = NotesTrash.resolvedParts(of: folder)
+        // Resolving costs more than the rest of the walk, so it is done once
+        // per folder; only a note that is a link itself may lead elsewhere.
+        var folderPaths: [Substring: String] = [:]
         var scanned: [NoteFile] = []
         for case let url as URL in enumerator {
             let values = try? url.resourceValues(forKeys: keys)
@@ -301,10 +276,21 @@ final class NotesStore {
                 continue
             }
             guard url.pathExtension.lowercased() == "md" else { continue }
-            scanned.append(NoteFile(url: url, modifiedAt: values?.contentModificationDate ?? .distantPast))
+            let path = url.path
+            let parent = path[..<NoteFile.nameStart(in: path)]
+            let isLink = values?.isSymbolicLink == true
+            let folderPath = (isLink ? nil : folderPaths[parent]) ?? folderPath(of: url, in: root)
+            if !isLink { folderPaths[parent] = folderPath }
+            scanned.append(NoteFile(path: path, modifiedAt: values?.contentModificationDate ?? .distantPast, folder: folderPath))
         }
         scanned.sort { $0.modifiedAt > $1.modifiedAt }
         return scanned
+    }
+
+    /// `NoteFile.folder` of the note at `url`, in the notes folder whose
+    /// `NotesTrash.resolvedParts` are `root`.
+    nonisolated private static func folderPath(of url: URL, in root: [String]) -> String {
+        ((NotesTrash.relativePath(of: url, in: root) ?? "") as NSString).deletingLastPathComponent
     }
 
     private func reloadOpenNoteIfChangedExternally() {
@@ -335,8 +321,7 @@ final class NotesStore {
             try editorText.write(to: target, atomically: true, encoding: .utf8)
         } catch {
             // Keep the buffer dirty: the next flush retries the diversion.
-            lastError = error.localizedDescription
-            log.error("conflict copy failed: \(error, privacy: .public)")
+            report(error, in: "conflict copy")
             return
         }
         let conflictTitle = target.deletingPathExtension().lastPathComponent
@@ -358,14 +343,7 @@ final class NotesStore {
     }
 
     private static func read(_ url: URL) -> String {
-        if let text = try? String(contentsOf: url, encoding: .utf8) {
-            return text
-        }
-        if let data = try? Data(contentsOf: url),
-           let text = String(data: data, encoding: .isoLatin1) {
-            return text
-        }
-        return ""
+        (try? String(contentsOf: url, encoding: .utf8)) ?? (try? String(contentsOf: url, encoding: .isoLatin1)) ?? ""
     }
 
     // MARK: - Editing
@@ -384,6 +362,7 @@ final class NotesStore {
     func closeEditor() {
         flush()
         resetEditor()
+        if rescanRequested { rescan() }
     }
 
     private func resetEditor() {
@@ -413,6 +392,12 @@ final class NotesStore {
         }
     }
 
+    /// Adds text to the open note, on a line of its own.
+    func append(_ text: String) {
+        editorText += (editorText.isEmpty || editorText.hasSuffix("\n") ? "" : "\n") + text
+        editorChanged()
+    }
+
     /// Writes the buffer if dirty. Safe to over-call. Never overwrites a
     /// version that changed on disk since it was read.
     func flush() {
@@ -428,16 +413,35 @@ final class NotesStore {
             try ensureFolder()
             try editorText.write(to: note.url, atomically: true, encoding: .utf8)
             savedText = editorText
-            // Re-read the mtime now so the FSEvents-driven rescan that follows
-            // sees disk == loaded and does not treat our write as external.
+            // Re-read the mtime now so the next rescan sees disk == loaded
+            // and does not treat our write as external.
             openNoteLoadedMtime = Self.mtime(note.url)
             isDirty = false
             lastError = nil
-            rescan()
+            noteSaved(note)
         } catch {
-            lastError = error.localizedDescription
-            log.error("save failed: \(error, privacy: .public)")
+            report(error, in: "save")
         }
+    }
+
+    /// Moves the saved note up in the list by its new date. The walk waits
+    /// until the editor closes: an autosave every few seconds must not
+    /// walk the whole folder each time.
+    private func noteSaved(_ note: NoteFile) {
+        noteLocalChange()
+        rescanRequested = true
+        guard let index = notes.firstIndex(where: { $0.id == note.id }), let mtime = openNoteLoadedMtime else {
+            return rescan()
+        }
+        var updated = notes
+        updated[index].modifiedAt = mtime
+        updated.sort { $0.modifiedAt > $1.modifiedAt }
+        notes = updated
+    }
+
+    private func report(_ error: Error, in action: String) {
+        lastError = error.localizedDescription
+        log.error("\(action, privacy: .public) failed: \(error, privacy: .public)")
     }
 
     /// Renames the file when the title field is committed. The note stays
@@ -453,7 +457,7 @@ final class NotesStore {
         let target = NoteNaming.uniqueURL(title: sanitized, in: note.url.deletingLastPathComponent())
         do {
             try FileManager.default.moveItem(at: note.url, to: target)
-            let renamed = NoteFile(url: target, modifiedAt: note.modifiedAt)
+            let renamed = NoteFile(url: target, modifiedAt: note.modifiedAt, folder: note.folder)
             noteLocalChange()
             openNote = renamed
             editorTitle = renamed.title
@@ -464,47 +468,40 @@ final class NotesStore {
             log.info("renamed \(note.title, privacy: .public) -> \(renamed.title, privacy: .public)")
             rescan()
         } catch {
-            lastError = error.localizedDescription
             editorTitle = note.title
-            log.error("rename failed: \(error, privacy: .public)")
+            report(error, in: "rename")
         }
     }
 
     // MARK: - Actions
 
     func create() {
-        do {
-            try ensureFolder()
-            let url = NoteNaming.uniqueURL(title: "Untitled", in: folderURL)
-            try "".write(to: url, atomically: true, encoding: .utf8)
-            // The scan is async; open the new note right away.
-            let note = NoteFile(url: url, modifiedAt: Self.mtime(url) ?? Date())
-            noteLocalChange()
-            notes.insert(note, at: 0)
-            open(note)
-            rescan()
-            log.info("created \(url.lastPathComponent, privacy: .public)")
-        } catch {
-            lastError = error.localizedDescription
-            log.error("create failed: \(error, privacy: .public)")
-        }
+        guard let url = writeNote("", title: "Untitled", action: "create") else { return }
+        // The scan is async; open the new note right away.
+        let note = NoteFile(url: url, modifiedAt: Self.mtime(url) ?? Date(), folder: "")
+        notes.insert(note, at: 0)
+        open(note)
     }
 
     func quickCapture(_ text: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        _ = writeNote(trimmed + "\n", title: NoteNaming.captureName(from: trimmed), action: "capture")
+    }
+
+    /// Writes a new note to the root of the folder; nil when it could not.
+    private func writeNote(_ text: String, title: String, action: String) -> URL? {
         do {
             try ensureFolder()
-            let url = NoteNaming.uniqueURL(
-                title: NoteNaming.captureName(from: trimmed),
-                in: folderURL
-            )
-            try (trimmed + "\n").write(to: url, atomically: true, encoding: .utf8)
+            let url = NoteNaming.uniqueURL(title: title, in: folderURL)
+            try text.write(to: url, atomically: true, encoding: .utf8)
+            noteLocalChange()
             rescan()
-            log.info("captured \(url.lastPathComponent, privacy: .public)")
+            log.info("\(action, privacy: .public)d \(url.lastPathComponent, privacy: .public)")
+            return url
         } catch {
-            lastError = error.localizedDescription
-            log.error("capture failed: \(error, privacy: .public)")
+            report(error, in: action)
+            return nil
         }
     }
 
@@ -520,7 +517,7 @@ final class NotesStore {
         var failed: [NoteFile] = []
         for note in batch {
             do {
-                let target = try trash.moveIn(note.url)
+                let target = try NotesTrash.move(note.url, to: trash.location(for: note.url))
                 moves.append(NotesUndo.Move(from: note.url, to: target))
             } catch {
                 failed.append(note)
@@ -529,11 +526,11 @@ final class NotesStore {
         }
         if !moves.isEmpty {
             let gone = Set(moves.map(\.from.path))
-            if let open = openNote, gone.contains(open.url.path) {
+            if let open = openNote, gone.contains(open.id) {
                 saveTask?.cancel()
                 resetEditor()
             }
-            notes.removeAll { gone.contains($0.url.path) }
+            notes.removeAll { gone.contains($0.id) }
             offerUndo(.trashed, moves: moves)
             lastError = nil
             refreshTrash()
@@ -541,7 +538,7 @@ final class NotesStore {
             log.info("trashed \(moves.count, privacy: .public) note(s)")
         }
         if !failed.isEmpty {
-            lastError = L10n.f(.notesDeleteFailed, Self.titles(failed.map(\.title)))
+            lastError = L10n.f(.notesDeleteFailed, failed.map(\.title).joined(separator: ", "))
         }
     }
 
@@ -553,9 +550,7 @@ final class NotesStore {
     /// pending title rename and the body autosave. A rename changes the
     /// note's id (its path), so a note captured before the commit is stale.
     func deleteOpenNote() {
-        guard openNote != nil else { return }
         commitTitle()
-        flush()
         guard let note = openNote else { return }
         delete([note])
     }
@@ -597,7 +592,7 @@ extension NotesStore {
             }
         }
         if let created = step.createdFolder {
-            NotesTrash.removeIfEmpty(created)
+            NotesTrash.removeEmptyFolders(at: created)
         }
         trash.pruneEmptyFolders()
         lastError = failures == 0 ? nil : L10n.t(.notesUndoFailed)
@@ -617,7 +612,7 @@ extension NotesStore {
         // The toast's step may point at this very file: it is moving on.
         pendingUndo = nil
         do {
-            try trash.restore(item)
+            try NotesTrash.move(item.url, to: item.origin)
             lastError = nil
         } catch {
             lastError = L10n.f(.notesRestoreFailed, item.title)
@@ -636,7 +631,7 @@ extension NotesStore {
     func emptyTrash() {
         pendingUndo = nil
         let failed = sendToSystemTrash(trashedNotes)
-        lastError = failed.isEmpty ? nil : L10n.f(.notesSystemTrashFailed, Self.titles(failed.map(\.title)))
+        lastError = failed.isEmpty ? nil : L10n.f(.notesSystemTrashFailed, failed.map(\.title).joined(separator: ", "))
         afterTrashChange()
     }
 
@@ -688,9 +683,11 @@ extension NotesStore {
 
     /// The open note was moved: the editor stays on it at its new path.
     fileprivate func followOpenNote(from old: URL, to new: URL) {
-        guard let open = openNote, open.url.path == old.path else { return }
-        openNote = NoteFile(url: new, modifiedAt: open.modifiedAt)
-        editorTitle = openNote?.title ?? editorTitle
+        guard let open = openNote, open.id == old.path else { return }
+        let folder = Self.folderPath(of: new, in: NotesTrash.resolvedParts(of: folderURL))
+        let moved = NoteFile(url: new, modifiedAt: open.modifiedAt, folder: folder)
+        openNote = moved
+        editorTitle = moved.title
     }
 }
 
@@ -703,9 +700,7 @@ extension NotesStore {
 
     /// Remembered per notes folder, so another folder keeps its own layout.
     func toggleCollapsed(_ path: String) {
-        if collapsedGroups.contains(path) {
-            collapsedGroups.remove(path)
-        } else {
+        if collapsedGroups.remove(path) == nil {
             collapsedGroups.insert(path)
         }
         defaults.set(collapsedGroups.sorted(), forKey: collapsedKey)
@@ -726,19 +721,18 @@ extension NotesStore {
         do {
             try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
         } catch {
-            lastError = error.localizedDescription
-            log.error("group folder failed: \(error, privacy: .public)")
-            return
+            return report(error, in: "group folder")
         }
         var moves: [NotesUndo.Move] = []
         var failed: [NoteFile] = []
+        var regrouped = notes
         for note in batch {
             do {
                 let moved = try NotesTrash.move(note.url, to: target.appendingPathComponent(note.url.lastPathComponent))
                 moves.append(NotesUndo.Move(from: note.url, to: moved))
                 followOpenNote(from: note.url, to: moved)
-                if let index = notes.firstIndex(where: { $0.id == note.id }) {
-                    notes[index] = NoteFile(url: moved, modifiedAt: note.modifiedAt)
+                if let index = regrouped.firstIndex(where: { $0.id == note.id }) {
+                    regrouped[index] = NoteFile(url: moved, modifiedAt: note.modifiedAt, folder: target.lastPathComponent)
                 }
             } catch {
                 failed.append(note)
@@ -746,8 +740,9 @@ extension NotesStore {
             }
         }
         if moves.isEmpty {
-            NotesTrash.removeIfEmpty(target)
+            NotesTrash.removeEmptyFolders(at: target)
         } else {
+            notes = regrouped
             noteLocalChange()
             offerUndo(.grouped, moves: moves, createdFolder: target)
             rescan()
@@ -757,7 +752,7 @@ extension NotesStore {
 
     private var collapsedKey: String { "notes.collapsed." + folderURL.standardizedFileURL.path }
 
-    fileprivate func loadCollapsedGroups() {
+    private func loadCollapsedGroups() {
         collapsedGroups = Set(defaults.stringArray(forKey: collapsedKey) ?? [])
     }
 }

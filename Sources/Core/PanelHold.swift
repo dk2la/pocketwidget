@@ -1,13 +1,11 @@
-import AppKit
+import SwiftUI
 
 /// Keeps the open panel from closing by itself while something of ours
 /// lives outside it — a file picker, a system dialog. The cursor leaving
 /// and clicks elsewhere are ignored for as long as a hold is active; the
 /// close button, the tab buttons and the hotkeys still work.
 ///
-/// Wrap the outside work in `during`, or pair `begin()` with `end()`:
-///
-///     let urls = await PanelHold.shared.during { await picker.begin() }
+/// Pair `begin()` with `end()`.
 ///
 /// A *yield* is a hold that also drops Pocket's panels below other windows:
 /// use it whenever Pocket raises a window that must show on top — our own
@@ -37,6 +35,9 @@ final class PanelHold {
     }
 
     private var ledger = HoldLedger()
+    /// Holds and yields begun so far: tells a watcher that one came and
+    /// went between two looks.
+    private(set) var count = 0
     private var expiryTask: Task<Void, Never>?
 
     var isHeld: Bool { ledger.isHeld }
@@ -51,6 +52,7 @@ final class PanelHold {
     }
 
     func begin() {
+        count += 1
         ledger.beginKeepOpen()
     }
 
@@ -58,14 +60,9 @@ final class PanelHold {
         ledger.endKeepOpen()
     }
 
-    func during<T>(_ work: @MainActor () async -> T) async -> T {
-        begin()
-        defer { end() }
-        return await work()
-    }
-
     func beginYield(timeout: Duration = PanelHold.defaultYieldTimeout) -> Yield {
-        Yield(id: update { $0.beginYield(now: .now, timeout: timeout) })
+        count += 1
+        return Yield(id: update { $0.beginYield(now: .now, timeout: timeout) })
     }
 
     func end(_ yield: Yield) {
@@ -152,5 +149,33 @@ struct HoldLedger {
         let before = yieldDeadlines.count
         yieldDeadlines = yieldDeadlines.filter { $0.value > now }
         return yieldDeadlines.count != before
+    }
+}
+
+extension View {
+    /// Keeps the open panel from closing by itself while `active`, for as
+    /// long as this view is on screen.
+    func holdsPanel(while active: Bool) -> some View {
+        modifier(PanelHolder(active: active))
+    }
+}
+
+private struct PanelHolder: ViewModifier {
+    let active: Bool
+    /// Begin and end must pair up even when the view goes away in the same
+    /// update that ends `active`.
+    @State private var isHolding = false
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { hold(active) }
+            .onChange(of: active) { _, active in hold(active) }
+            .onDisappear { hold(false) }
+    }
+
+    private func hold(_ hold: Bool) {
+        guard hold != isHolding else { return }
+        isHolding = hold
+        if hold { PanelHold.shared.begin() } else { PanelHold.shared.end() }
     }
 }

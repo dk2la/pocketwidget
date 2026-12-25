@@ -12,92 +12,37 @@ import SwiftUI
 /// source switcher apply here too.
 struct WeekGridView: View {
     var service: CalendarService
-    /// Called with the start of the tapped empty hour slot (the module
-    /// opens the new-event form there). Nil leaves empty slots inert.
-    var onSlotTap: ((Date) -> Void)?
+    let now: Date
 
-    @State private var now = Date()
-    @State private var nowTimer: CalendarRefreshTimer?
     @State private var swipe = WeekGridSwipe()
 
     private var calendar: Calendar { service.calendar }
 
-    static let hourHeight: CGFloat = 44
-    static let labelWidth: CGFloat = 38
+    private static let hourHeight: CGFloat = 44
+    private static let labelWidth: CGFloat = 38
     private static let columnGap: CGFloat = 2
 
     var body: some View {
         GeometryReader { geometry in
             let columns = WeekGridLayout.Columns(width: geometry.size.width)
             let days = WeekGridLayout.shownDays(around: service.selectedDay, columns: columns, calendar: calendar)
-            let layout = WeekGridLayout(events: events(on: days), days: days, calendar: calendar, now: now)
+            // A multi-day event is listed under every day it covers.
+            let events = WeekGridLayout.uniqueEvents(days.map(service.shownEvents(forDay:)))
+            let layout = WeekGridLayout(events: events, days: days, calendar: calendar, now: now)
             let columnWidth = max(0, (geometry.size.width - Self.labelWidth) / CGFloat(max(days.count, 1)))
             VStack(alignment: .leading, spacing: 8) {
-                navigation(columns: columns, days: days)
+                CalendarRangeBar(service: service, columns: columns, showsHelp: true)
                 columnHeads(layout, columnWidth: columnWidth)
                 if layout.days.contains(where: { !$0.allDay.isEmpty }) {
                     allDayStrip(layout, columnWidth: columnWidth)
                 }
                 hours(layout, columnWidth: columnWidth)
             }
-            .onAppear { swipe.columns = columns }
-            .onChange(of: columns) { _, new in swipe.columns = new }
+            .onChange(of: columns, initial: true) { swipe.columns = columns }
         }
         .onHover { swipe.isHovering = $0 }
-        .onAppear(perform: start)
-        .onDisappear(perform: stop)
-    }
-
-    /// The loaded events of `days`, once each — a multi-day event is
-    /// listed under every day it covers.
-    private func events(on days: [Date]) -> [CalendarEvent] {
-        WeekGridLayout.uniqueEvents(days.map { service.shownEvents(forDay: $0) })
-    }
-
-    // MARK: Navigation
-
-    private func navigation(columns: WeekGridLayout.Columns, days: [Date]) -> some View {
-        HStack(spacing: 2) {
-            Button {
-                service.goToToday()
-            } label: {
-                Text(title(of: days))
-                    .font(Theme.bodyFont)
-                    .fontWeight(.medium)
-                    .monospacedDigit()
-                    .foregroundStyle(Theme.textSecondary)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(PressableStyle())
-            .help(L10n.t(.weekGridBackToToday))
-            Spacer(minLength: 0)
-            HeaderIconButton(
-                "chevron.left",
-                help: L10n.t(columns == .week ? .weekGridPreviousWeek : .weekGridPreviousDay)
-            ) { step(-1, columns: columns) }
-            HeaderIconButton(
-                "chevron.right",
-                help: L10n.t(columns == .week ? .weekGridNextWeek : .weekGridNextDay)
-            ) { step(1, columns: columns) }
-        }
-        .padding(.leading, 4)
-    }
-
-    private func step(_ steps: Int, columns: WeekGridLayout.Columns) {
-        Self.step(service, by: steps, columns: columns)
-    }
-
-    /// Moves the selected day by `steps` times the column count.
-    private static func step(_ service: CalendarService, by steps: Int, columns: WeekGridLayout.Columns) {
-        let day = WeekGridLayout.step(from: service.selectedDay, by: steps, columns: columns, calendar: service.calendar)
-        service.select(day: day)
-    }
-
-    /// "2 – 8 Mar" for a week, "Tue 3 Mar" for a day.
-    private func title(of days: [Date]) -> String {
-        guard let first = days.first, let last = days.last else { return "" }
-        if days.count == 1 { return Self.dayFormatter.string(from: first) }
-        return "\(Self.rangeFormatter.string(from: first)) – \(Self.rangeFormatter.string(from: last))"
+        .onAppear { swipe.install(onStep: service.step) }
+        .onDisappear(perform: swipe.remove)
     }
 
     // MARK: Heads and all-day strip
@@ -110,7 +55,7 @@ struct WeekGridView: View {
                 let isToday = calendar.isDate(day.date, inSameDayAs: now)
                 let isPast = day.date < calendar.startOfDay(for: now)
                 VStack(spacing: 3) {
-                    Text(Self.weekdayFormatter.string(from: day.date))
+                    Text(CalendarService.weekdayFormatter.string(from: day.date))
                         .font(Theme.captionFont)
                         .fontWeight(.medium)
                         .lineLimit(1)
@@ -195,7 +140,7 @@ struct WeekGridView: View {
     private var hourLabels: some View {
         VStack(spacing: 0) {
             ForEach(0..<24, id: \.self) { hour in
-                Text(hour == 0 ? "" : Self.hourLabel(hour))
+                Text(Self.hourTexts[hour])
                     .font(Theme.captionFont)
                     .monospacedDigit()
                     .lineLimit(1)
@@ -222,6 +167,18 @@ struct WeekGridView: View {
         .padding(.leading, Self.labelWidth)
     }
 
+    /// "8 AM" where the locale reads a 12-hour clock, "08:00" elsewhere;
+    /// none at the top edge.
+    private static let hourTexts: [String] = {
+        let clock = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .current) ?? ""
+        let formatter = clock.contains("a") ? DateFormatter(template: "j") : DateFormatter(format: "HH:mm")
+        return (0..<24).map { hour in
+            // 1 January has no clock change, so every hour exists.
+            let date = Calendar.current.date(from: DateComponents(year: 2026, month: 1, day: 1, hour: hour)) ?? Date()
+            return hour == 0 ? "" : formatter.string(from: date)
+        }
+    }()
+
     /// One day: the tappable slot area, its blocks, and the now line when
     /// it is today.
     private func dayColumn(_ day: WeekGridLayout.Day, width: CGFloat) -> some View {
@@ -240,20 +197,19 @@ struct WeekGridView: View {
         }
     }
 
-    /// Empty grid under the blocks. A tap reports the whole hour under the
-    /// pointer through `onSlotTap`, when there is one.
+    /// Empty grid under the blocks. A tap opens the new-event form at the
+    /// hour under the pointer, where an event can be saved at all.
     @ViewBuilder
     private func slotArea(_ day: WeekGridLayout.Day) -> some View {
-        if let onSlotTap {
+        if service.writableCalendars.isEmpty {
+            Color.clear
+        } else {
             Color.clear
                 .contentShape(Rectangle())
                 .onTapGesture { location in
                     let hour = min(23, max(0, Int(location.y / Self.hourHeight)))
-                    let start = calendar.date(byAdding: .hour, value: hour, to: day.date) ?? day.date
-                    onSlotTap(start)
+                    service.startCreating(at: calendar.date(byAdding: .hour, value: hour, to: day.date) ?? day.date)
                 }
-        } else {
-            Color.clear
         }
     }
 
@@ -310,47 +266,6 @@ struct WeekGridView: View {
         .frame(width: width + 3)
         .offset(x: -3, y: y(of: now, in: day) - 3.5)
         .allowsHitTesting(false)
-    }
-
-    // MARK: Clock and swipe
-
-    /// The now line moves on the calendar refresh timer, once a minute;
-    /// the swipe monitor lives while the grid is on screen.
-    private func start() {
-        now = Date()
-        let clock = $now
-        let timer = CalendarRefreshTimer(interval: .seconds(60)) { clock.wrappedValue = Date() }
-        timer.start()
-        nowTimer = timer
-        let service = service
-        swipe.install { steps, columns in
-            Self.step(service, by: steps, columns: columns)
-        }
-    }
-
-    private func stop() {
-        nowTimer?.stop()
-        nowTimer = nil
-        swipe.remove()
-    }
-
-    // MARK: Formatters
-
-    // In the system's locale, like the week strip of the other modes.
-    private static let dayFormatter = DateFormatter(template: "EEE d MMM")
-    private static let rangeFormatter = DateFormatter(template: "d MMM")
-    private static let weekdayFormatter = DateFormatter(template: "EEE")
-
-    /// "8 AM" where the locale reads a 12-hour clock, "08:00" elsewhere.
-    private static let hourFormatter: DateFormatter = {
-        let hour = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .current) ?? ""
-        return hour.contains("a") ? DateFormatter(template: "j") : DateFormatter(format: "HH:mm")
-    }()
-
-    private static func hourLabel(_ hour: Int) -> String {
-        // 1 January has no clock change, so every hour exists.
-        let date = Calendar.current.date(from: DateComponents(year: 2026, month: 1, day: 1, hour: hour)) ?? Date()
-        return hourFormatter.string(from: date)
     }
 }
 

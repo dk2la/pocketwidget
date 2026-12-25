@@ -432,6 +432,14 @@ final class NotesStoreTests: XCTestCase {
     }
 }
 
+extension NotesStore {
+    /// Scans now and returns once the result is applied.
+    func reload() async {
+        rescan()
+        while let scanTask { await scanTask.value }
+    }
+}
+
 /// Records what would go to the macOS Trash and removes it from disk, or
 /// fails on demand.
 final class FakeSystemTrash: SystemTrash, @unchecked Sendable {

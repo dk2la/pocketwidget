@@ -2,11 +2,11 @@ import AppKit
 import SwiftUI
 
 /// "Calendar" tab. Agenda-first: list mode is the coming week with the next
-/// meeting on top; the month grid stays one toggle away. Clicking an event
+/// meeting on top; the week modes stay one toggle away. Clicking an event
 /// opens its detail card in place; "+" and Edit open the event form. With
-/// nothing to show, or on `openAddCalendar()`, the "Add calendar" page. Mode
-/// switching, the visibility picker and back navigation live in the shared
-/// panel header.
+/// nothing to show (no access, or no calendars), or on `openAddCalendar()`,
+/// the "Add calendar" page. Mode switching, the visibility picker and back
+/// navigation live in the shared panel header.
 struct CalendarModuleView: View {
     var service: CalendarService
 
@@ -19,52 +19,33 @@ struct CalendarModuleView: View {
 
     @ViewBuilder
     private var content: some View {
-        // The empty module (no access, or no calendars) is the "Add
-        // calendar" page too.
         if service.showsAddCalendar {
             AddCalendarPage(service: service)
+        } else if service.isCreating || service.editingEvent != nil {
+            // Distinct identity per form so a fresh draft is built when
+            // switching between creating and editing.
+            EventEditorView(service: service, editing: service.editingEvent)
+                .id(service.editingEvent?.id ?? "new")
+        } else if let event = service.selectedEvent {
+            EventDetailView(service: service, event: event)
+                .transition(.opacity)
+        } else if service.showingPicker {
+            CalendarPickerView(service: service)
         } else {
-            screens
-        }
-    }
-
-    @ViewBuilder
-    private var screens: some View {
-        switch service.access {
-        case .granted:
-            if service.isCreating || service.editingEvent != nil {
-                // Distinct identity per form so a fresh draft is built when
-                // switching between creating and editing.
-                EventEditorView(service: service, editing: service.editingEvent)
-                    .id(service.editingEvent?.id ?? "new")
-            } else if let event = service.selectedEvent {
-                EventDetailView(service: service, event: event)
-                    .transition(.opacity)
-            } else if service.showingPicker {
-                CalendarPickerView(service: service)
-            } else {
-                browser
+            // Countdowns, passed events and the grid's "now" line change
+            // with the minute.
+            TimelineView(.everyMinute) { context in
+                browser(now: max(context.date, Date()))
             }
-        case .denied, .unknown:
-            AddCalendarPage(service: service)
         }
     }
 
-    /// The agenda: the week strip with one day, or the rolling list.
     @ViewBuilder
-    private var browser: some View {
+    private func browser(now: Date) -> some View {
         switch service.displayMode {
-        case .week:
-            WeekView(service: service)
-        case .listOnly:
-            AgendaListView(service: service)
-        case .weekHours:
-            // An empty slot opens the new-event form at that hour, where
-            // an event can be saved at all.
-            WeekGridView(
-                service: service,
-                onSlotTap: service.writableCalendars.isEmpty ? nil : { service.startCreating(at: $0) }
-            )
+        case .week: WeekView(service: service, now: now)
+        case .listOnly: AgendaListView(service: service, now: now)
+        case .weekHours: WeekGridView(service: service, now: now)
         }
     }
 }

@@ -7,7 +7,7 @@ final class ProcessLoadTests: XCTestCase {
         ProcessSnapshot(
             takenAt: UInt64(seconds * 1e9),
             processes: entries.map {
-                ProcessSnapshot.Entry(pid: $0.0, name: "p\($0.0)", cpuTime: UInt64($0.1 * 1e9), resident: $0.2)
+                ProcessSnapshot.Entry(pid: $0.0, cpuTime: UInt64($0.1 * 1e9), resident: $0.2)
             }
         )
     }
@@ -17,7 +17,7 @@ final class ProcessLoadTests: XCTestCase {
     func testCPUIsTimeDeltaOverWallTime() {
         let old = snapshot(at: 10, [(1, 5, 0), (2, 1, 0)])
         let new = snapshot(at: 12, [(1, 6, 100), (2, 4, 200)])
-        let loads = ProcessLoad.loads(previous: old, current: new)
+        let loads = ProcessLoad.heaviest(ProcessLoad.loads(previous: old, current: new), count: 5) { "p\($0)" }
         let byPid = Dictionary(uniqueKeysWithValues: loads.map { ($0.pid, $0) })
         XCTAssertEqual(byPid[1]?.cpu ?? -1, 0.5, accuracy: 1e-9)
         // More than one core: 3 s of CPU in 2 s of wall time.
@@ -85,6 +85,15 @@ final class ProcessLoadTests: XCTestCase {
         XCTAssertEqual(ProcessLoad.top(loads, by: .cpu, count: 3).map(\.pid), [4, 2, 9])
         let same = [load(5, cpu: 0.2, mem: 1), load(3, cpu: 0.2, mem: 1)]
         XCTAssertEqual(ProcessLoad.top(same, by: .memory, count: 2).map(\.pid), [3, 5])
+    }
+
+    func testHeaviestCoversBothRankingsOnce() {
+        let loads = [load(1, cpu: 0.1, mem: 900), load(2, cpu: 0.9, mem: 10), load(3, cpu: 0, mem: 5), load(4, cpu: 0.8, mem: 950)]
+        let heaviest = ProcessLoad.heaviest(loads, count: 2) { "p\($0)" }
+        XCTAssertEqual(heaviest.map(\.pid), [2, 4, 1])
+        for key in [ProcessSortKey.cpu, .memory] {
+            XCTAssertEqual(ProcessLoad.top(heaviest, by: key, count: 2), ProcessLoad.top(loads, by: key, count: 2))
+        }
     }
 
     func testTopHandlesShortAndEmptyLists() {

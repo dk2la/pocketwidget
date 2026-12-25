@@ -94,22 +94,21 @@ final class WindowLayoutService {
 
     /// Tiles the main window of each app (by bundle id, in order) with the
     /// layout's system commands. macOS tiles a window on the display it is
-    /// on; `screen` (default: the screen with the key window) only matters
-    /// for the fallback frames of apps without the tiling menu.
+    /// on; `screen` only matters for the fallback frames of apps without the
+    /// tiling menu.
     /// Apps that are not running or never show a window are skipped, and the
     /// next app takes the next tile — a playbook whose second app failed to
     /// launch should not leave a hole in the middle of the screen. With more
     /// apps than tiles the extras stack on the last tile.
-    func arrange(bundleIDs: [String], layout: WindowLayout, on screen: NSScreen? = nil) async {
+    func arrange(bundleIDs: [String], layout: WindowLayout, on screen: NSScreen?) async {
         let trusted = Self.isTrusted
         log.info("arrange layout=\(layout.rawValue, privacy: .public) apps=\(bundleIDs.count, privacy: .public) trusted=\(trusted, privacy: .public)")
         guard trusted else {
             log.notice("accessibility not granted — skipping layout")
             return
         }
-        guard layout != .none, let screen = screen ?? NSScreen.main else { return }
         let tiles = layout.tiles
-        guard !tiles.isEmpty else { return }
+        guard let screen, !tiles.isEmpty else { return }
 
         var slot = 0
         for bundleID in bundleIDs {
@@ -156,16 +155,16 @@ final class WindowLayoutService {
             return false
         }
 
-        if Self.bool(window, kAXMinimizedAttribute) == true {
+        if window.bool(kAXMinimizedAttribute) == true {
             log.info("\(bundleID, privacy: .public): un-minimizing")
-            Self.set(window, kAXMinimizedAttribute, false as CFBoolean)
+            window.set(kAXMinimizedAttribute, false as CFBoolean)
             try? await Task.sleep(for: .milliseconds(300))
         }
         // No public constant for this one; "AXFullScreen" is what the
         // Accessibility Inspector shows and what every window manager uses.
-        if Self.bool(window, "AXFullScreen") == true {
+        if window.bool("AXFullScreen") == true {
             log.info("\(bundleID, privacy: .public): leaving fullscreen")
-            Self.set(window, "AXFullScreen", false as CFBoolean)
+            window.set("AXFullScreen", false as CFBoolean)
             try? await Task.sleep(for: .milliseconds(600))
         }
 
@@ -195,11 +194,11 @@ final class WindowLayoutService {
         for _ in 0..<Self.activationAttempts where !app.isActive {
             try? await Task.sleep(for: Self.activationInterval)
         }
-        Self.set(window, kAXMainAttribute, true as CFBoolean)
+        window.set(kAXMainAttribute, true as CFBoolean)
         AXUIElementPerformAction(window, kAXRaiseAction as CFString)
 
         guard let item = Self.menuItem(tile.rawValue, in: appElement),
-              Self.bool(item, kAXEnabledAttribute) != false,
+              item.bool(kAXEnabledAttribute) != false,
               AXUIElementPerformAction(item, kAXPressAction as CFString) == .success
         else { return false }
         // Let the tiling animation land before the next app takes focus.
@@ -212,11 +211,9 @@ final class WindowLayoutService {
     /// localized title. Walking every menu of a large app costs hundreds of
     /// IPC round trips.
     private static func menuItem(_ identifier: String, in app: AXUIElement) -> AXUIElement? {
-        guard let bar = copy(app, kAXMenuBarAttribute), CFGetTypeID(bar) == AXUIElementGetTypeID() else { return nil }
         // The Window menu sits next to Help, so search from the right.
-        // swiftlint:disable:next force_cast
-        for barItem in children(of: bar as! AXUIElement).reversed() {
-            for menu in children(of: barItem) where isWindowMenu(menu) {
+        for barItem in app.element(kAXMenuBarAttribute)?.children.reversed() ?? [] {
+            for menu in barItem.children where isWindowMenu(menu) {
                 return find(identifier, in: menu, depth: 1)
             }
         }
@@ -225,18 +222,18 @@ final class WindowLayoutService {
 
     /// Fill and Minimize sit at the top level of the Window menu.
     private static func isWindowMenu(_ menu: AXUIElement) -> Bool {
-        children(of: menu).contains { item in
-            guard let identifier = copy(item, kAXIdentifierAttribute) as? String else { return false }
+        menu.children.contains { item in
+            let identifier = item.value(kAXIdentifierAttribute) as? String
             return identifier == WindowTile.fill.rawValue || identifier == "performMiniaturize:"
         }
     }
 
     /// Depth-first through `depth` levels of submenus (Move & Resize).
     private static func find(_ identifier: String, in menu: AXUIElement, depth: Int) -> AXUIElement? {
-        for item in children(of: menu) {
-            if copy(item, kAXIdentifierAttribute) as? String == identifier { return item }
+        for item in menu.children {
+            if item.value(kAXIdentifierAttribute) as? String == identifier { return item }
             guard depth > 0 else { continue }
-            for submenu in children(of: item) {
+            for submenu in item.children {
                 if let found = find(identifier, in: submenu, depth: depth - 1) { return found }
             }
         }
@@ -260,19 +257,9 @@ final class WindowLayoutService {
     /// the first regular window in the app's list. Panels, sheets and
     /// floating palettes report other subroles and are left alone.
     private static func standardWindow(of app: AXUIElement) -> AXUIElement? {
-        var candidates: [AXUIElement] = []
-        for attribute in [kAXFocusedWindowAttribute, kAXMainWindowAttribute] {
-            if let window = copy(app, attribute), CFGetTypeID(window) == AXUIElementGetTypeID() {
-                // swiftlint:disable:next force_cast
-                candidates.append(window as! AXUIElement)
-            }
-        }
-        if let windows = copy(app, kAXWindowsAttribute) as? [AXUIElement] {
-            candidates.append(contentsOf: windows)
-        }
-        return candidates.first { window in
-            (copy(window, kAXSubroleAttribute) as? String) == kAXStandardWindowSubrole
-        }
+        let named = [kAXFocusedWindowAttribute, kAXMainWindowAttribute].compactMap(app.element)
+        let windows = app.value(kAXWindowsAttribute) as? [AXUIElement] ?? []
+        return (named + windows).first { $0.value(kAXSubroleAttribute) as? String == kAXStandardWindowSubrole }
     }
 
     /// Position, then size, then position again: some apps clamp the size to
@@ -283,47 +270,49 @@ final class WindowLayoutService {
         var size = frame.size
         guard let position = AXValueCreate(.cgPoint, &origin),
               let dimensions = AXValueCreate(.cgSize, &size) else { return }
-        set(window, kAXPositionAttribute, position)
-        set(window, kAXSizeAttribute, dimensions)
-        set(window, kAXPositionAttribute, position)
+        window.set(kAXPositionAttribute, position)
+        window.set(kAXSizeAttribute, dimensions)
+        window.set(kAXPositionAttribute, position)
     }
 
     private static func frame(of window: AXUIElement) -> CGRect {
         var origin = CGPoint.zero
         var size = CGSize.zero
-        if let value = copy(window, kAXPositionAttribute), CFGetTypeID(value) == AXValueGetTypeID() {
+        if let value = window.value(kAXPositionAttribute), CFGetTypeID(value) == AXValueGetTypeID() {
             // swiftlint:disable:next force_cast
             AXValueGetValue(value as! AXValue, .cgPoint, &origin)
         }
-        if let value = copy(window, kAXSizeAttribute), CFGetTypeID(value) == AXValueGetTypeID() {
+        if let value = window.value(kAXSizeAttribute), CFGetTypeID(value) == AXValueGetTypeID() {
             // swiftlint:disable:next force_cast
             AXValueGetValue(value as! AXValue, .cgSize, &size)
         }
         return CGRect(origin: origin, size: size)
     }
 
-    // MARK: - AX plumbing
+    private static func describe(_ rect: CGRect) -> String {
+        "(\(Int(rect.minX)),\(Int(rect.minY)) \(Int(rect.width))x\(Int(rect.height)))"
+    }
+}
 
-    private static func copy(_ element: AXUIElement, _ attribute: String) -> CFTypeRef? {
+/// Accessibility reads and writes: one IPC round trip to the app each.
+extension AXUIElement {
+    func value(_ attribute: String) -> CFTypeRef? {
         var value: CFTypeRef?
-        let error = AXUIElementCopyAttributeValue(element, attribute as CFString, &value)
+        let error = AXUIElementCopyAttributeValue(self, attribute as CFString, &value)
         return error == .success ? value : nil
     }
 
-    private static func children(of element: AXUIElement) -> [AXUIElement] {
-        copy(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
+    func element(_ attribute: String) -> AXUIElement? {
+        guard let value = value(attribute), CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        // swiftlint:disable:next force_cast
+        return (value as! AXUIElement)
     }
 
-    private static func bool(_ element: AXUIElement, _ attribute: String) -> Bool? {
-        copy(element, attribute) as? Bool
-    }
+    var children: [AXUIElement] { value(kAXChildrenAttribute) as? [AXUIElement] ?? [] }
 
-    @discardableResult
-    private static func set(_ element: AXUIElement, _ attribute: String, _ value: CFTypeRef) -> AXError {
-        AXUIElementSetAttributeValue(element, attribute as CFString, value)
-    }
+    func bool(_ attribute: String) -> Bool? { value(attribute) as? Bool }
 
-    private static func describe(_ rect: CGRect) -> String {
-        "(\(Int(rect.minX)),\(Int(rect.minY)) \(Int(rect.width))x\(Int(rect.height)))"
+    func set(_ attribute: String, _ value: CFTypeRef) {
+        AXUIElementSetAttributeValue(self, attribute as CFString, value)
     }
 }

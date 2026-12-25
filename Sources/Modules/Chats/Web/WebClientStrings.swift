@@ -64,21 +64,6 @@ enum WebClientStrings {
         ], messenger.title)
     }
 
-    static var tryAgain: String {
-        ChatsL10n.pick([
-            "Try again",
-            "Повторить",
-            "Réessayer",
-            "Reintentar",
-            "重试",
-            "Tentar novamente",
-            "Erneut versuchen",
-            "Riprova",
-            "再試行",
-            "다시 시도"
-        ])
-    }
-
     /// Slack only: Google may refuse to sign in inside an embedded page.
     static var slackSignInHint: String {
         ChatsL10n.pick([

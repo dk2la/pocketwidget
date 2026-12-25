@@ -1,9 +1,9 @@
 import SwiftUI
 
 /// "Add file…" — what Shelf ends in: the last row of the files'
-/// `GroupedCard`, or, with `isBar`, the bar pinned under the empty screen like in every other
-/// empty module. Opens the file picker; `onAdded` runs once new files are
-/// on the shelf.
+/// `GroupedCard`, or, with `isBar`, the bar pinned under the empty screen
+/// like in every other empty module. Opens the file picker; `onAdded` runs
+/// once new files are on the shelf.
 struct ShelfAddFileRow: View {
     var shelf: ShelfStore
     var isBar = false
@@ -14,13 +14,9 @@ struct ShelfAddFileRow: View {
 
     var body: some View {
         if isBar {
-            EmptyActionBar(label: L10n.t(.shelfAdd)) {
-                pick()
-            }
+            EmptyActionBar(label: L10n.t(.shelfAdd), action: pick)
         } else {
-            AddRow(label: L10n.t(.shelfAdd)) {
-                pick()
-            }
+            AddRow(label: L10n.t(.shelfAdd), action: pick)
         }
     }
 

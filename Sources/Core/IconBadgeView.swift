@@ -37,32 +37,19 @@ struct IconBadgeView: View {
 /// Three tiny equalizer bars that bob while music plays. Reduce Motion
 /// keeps them still at staggered heights.
 private struct LiveBars: View {
-    private let phases: [Double] = [0, 1.9, 3.7]
+    private static let samples = 24
+    private static let period = 2 * Double.pi / 7
+    private static let waves: [[CGFloat]] = [0, 1.9, 3.7].map { phase in
+        (0..<samples).map { 4 + 2 * sin(2 * .pi * Double($0) / Double(samples) + phase) }
+    }
 
     var body: some View {
-        if Theme.reduceMotion {
-            bars(at: nil)
-        } else {
-            TimelineView(.animation(minimumInterval: 1.0 / 30)) { context in
-                bars(at: context.date.timeIntervalSinceReferenceDate)
-            }
-        }
-    }
-
-    private func bars(at time: Double?) -> some View {
-        HStack(alignment: .bottom, spacing: 1.5) {
-            ForEach(phases.indices, id: \.self) { index in
-                Capsule()
-                    .fill(Theme.accent)
-                    .frame(width: 2, height: height(index: index, time: time))
-            }
-        }
-        .frame(height: 6, alignment: .bottom)
-    }
-
-    private func height(index: Int, time: Double?) -> CGFloat {
-        guard let time else { return [3.5, 6, 4.5][index] }
-        let wave = (sin(time * 7 + phases[index]) + 1) / 2
-        return 2 + 4 * wave
+        WaveBars(
+            heights: Theme.reduceMotion ? [[3.5], [6], [4.5]] : Self.waves,
+            step: Self.period / Double(Self.samples),
+            color: Theme.accent,
+            spacing: 1.5
+        )
+        .frame(height: 6)
     }
 }

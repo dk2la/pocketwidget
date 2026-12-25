@@ -9,25 +9,16 @@ struct PlaybookDraft: Equatable {
     var playbook: Playbook
     /// True for "Add playbook", false when an existing one is edited.
     let isNew: Bool
-    /// The playbook as it was when the editor opened.
-    private let original: Playbook
 
     /// `existing == nil` starts a new, empty playbook.
     init(editing existing: Playbook?) {
-        let start = existing ?? Playbook(name: "")
-        playbook = start
-        original = start
+        playbook = existing ?? Playbook(name: "")
         isNew = existing == nil
     }
 
     /// A playbook needs a name; steps may come later.
     var canSave: Bool {
         !playbook.name.trimmingCharacters(in: .whitespaces).isEmpty
-    }
-
-    /// The user has typed or changed something since the editor opened.
-    var isChanged: Bool {
-        playbook != original
     }
 
     mutating func moveStep(_ id: UUID, by offset: Int) {
@@ -37,29 +28,16 @@ struct PlaybookDraft: Equatable {
         playbook.steps.swapAt(index, target)
     }
 
-    mutating func removeStep(_ id: UUID) {
-        playbook.steps.removeAll { $0.id == id }
-    }
-
     /// The draft as it is saved: trimmed, so the runner never sees blank
     /// lines or padded names.
-    var cleaned: Playbook {
+    private var cleaned: Playbook {
         var cleaned = playbook
         cleaned.name = cleaned.name.trimmingCharacters(in: .whitespaces)
-        cleaned.steps = cleaned.steps.map { step in
-            switch step {
-            case .runShortcut(let id, let name):
-                .runShortcut(id: id, name: name.trimmingCharacters(in: .whitespaces))
-            case .setFocus(let id, let name):
-                .setFocus(id: id, shortcutName: name.trimmingCharacters(in: .whitespaces))
-            case .openURLs(let id, let urls):
-                .openURLs(
-                    id: id,
-                    urls: urls.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-                )
-            default:
-                step
-            }
+        for index in cleaned.steps.indices {
+            cleaned.steps[index].shortcut = cleaned.steps[index].shortcut.trimmingCharacters(in: .whitespaces)
+            cleaned.steps[index].urls = cleaned.steps[index].urls
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
         }
         return cleaned
     }
@@ -85,6 +63,6 @@ struct PlaybookDraft: Equatable {
     @MainActor
     func delete(from store: PlaybookStore) {
         guard !isNew else { return }
-        store.remove(original)
+        store.remove(playbook)
     }
 }

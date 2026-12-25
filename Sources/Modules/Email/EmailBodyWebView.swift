@@ -34,15 +34,14 @@ struct EmailBodyWebView: NSViewRepresentable {
 
     @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate {
-        private var loadedKey: String?
+        private var loaded: (html: String, images: Bool)?
         /// Compiled once per launch; compiling is async, so the first body
         /// waits for it rather than risking an unguarded load.
         private static var blocker: WKContentRuleList?
 
         func load(_ html: String, loadImages: Bool, into webView: WKWebView) {
-            let key = "\(loadImages)|\(html.hashValue)"
-            guard loadedKey != key else { return }
-            loadedKey = key
+            guard loaded?.html != html || loaded?.images != loadImages else { return }
+            loaded = (html, loadImages)
             let document = Self.document(from: html, loadImages: loadImages)
             Task {
                 if loadImages {

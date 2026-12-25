@@ -62,7 +62,8 @@ final class CommandLineEnvironment: @unchecked Sendable {
         if fromShell == nil {
             Self.log.info("login shell gave no PATH, using the usual folders")
         }
-        let answer = Self.withoutRepeats((fromShell ?? []) + usualFolders())
+        var seen = Set<String>()
+        let answer = ((fromShell ?? []) + usualFolders()).filter { seen.insert($0).inserted }
         resolved = answer
         return answer
     }
@@ -77,13 +78,9 @@ final class CommandLineEnvironment: @unchecked Sendable {
     /// started with, so "found" and "can run" agree.
     func locate(_ name: String) -> URL? {
         let manager = FileManager.default
-        for folder in folders {
-            let candidate = URL(fileURLWithPath: folder).appendingPathComponent(name)
-            if manager.isExecutableFile(atPath: candidate.path) {
-                return candidate
-            }
-        }
-        return nil
+        return folders
+            .first { manager.isExecutableFile(atPath: "\($0)/\(name)") }
+            .map { URL(fileURLWithPath: $0).appendingPathComponent(name) }
     }
 
     // MARK: - Usual folders
@@ -110,7 +107,7 @@ final class CommandLineEnvironment: @unchecked Sendable {
             "/usr/sbin",
             "/sbin",
         ]
-        return Self.withoutRepeats(folders)
+        return folders
     }
 
     /// nvm keeps each node in `<nvm>/versions/node/<version>/bin`, where
@@ -241,14 +238,9 @@ final class CommandLineEnvironment: @unchecked Sendable {
     /// The folders between the last pair of markers; `nil` when the markers
     /// are missing or hold no absolute folder.
     private static func shellPath(in output: String, marker: String) -> [String]? {
-        guard let closing = output.range(of: marker, options: .backwards),
-              let opening = output.range(
-                  of: marker,
-                  options: .backwards,
-                  range: output.startIndex..<closing.lowerBound
-              )
-        else { return nil }
-        let folders = entries(of: String(output[opening.upperBound..<closing.lowerBound]))
+        let parts = output.components(separatedBy: marker)
+        guard parts.count > 2 else { return nil }
+        let folders = entries(of: parts[parts.count - 2])
         return folders.isEmpty ? nil : folders
     }
 
@@ -259,10 +251,5 @@ final class CommandLineEnvironment: @unchecked Sendable {
         path.split(separator: ":")
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { $0.hasPrefix("/") }
-    }
-
-    private static func withoutRepeats(_ folders: [String]) -> [String] {
-        var seen = Set<String>()
-        return folders.filter { seen.insert($0).inserted }
     }
 }

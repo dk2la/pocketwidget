@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import os
 
 /// The slice of a transport that `IMAPClient` drives: connect, write a
 /// command, read CRLF lines and raw literal bytes, close. Production uses
@@ -14,14 +15,52 @@ protocol MailLineTransport: Sendable {
     func close() async
 }
 
-/// Buffered TLS connection for mail protocols. Implicit TLS only (IMAP 993,
-/// SMTP 465) — STARTTLS lands with the send phase. No plaintext mode exists.
+/// Bytes read off a socket and not handed out yet. Consumed bytes only move
+/// a cursor and a searched stretch is not searched again, so a long reply
+/// costs no more per line than a short one.
+struct ReceiveBuffer {
+    private var data = Data()
+    private var start = 0
+    /// Bytes after `start` known to hold no line break.
+    private var searched = 0
+
+    mutating func append(_ chunk: some Sequence<UInt8>) {
+        if start > 0 {
+            data = Data(data[start...])
+            start = 0
+        }
+        data.append(contentsOf: chunk)
+    }
+
+    /// The next CRLF-terminated line, terminator included.
+    mutating func line() -> Data? {
+        guard let end = data[(start + searched)...].range(of: Data("\r\n".utf8))?.upperBound else {
+            // The buffer may end between CR and LF.
+            searched = max(0, data.count - start - 1)
+            return nil
+        }
+        return take(end - start)
+    }
+
+    /// Exactly `count` bytes.
+    mutating func take(_ count: Int) -> Data? {
+        guard data.count - start >= count else { return nil }
+        let taken = Data(data[start..<(start + count)])
+        start += count
+        searched = 0
+        // Nothing left: give the memory back, a letter can be megabytes.
+        if start == data.count { self = ReceiveBuffer() }
+        return taken
+    }
+}
+
+/// Buffered TLS connection for IMAP. Implicit TLS only (993); no plaintext
+/// mode exists.
 actor TLSTransport: MailLineTransport {
     private let host: String
     private let port: UInt16
     private var connection: NWConnection?
-    private var buffer = Data()
-    private var isClosed = false
+    private var buffer = ReceiveBuffer()
 
     init(host: String, port: UInt16) {
         self.host = host
@@ -29,29 +68,23 @@ actor TLSTransport: MailLineTransport {
     }
 
     func connect() async throws {
-        let options = NWProtocolTLS.Options()
-        let parameters = NWParameters(tls: options)
-        let connection = NWConnection(
-            host: NWEndpoint.Host(host),
-            port: NWEndpoint.Port(rawValue: port)!,
-            using: parameters
-        )
+        let connection = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: .tls)
         self.connection = connection
 
         try await withTimeout(.seconds(15)) {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                let resumed = ResumeGuard()
+                // The state changes again after the first outcome; only that
+                // one may resume.
+                let pending = OSAllocatedUnfairLock(initialState: true)
                 connection.stateUpdateHandler = { @Sendable state in
+                    let outcome: Result<Void, Error>
                     switch state {
-                    case .ready:
-                        if resumed.claim() { continuation.resume() }
-                    case .failed(let error):
-                        if resumed.claim() { continuation.resume(throwing: MailError.tls(error.localizedDescription)) }
-                    case .cancelled:
-                        if resumed.claim() { continuation.resume(throwing: MailError.connectionClosed) }
-                    default:
-                        break
+                    case .ready: outcome = .success(())
+                    case .failed(let error): outcome = .failure(MailError.tls(error.localizedDescription))
+                    case .cancelled: outcome = .failure(MailError.connectionClosed)
+                    default: return
                     }
+                    if pending.withLock({ exchange(&$0, with: false) }) { continuation.resume(with: outcome) }
                 }
                 connection.start(queue: .global(qos: .userInitiated))
             }
@@ -59,56 +92,38 @@ actor TLSTransport: MailLineTransport {
     }
 
     func close() {
-        isClosed = true
         connection?.cancel()
         connection = nil
-        buffer.removeAll()
+        buffer = ReceiveBuffer()
     }
 
     func send(_ data: Data) async throws {
         guard let connection else { throw MailError.connectionClosed }
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             connection.send(content: data, completion: .contentProcessed { @Sendable error in
-                if let error {
-                    continuation.resume(throwing: MailError.tls(error.localizedDescription))
-                } else {
-                    continuation.resume()
-                }
+                continuation.resume(with: error.map { .failure(MailError.tls($0.localizedDescription)) } ?? .success(()))
             })
         }
     }
 
-    /// One CRLF-terminated line, terminator included.
-    func readLine(timeout: Duration = .seconds(15)) async throws -> Data {
-        try await withTimeout(timeout) { try await self.readLineLoop() }
+    func readLine(timeout: Duration) async throws -> Data {
+        try await withTimeout(timeout) { try await self.received { $0.line() } }
     }
 
     func read(exactly count: Int) async throws -> Data {
-        try await withTimeout(.seconds(30)) { try await self.readExactLoop(count) }
+        try await withTimeout(.seconds(30)) { try await self.received { $0.take(count) } }
     }
 
-    private func readLineLoop() async throws -> Data {
+    /// What `extract` finds in the buffer, reading on until it finds it.
+    private func received(_ extract: @Sendable (inout ReceiveBuffer) -> Data?) async throws -> Data {
         while true {
-            if let range = buffer.range(of: Data([13, 10])) {
-                let result = Data(buffer[..<range.upperBound])
-                buffer.removeSubrange(..<range.upperBound)
-                return result
-            }
+            if let found = extract(&buffer) { return found }
             try await receiveMore()
         }
-    }
-
-    private func readExactLoop(_ count: Int) async throws -> Data {
-        while buffer.count < count {
-            try await receiveMore()
-        }
-        let result = Data(buffer.prefix(count))
-        buffer.removeFirst(count)
-        return result
     }
 
     private func receiveMore() async throws {
-        guard let connection, !isClosed else { throw MailError.connectionClosed }
+        guard let connection else { throw MailError.connectionClosed }
         let chunk: Data = try await withCheckedThrowingContinuation { continuation in
             connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { @Sendable data, _, isComplete, error in
                 if let error {
@@ -152,26 +167,16 @@ protocol SMTPLineTransport: Sendable {
     func close() async
 }
 
-extension StreamTransport: SMTPLineTransport {
-    func connect(useTLS: Bool) async throws {
-        try await connect(useTLS: useTLS, timeout: .seconds(15))
-    }
-
-    func send(_ data: Data) async throws {
-        try await send(data, timeout: .seconds(15))
-    }
-}
-
 /// Stream-backed transport for SMTP. Unlike NWConnection, CFStream can raise
 /// TLS on a socket that is already open, which is exactly what STARTTLS (587)
 /// needs; implicit TLS (465) just switches it on before opening. The streams
 /// run unscheduled and are polled, so no run loop is involved.
-actor StreamTransport {
+actor StreamTransport: SMTPLineTransport {
     private let host: String
     private let port: UInt16
     private var input: InputStream?
     private var output: OutputStream?
-    private var buffer = Data()
+    private var buffer = ReceiveBuffer()
 
     init(host: String, port: UInt16) {
         self.host = host
@@ -180,8 +185,10 @@ actor StreamTransport {
 
     private static let minTick = Duration.milliseconds(5)
     private static let maxTick = Duration.milliseconds(100)
+    /// For connecting and for sending.
+    private static let timeout = Duration.seconds(15)
 
-    func connect(useTLS: Bool, timeout: Duration = .seconds(15)) async throws {
+    func connect(useTLS: Bool) async throws {
         var readStream: Unmanaged<CFReadStream>?
         var writeStream: Unmanaged<CFWriteStream>?
         CFStreamCreatePairWithSocketToHost(kCFAllocatorDefault, host as CFString, UInt32(port), &readStream, &writeStream)
@@ -196,7 +203,7 @@ actor StreamTransport {
         input.open()
         output.open()
 
-        let deadline = ContinuousClock.now + timeout
+        let deadline = ContinuousClock.now + Self.timeout
         var wait = Self.minTick
         while input.streamStatus == .opening || output.streamStatus == .opening {
             try await tick(deadline: deadline, delay: &wait)
@@ -210,7 +217,7 @@ actor StreamTransport {
     /// dropped — the server must not have sent any past its STARTTLS reply.
     func startTLS() throws {
         guard input != nil, output != nil else { throw MailError.connectionClosed }
-        buffer.removeAll()
+        buffer = ReceiveBuffer()
         enableTLS()
         guard input?.streamStatus != .error, output?.streamStatus != .error else {
             throw MailError.tls(streamErrorText())
@@ -222,12 +229,12 @@ actor StreamTransport {
         output?.close()
         input = nil
         output = nil
-        buffer.removeAll()
+        buffer = ReceiveBuffer()
     }
 
-    func send(_ data: Data, timeout: Duration = .seconds(15)) async throws {
+    func send(_ data: Data) async throws {
         guard let output else { throw MailError.connectionClosed }
-        let deadline = ContinuousClock.now + timeout
+        let deadline = ContinuousClock.now + Self.timeout
         // Cursor, not removeFirst: shifting Data is O(n) per chunk.
         var offset = data.startIndex
         var wait = Self.minTick
@@ -246,15 +253,10 @@ actor StreamTransport {
         }
     }
 
-    /// One CRLF-terminated line, terminator included.
-    func readLine(timeout: Duration = .seconds(30)) async throws -> Data {
+    func readLine(timeout: Duration) async throws -> Data {
         let deadline = ContinuousClock.now + timeout
         while true {
-            if let range = buffer.range(of: Data([13, 10])) {
-                let line = Data(buffer[..<range.upperBound])
-                buffer.removeSubrange(..<range.upperBound)
-                return line
-            }
+            if let line = buffer.line() { return line }
             try await receiveMore(deadline: deadline)
         }
     }
@@ -279,7 +281,7 @@ actor StreamTransport {
         let count = input.read(&chunk, maxLength: chunk.count)
         if count < 0 { throw MailError.tls(streamErrorText()) }
         if count == 0 { throw MailError.connectionClosed }
-        buffer.append(contentsOf: chunk[..<count])
+        buffer.append(chunk[..<count])
     }
 
     /// Waits with exponential backoff so a slow SMTP reply does not spin the
@@ -292,19 +294,5 @@ actor StreamTransport {
 
     private func streamErrorText() -> String {
         (input?.streamError ?? output?.streamError)?.localizedDescription ?? "stream failed"
-    }
-}
-
-/// One-shot continuation guard for NWConnection's repeated state callbacks.
-final class ResumeGuard: @unchecked Sendable {
-    private let lock = NSLock()
-    private var used = false
-
-    func claim() -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        if used { return false }
-        used = true
-        return true
     }
 }

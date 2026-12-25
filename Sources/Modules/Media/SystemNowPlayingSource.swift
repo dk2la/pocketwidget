@@ -9,190 +9,125 @@ final class SystemNowPlayingSource: MediaSource {
     /// App currently publishing now-playing state.
     private(set) var nowPlayingBundleID: String?
 
+    private static let framework = dlopen(
+        "/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote", RTLD_NOW
+    )
+
+    private static func symbol<T>(_ name: String) -> T? {
+        guard let framework, let symbol = dlsym(framework, name) else { return nil }
+        return unsafeBitCast(symbol, to: T.self)
+    }
+
     private typealias GetInfoFn = @convention(c) (DispatchQueue, @escaping (CFDictionary?) -> Void) -> Void
     private typealias GetPIDFn = @convention(c) (DispatchQueue, @escaping (Int32) -> Void) -> Void
+    private typealias GetClientsFn = @convention(c) (DispatchQueue, @escaping (CFArray?) -> Void) -> Void
+    private typealias BundleIDFn = @convention(c) (AnyObject) -> Unmanaged<CFString>?
     private typealias SendCommandFn = @convention(c) (Int32, CFDictionary?) -> Bool
-    private typealias SetElapsedFn = @convention(c) (Double) -> Void
-    private typealias RegisterFn = @convention(c) (DispatchQueue) -> Void
 
-    /// Posted on `NotificationCenter.default` once
-    /// `MRMediaRemoteRegisterForNowPlayingNotifications` has been called —
-    /// the constants' values equal their names.
-    static let infoDidChange = Notification.Name("kMRMediaRemoteNowPlayingInfoDidChangeNotification")
-    static let applicationDidChange = Notification.Name("kMRMediaRemoteNowPlayingApplicationDidChangeNotification")
-    static let isPlayingDidChange = Notification.Name("kMRMediaRemoteNowPlayingApplicationIsPlayingDidChangeNotification")
-
-    private enum Command: Int32 {
-        case togglePlayPause = 2
-        case nextTrack = 4
-        case previousTrack = 5
-    }
-
-    private let getInfo: GetInfoFn?
-    private let getPID: GetPIDFn?
-    private let sendCommand: SendCommandFn?
-    private let setElapsed: SetElapsedFn?
-    private let register: RegisterFn?
-    private var lastArtworkData: Data?
-    /// Title of the item `lastArtworkData` belongs to — callers borrowing
-    /// the bytes for a dedicated player check they describe the same item.
-    private(set) var lastTitle: String?
-    /// Whether the change notifications are wired up; `false` means the
-    /// register symbol is missing and the owner has to fall back to polling.
-    private(set) var isObserving = false
-
-    init() {
-        let handle = dlopen(
-            "/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote", RTLD_NOW
-        )
-        func symbol<T>(_ name: String, as type: T.Type) -> T? {
-            guard let handle, let sym = dlsym(handle, name) else { return nil }
-            return unsafeBitCast(sym, to: T.self)
-        }
-        getInfo = symbol("MRMediaRemoteGetNowPlayingInfo", as: GetInfoFn.self)
-        getPID = symbol("MRMediaRemoteGetNowPlayingApplicationPID", as: GetPIDFn.self)
-        sendCommand = symbol("MRMediaRemoteSendCommand", as: SendCommandFn.self)
-        setElapsed = symbol("MRMediaRemoteSetElapsedTime", as: SetElapsedFn.self)
-        register = symbol("MRMediaRemoteRegisterForNowPlayingNotifications", as: RegisterFn.self)
-    }
+    private let getInfo: GetInfoFn? = symbol("MRMediaRemoteGetNowPlayingInfo")
+    private let getPID: GetPIDFn? = symbol("MRMediaRemoteGetNowPlayingApplicationPID")
+    private let getClients: GetClientsFn? = symbol("MRMediaRemoteGetNowPlayingClients")
+    private let getBundleID: BundleIDFn? = symbol("MRNowPlayingClientGetBundleIdentifier")
+    private let sendCommand: SendCommandFn? = symbol("MRMediaRemoteSendCommand")
+    private let setElapsed: (@convention(c) (Double) -> Void)? = symbol("MRMediaRemoteSetElapsedTime")
+    private let register: (@convention(c) (DispatchQueue) -> Void)? =
+        symbol("MRMediaRemoteRegisterForNowPlayingNotifications")
 
     /// Subscribes to the now-playing change notifications and forwards each
     /// one to `handler` on the main actor. Returns `false` when the register
-    /// symbol is unavailable (nothing will ever be posted).
-    @discardableResult
+    /// symbol is unavailable: nothing will ever be posted, and the owner has
+    /// to fall back to polling.
     func startObserving(_ handler: @escaping @MainActor () -> Void) -> Bool {
-        guard let register, !isObserving else { return isObserving }
-        register(DispatchQueue.main)
-        for name in [Self.infoDidChange, Self.applicationDidChange, Self.isPlayingDidChange] {
-            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
+        guard let register else { return false }
+        register(.main)
+        // The constants' values equal their names.
+        for name in ["InfoDidChange", "ApplicationDidChange", "ApplicationIsPlayingDidChange"] {
+            NotificationCenter.default.addObserver(
+                forName: Notification.Name("kMRMediaRemoteNowPlaying\(name)Notification"), object: nil, queue: .main
+            ) { _ in
                 MainActor.assumeIsolated { handler() }
             }
         }
-        isObserving = true
         return true
     }
 
-    /// Sendable snapshot extracted from the MediaRemote info dictionary
-    /// inside the callback (the raw dictionary must not cross isolation).
-    private struct RawNowPlaying: Sendable {
-        var title: String
-        var artist: String
-        var duration: Double
-        var elapsed: Double
-        var rate: Double
-        var timestamp: Date?
-        var artworkData: Data?
-        var artworkID: String?
+    /// Bundle IDs of every app that currently publishes media state, most
+    /// recent first — the same set Control Center shows.
+    ///
+    /// Only the *list* is read here. Per-client playback info is deliberately
+    /// not requested: `MRMediaRemoteGetNowPlayingInfoForClient` and its
+    /// `ForApp` sibling crash or hang when called from outside Apple's own
+    /// clients, so track data comes from the current now-playing item or
+    /// AppleScript instead.
+    func clients() async -> [String] {
+        guard let getClients, let getBundleID else { return [] }
+        return await withTimeout(seconds: 2) { resume in
+            getClients(.main) { array in
+                resume(((array as? [AnyObject]) ?? []).compactMap { getBundleID($0)?.takeUnretainedValue() as String? })
+            }
+        } ?? []
     }
 
-    /// Bridges a MediaRemote callback into async with a deadline: if the
-    /// framework never calls back (future macOS hardening), the caller gets
-    /// `nil` instead of hanging the poll loop forever. Resumes exactly once.
-    static func withTimeout<T: Sendable>(
-        _ seconds: Double = 2,
-        _ body: (@escaping @Sendable (T?) -> Void) -> Void
-    ) async -> T? {
-        await withCheckedContinuation { continuation in
-            let box = ResumeOnce(continuation)
-            body { box.resume(returning: $0) }
-            DispatchQueue.global().asyncAfter(deadline: .now() + seconds) {
-                box.resume(returning: nil)
+    /// Reads the current item. MediaRemote is not guaranteed to call back
+    /// (future macOS hardening), hence the timeouts.
+    private func readInfo<T: Sendable>(_ read: @escaping ((String) -> Any?) -> T?) async -> T? {
+        guard let getInfo else { return nil }
+        return await withTimeout(seconds: 2) { resume in
+            getInfo(.main) { dictionary in
+                let info = dictionary as? [String: Any]
+                resume(read { info?["kMRMediaRemoteNowPlayingInfo" + $0] })
             }
         }
     }
 
     func fetchTrack() async -> MediaTrack? {
-        guard let getInfo else { return nil }
-        // NOTE: MediaRemote is not guaranteed to call back (future macOS
-        // hardening) — `withTimeout` turns a silent callback into `nil`.
-        let raw: RawNowPlaying? = await Self.withTimeout { resume in
-            getInfo(DispatchQueue.main) { dict in
-                guard let info = dict as? [String: Any],
-                      let title = info["kMRMediaRemoteNowPlayingInfoTitle"] as? String
-                else {
-                    resume(nil)
-                    return
-                }
-                resume(RawNowPlaying(
-                    title: title,
-                    artist: info["kMRMediaRemoteNowPlayingInfoArtist"] as? String ?? "",
-                    duration: info["kMRMediaRemoteNowPlayingInfoDuration"] as? Double ?? 0,
-                    elapsed: info["kMRMediaRemoteNowPlayingInfoElapsedTime"] as? Double ?? 0,
-                    rate: info["kMRMediaRemoteNowPlayingInfoPlaybackRate"] as? Double ?? 0,
-                    timestamp: info["kMRMediaRemoteNowPlayingInfoTimestamp"] as? Date,
-                    artworkData: info["kMRMediaRemoteNowPlayingInfoArtworkData"] as? Data,
-                    artworkID: info["kMRMediaRemoteNowPlayingInfoArtworkIdentifier"] as? String
-                ))
-            }
+        let current: MediaTrack? = await readInfo { info in
+            guard let title = info("Title") as? String else { return nil }
+            let rate = info("PlaybackRate") as? Double ?? 0
+            return MediaTrack(
+                source: MediaSourceKind(id: ""),
+                title: title,
+                artist: info("Artist") as? String ?? "",
+                duration: info("Duration") as? Double ?? 0,
+                // The sample as-is (elapsed at `timestamp`); the view
+                // derives the live position from it.
+                playback: MediaPlayback(
+                    elapsed: info("ElapsedTime") as? Double ?? 0,
+                    timestamp: info("Timestamp") as? Date ?? Date(),
+                    rate: rate
+                ),
+                isPlaying: rate > 0,
+                artworkKey: info("ArtworkIdentifier") as? String ?? title
+            )
         }
-        guard let raw else {
-            lastArtworkData = nil
-            lastTitle = nil
+        guard var current else {
             nowPlayingBundleID = nil
             return nil
         }
-
-        await refreshNowPlayingApp()
-
-        lastArtworkData = raw.artworkData
-        lastTitle = raw.title
-
-        // MediaRemote hands out the sample as-is (elapsed at `timestamp`);
-        // the view derives the live position from it.
-        return MediaTrack(
-            source: .client(bundleID: nowPlayingBundleID ?? ""),
-            title: raw.title,
-            artist: raw.artist,
-            duration: raw.duration,
-            playback: MediaPlayback(
-                elapsed: raw.elapsed,
-                timestamp: raw.timestamp ?? Date(),
-                rate: raw.rate
-            ),
-            isPlaying: raw.rate > 0,
-            artworkKey: raw.artworkID ?? raw.title
-        )
-    }
-
-    private func refreshNowPlayingApp() async {
-        guard let getPID else { return }
-        let pid: Int32? = await Self.withTimeout { resume in
-            getPID(DispatchQueue.main) { resume($0) }
+        if let getPID, let pid = await withTimeout(seconds: 2, { getPID(.main, $0) }), pid > 0,
+           let app = NSRunningApplication(processIdentifier: pid) {
+            nowPlayingBundleID = app.bundleIdentifier
         }
-        guard let pid, pid > 0, let app = NSRunningApplication(processIdentifier: pid) else { return }
-        nowPlayingBundleID = app.bundleIdentifier
+        current.source = MediaSourceKind(id: nowPlayingBundleID ?? "")
+        return current
     }
 
+    /// Read again rather than kept from `fetchTrack`: the bytes can be
+    /// megabytes, and are needed once per item.
     func fetchArtwork(for track: MediaTrack) async -> NSImage? {
-        guard let data = lastArtworkData else { return nil }
-        return NSImage(data: data)
+        let title = track.title
+        guard let data: Data = await readInfo({ info in
+            info("Title") as? String == title ? info("ArtworkData") as? Data : nil
+        }) else { return nil }
+        return await .artwork(from: data)
     }
 
-    func togglePlayPause() async { send(.togglePlayPause) }
-    func next() async { send(.nextTrack) }
-    func previous() async { send(.previousTrack) }
+    func togglePlayPause() async { send(2) }
+    func next() async { send(4) }
+    func previous() async { send(5) }
     func seek(to seconds: Double) async { setElapsed?(seconds) }
 
-    private func send(_ command: Command) {
-        _ = sendCommand?(command.rawValue, nil)
-    }
-}
-
-/// Resume-once guard shared by a MediaRemote callback and its timeout —
-/// whichever fires first wins, the other becomes a no-op.
-private final class ResumeOnce<T: Sendable>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var continuation: CheckedContinuation<T?, Never>?
-
-    init(_ continuation: CheckedContinuation<T?, Never>) {
-        self.continuation = continuation
-    }
-
-    func resume(returning value: T?) {
-        lock.lock()
-        let continuation = self.continuation
-        self.continuation = nil
-        lock.unlock()
-        continuation?.resume(returning: value)
+    private func send(_ command: Int32) {
+        _ = sendCommand?(command, nil)
     }
 }

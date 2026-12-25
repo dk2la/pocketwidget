@@ -31,20 +31,7 @@ struct PolarLicenseAPI: LicenseAPI {
     }
 
     /// Default transport: an ephemeral session, so nothing is cached on disk.
-    static let urlSession: Transport = { request in
-        let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse else {
-            throw URLError(.badServerResponse)
-        }
-        return (data, http)
-    }
-
-    private static let session: URLSession = {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 15
-        configuration.timeoutIntervalForResource = 15
-        return URLSession(configuration: configuration)
-    }()
+    static let urlSession: Transport = URLSession.ephemeral(timeout: 15, total: 15).roundTrip
 
     // MARK: - LicenseAPI
 
@@ -52,23 +39,17 @@ struct PolarLicenseAPI: LicenseAPI {
         let (status, data) = try await post("activate", ["key": licenseKey, "label": activationName])
         switch status {
         case 200:
-            guard let activation = Self.decode(PolarActivation.self, from: data) else {
-                throw LicenseAPIError.network
-            }
+            let activation = try Self.decode(PolarActivation.self, from: data)
             return LicenseActivation(activationID: activation.id, productID: activation.licenseKey.benefitId)
         case 403:
             // Revoked, disabled or expired keys and a full Activation limit
             // share this status; only the message tells them apart.
-            guard let refusal = Self.refusal(in: data, named: "NotPermitted") else {
-                throw LicenseAPIError.network
-            }
+            let refusal = try Self.refusal(in: data, named: "NotPermitted")
             throw refusal.detail.localizedCaseInsensitiveContains("activation limit")
                 ? LicenseAPIError.activationLimitReached
                 : LicenseAPIError.invalidKey
         case 404:
-            guard Self.refusal(in: data, named: "ResourceNotFound") != nil else {
-                throw LicenseAPIError.network
-            }
+            _ = try Self.refusal(in: data, named: "ResourceNotFound")
             throw LicenseAPIError.invalidKey
         default:
             throw LicenseAPIError.network
@@ -79,16 +60,14 @@ struct PolarLicenseAPI: LicenseAPI {
         let (status, data) = try await post("validate", ["key": licenseKey, "activation_id": activationID])
         switch status {
         case 200:
-            guard let key = Self.decode(PolarKey.self, from: data), key.status == "granted" else {
+            guard try Self.decode(PolarKey.self, from: data).status == "granted" else {
                 throw LicenseAPIError.network
             }
             return .valid
         case 404:
             // Unknown, revoked, disabled or expired key, or the Activation
             // was removed.
-            guard Self.refusal(in: data, named: "ResourceNotFound") != nil else {
-                throw LicenseAPIError.network
-            }
+            _ = try Self.refusal(in: data, named: "ResourceNotFound")
             return .invalid
         default:
             throw LicenseAPIError.network
@@ -101,9 +80,7 @@ struct PolarLicenseAPI: LicenseAPI {
         case 204:
             return
         case 404:
-            guard Self.refusal(in: data, named: "ResourceNotFound") != nil else {
-                throw LicenseAPIError.network
-            }
+            _ = try Self.refusal(in: data, named: "ResourceNotFound")
             throw LicenseAPIError.invalidKey
         default:
             throw LicenseAPIError.network
@@ -131,17 +108,19 @@ struct PolarLicenseAPI: LicenseAPI {
         }
     }
 
-    private static func decode<Answer: Decodable>(_ type: Answer.Type, from data: Data) -> Answer? {
+    /// Throws `.network` for a body that is not an `Answer`.
+    private static func decode<Answer: Decodable>(_ type: Answer.Type, from data: Data) throws -> Answer {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
-        return try? decoder.decode(type, from: data)
+        guard let answer = try? decoder.decode(type, from: data) else { throw LicenseAPIError.network }
+        return answer
     }
 
-    /// The store's own error body, if `data` is one of the expected kind. A
-    /// 403 or 404 without it (a proxy, a captive portal) proves nothing
-    /// about the key.
-    private static func refusal(in data: Data, named name: String) -> PolarRefusal? {
-        guard let refusal = decode(PolarRefusal.self, from: data), refusal.error == name else { return nil }
+    /// The store's own error body of the expected kind. A 403 or 404 without
+    /// it (a proxy, a captive portal) proves nothing about the key: `.network`.
+    private static func refusal(in data: Data, named name: String) throws -> PolarRefusal {
+        let refusal = try decode(PolarRefusal.self, from: data)
+        guard refusal.error == name else { throw LicenseAPIError.network }
         return refusal
     }
 }

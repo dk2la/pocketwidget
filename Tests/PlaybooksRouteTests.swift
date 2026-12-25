@@ -22,11 +22,6 @@ final class PlaybooksRouteTests: XCTestCase {
         XCTAssertEqual(route.resolved(existing: [first]), .list)
         XCTAssertEqual(route.resolved(existing: []), .list)
     }
-
-    func testOpenedIDIsOnlySetForAnOpenedPlaybook() {
-        XCTAssertNil(PlaybooksRoute.list.openedID)
-        XCTAssertEqual(PlaybooksRoute.playbook(first).openedID, first)
-    }
 }
 
 /// The editor is one more destination: it knows where it was opened from
@@ -73,10 +68,5 @@ final class PlaybooksEditorRouteTests: XCTestCase {
         XCTAssertTrue(PlaybooksRoute.editor(first).isEditor)
         XCTAssertFalse(PlaybooksRoute.list.isEditor)
         XCTAssertFalse(PlaybooksRoute.playbook(first).isEditor)
-    }
-
-    func testOpenedIDIsNotSetForTheEditor() {
-        XCTAssertNil(PlaybooksRoute.editor(first).openedID)
-        XCTAssertNil(PlaybooksRoute.editor(nil).openedID)
     }
 }

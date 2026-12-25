@@ -15,6 +15,7 @@ final class EventKitCalendarSource: CalendarSource, CalendarPermission {
     var onChange: (() -> Void)?
 
     private let store = EKEventStore()
+    private var changeNote: Task<Void, Never>?
     private let log = Logger(subsystem: "com.dk2la.pocket", category: "calendar")
     /// Turns an all-day draft into whole days.
     private let calendar: Calendar
@@ -26,9 +27,18 @@ final class EventKitCalendarSource: CalendarSource, CalendarPermission {
             object: store,
             queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.onChange?()
-            }
+            MainActor.assumeIsolated { self?.storeChanged() }
+        }
+    }
+
+    /// A syncing account posts dozens of notes in a row, and each one costs
+    /// a full load: the ones close together are passed on as one.
+    private func storeChanged() {
+        guard changeNote == nil else { return }
+        changeNote = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(200))
+            self?.changeNote = nil
+            self?.onChange?()
         }
     }
 
@@ -101,7 +111,7 @@ final class EventKitCalendarSource: CalendarSource, CalendarPermission {
     /// Writes the form into EventKit — a fresh `EKEvent` for a new one, the
     /// stored occurrence for an edit.
     func save(_ draft: EventDraft) async throws -> CalendarEvent {
-        guard status == .ready else { throw CalendarSourceError.unavailable(status) }
+        guard status == .ready else { throw CalendarSourceError.unavailable }
         let event: EKEvent
         if let id = draft.id {
             guard let existing = store.event(withIdentifier: id) else {
@@ -124,10 +134,10 @@ final class EventKitCalendarSource: CalendarSource, CalendarPermission {
         }
         event.title = draft.trimmedTitle
         event.isAllDay = draft.isAllDay
-        (event.startDate, event.endDate) = CalendarService.storedRange(of: draft, calendar: calendar)
-        event.location = CalendarService.nonEmpty(draft.location)
-        event.notes = CalendarService.nonEmpty(draft.notes)
-        event.url = CalendarService.nonEmpty(draft.url).flatMap(URL.init(string:))
+        (event.startDate, event.endDate) = draft.storedRange(in: calendar)
+        event.location = draft.location.nonBlank
+        event.notes = draft.notes.nonBlank
+        event.url = draft.url.nonBlank.flatMap { URL(string: $0) }
 
         try store.save(event, span: .thisEvent, commit: true)
         log.info("saved event \(event.eventIdentifier ?? "?", privacy: .public) new=\(draft.id == nil, privacy: .public)")
@@ -136,7 +146,7 @@ final class EventKitCalendarSource: CalendarSource, CalendarPermission {
 
     /// Removes this occurrence only.
     func delete(_ event: CalendarEvent) async throws {
-        guard status == .ready else { throw CalendarSourceError.unavailable(status) }
+        guard status == .ready else { throw CalendarSourceError.unavailable }
         guard let stored = store.event(withIdentifier: event.eventIdentifier) else {
             throw CalendarSourceError.eventNotFound
         }
@@ -157,12 +167,9 @@ final class EventKitCalendarSource: CalendarSource, CalendarPermission {
     private func makeEvent(from event: EKEvent) -> CalendarEvent {
         let start = event.startDate ?? Date()
         let organizer = event.organizer
-        let attendees = (event.attendees ?? []).map { participant in
-            Self.attendee(from: participant, organizer: organizer)
-        }
         // Someone else's invite is answered, not rewritten — Calendar.app
         // refuses the edit too.
-        let isOwn = organizer == nil || organizer?.isCurrentUser == true
+        let isOwn = organizer?.isCurrentUser ?? true
         return CalendarEvent(
             id: event.eventIdentifier ?? UUID().uuidString,
             title: event.title ?? "(No title)",
@@ -171,12 +178,12 @@ final class EventKitCalendarSource: CalendarSource, CalendarPermission {
             isAllDay: event.isAllDay,
             color: Color(nsColor: event.calendar.color ?? .systemBlue),
             joinURL: Self.meetingURL(for: event),
-            location: CalendarService.nonEmpty(event.location),
-            notes: CalendarService.nonEmpty(event.notes),
+            location: event.location?.nonBlank,
+            notes: event.notes?.nonBlank,
             url: event.url,
             calendarTitle: event.calendar.title,
             calendarIdentifier: event.calendar.calendarIdentifier,
-            attendees: attendees,
+            attendees: (event.attendees ?? []).map { Self.attendee(from: $0, organizer: organizer) },
             isEditable: event.calendar.allowsContentModifications && isOwn,
             eventIdentifier: event.eventIdentifier ?? "",
             sourceID: id
@@ -189,21 +196,16 @@ final class EventKitCalendarSource: CalendarSource, CalendarPermission {
         case .declined: .declined
         case .tentative, .delegated: .tentative
         case .pending: .pending
-        case .unknown: .unknown
-        @unknown default: .unknown
+        default: .unknown
         }
         let email = Self.email(of: participant)
-        let isOrganizer: Bool = if let organizer {
-            organizer.url == participant.url
-                || (email != nil && email == Self.email(of: organizer))
-        } else {
-            false
-        }
         return CalendarEvent.Attendee(
             name: participant.name ?? "",
             email: email,
             status: status,
-            isOrganizer: isOrganizer,
+            isOrganizer: organizer.map {
+                $0.url == participant.url || (email != nil && email == Self.email(of: $0))
+            } ?? false,
             isCurrentUser: participant.isCurrentUser
         )
     }
@@ -220,10 +222,9 @@ final class EventKitCalendarSource: CalendarSource, CalendarPermission {
     /// notes — check both so the user can join with one click.
     private static func meetingURL(for event: EKEvent) -> URL? {
         if let url = event.url, url.scheme?.hasPrefix("http") == true { return url }
-        guard let notes = event.notes,
-              let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
-        else { return nil }
-        let range = NSRange(notes.startIndex..., in: notes)
-        return detector.firstMatch(in: notes, range: range)?.url
+        guard let notes = event.notes else { return nil }
+        return linkDetector?.firstMatch(in: notes, range: NSRange(notes.startIndex..., in: notes))?.url
     }
+
+    private static let linkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
 }

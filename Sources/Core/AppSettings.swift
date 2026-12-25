@@ -3,44 +3,23 @@ import Observation
 import OSLog
 import ServiceManagement
 
-extension Notification.Name {
-    /// Posted by UI that wants the Settings module opened; the
-    /// AppDelegate observes it.
-    static let pocketOpenSettings = Notification.Name("pocketOpenSettings")
-    /// Posted with `userInfo["tab"]` (a ModuleTab raw value) to open that
-    /// module in the widget — e.g. the assistant handing a form to the
-    /// calendar.
-    static let pocketShowModule = Notification.Name("pocketShowModule")
-    /// Posted by UI that wants the welcome tour in the widget (settings,
-    /// context menus); the AppDelegate observes it.
-    static let pocketOpenOnboarding = Notification.Name("pocketOpenOnboarding")
-}
-
-/// Asks the AppDelegate for the Settings module, optionally on a page.
+/// Opens the Settings module in the widget, optionally on a page.
 @MainActor
 func requestSettings(page: SettingsView.Page? = nil) {
-    NotificationCenter.default.post(
-        name: .pocketOpenSettings,
-        object: nil,
-        userInfo: page.map { ["page": $0.rawValue] }
-    )
+    WidgetWindowController.current?.openSettings(page: page)
 }
 
-/// Asks the widget to bring a module's panel forward: opens it, or switches
-/// the open panel to it. Ignored while the module is switched off.
+/// Brings a module's panel forward: opens it, or switches the open panel to
+/// it. Ignored while the module is switched off.
 @MainActor
 func requestModule(_ tab: ModuleTab) {
-    NotificationCenter.default.post(
-        name: .pocketShowModule,
-        object: nil,
-        userInfo: ["tab": tab.rawValue]
-    )
+    WidgetWindowController.current?.showModule(tab)
 }
 
-/// Asks the AppDelegate for the welcome tour, from its first page.
+/// Opens the welcome tour, from its first page.
 @MainActor
 func requestOnboarding() {
-    NotificationCenter.default.post(name: .pocketOpenOnboarding, object: nil)
+    WidgetWindowController.current?.openOnboarding()
 }
 
 /// User preferences, persisted to UserDefaults.
@@ -123,21 +102,14 @@ final class AppSettings {
     }
 
     /// Size of the widget's module panel, each axis dragged by its own grip.
-    private(set) var widgetPanelWidth: CGFloat {
-        didSet { persist(Double(widgetPanelWidth), Self.widgetPanelWidthKey) }
-    }
-
-    private(set) var widgetPanelHeight: CGFloat {
-        didSet { persist(Double(widgetPanelHeight), Self.widgetPanelHeightKey) }
+    private(set) var modulePanelSize: CGSize {
+        didSet { persist(modulePanelSize, over: oldValue, Self.modulePanelKeys) }
     }
 
     /// Size of the Settings module's panel, dragged by the same grips as
     /// the module panel but stored apart from it (720×520 at first).
     private(set) var settingsPanelSize: CGSize {
-        didSet {
-            defaults.set(Double(settingsPanelSize.width), forKey: Self.settingsPanelWidthKey)
-            persist(Double(settingsPanelSize.height), Self.settingsPanelHeightKey)
-        }
+        didSet { persist(settingsPanelSize, over: oldValue, Self.settingsPanelKeys) }
     }
 
     private(set) var enabledTabs: Set<ModuleTab> {
@@ -174,6 +146,16 @@ final class AppSettings {
         notifyChange()
     }
 
+    /// Writes only the side that changed: the other may be stored larger than
+    /// this display has room for, and comes back on one that has.
+    private func persist(_ size: CGSize, over old: CGSize, _ keys: SizeKeys) {
+        if size.width != old.width { defaults.set(Double(size.width), forKey: keys.width) }
+        if size.height != old.height { defaults.set(Double(size.height), forKey: keys.height) }
+        notifyChange()
+    }
+
+    private typealias SizeKeys = (width: String, height: String)
+
     /// Held back while several properties change as one (see
     /// `setWidgetPlacement`), so nobody lays out a half-written placement.
     private func notifyChange() {
@@ -191,8 +173,9 @@ final class AppSettings {
     // v3 = notes, v2 = playbooks) — a stored older set would silently hide
     // new tabs, since "missing" is indistinguishable from "disabled by the user".
     @ObservationIgnored private static let tabsKey = "settings.enabledTabs.v6"
-    /// (legacy key, tabs to surface when migrating from it)
-    @ObservationIgnored private static let legacyTabsKeys: [(String, Set<ModuleTab>)] = [
+    /// (key, tabs to surface when migrating from it), newest first.
+    @ObservationIgnored private static let tabsKeys: [(String, Set<ModuleTab>)] = [
+        (tabsKey, []),
         ("settings.enabledTabs.v5", [.hotkeys]),
         ("settings.enabledTabs.v4", [.assistant, .hotkeys]),
         ("settings.enabledTabs.v3", [.email, .assistant, .hotkeys]),
@@ -210,10 +193,8 @@ final class AppSettings {
     @ObservationIgnored private static let widgetMinimizedKey = "settings.widgetMinimized"
     @ObservationIgnored private static let onboardingAtLaunchKey = "settings.showOnboardingAtLaunch"
     @ObservationIgnored private static let onboardingCompletedKey = "settings.onboardingCompleted"
-    @ObservationIgnored private static let widgetPanelWidthKey = "settings.widgetPanelWidth"
-    @ObservationIgnored private static let widgetPanelHeightKey = "settings.widgetPanelHeight"
-    @ObservationIgnored private static let settingsPanelWidthKey = "settings.settingsPanelWidth"
-    @ObservationIgnored private static let settingsPanelHeightKey = "settings.settingsPanelHeight"
+    @ObservationIgnored private static let modulePanelKeys: SizeKeys = ("settings.widgetPanelWidth", "settings.widgetPanelHeight")
+    @ObservationIgnored private static let settingsPanelKeys: SizeKeys = ("settings.settingsPanelWidth", "settings.settingsPanelHeight")
 
     init(defaults: UserDefaults = .app) {
         self.defaults = defaults
@@ -228,26 +209,17 @@ final class AppSettings {
         // before it is given up (see `forgetGoneDisplayAfterGrace`).
         widgetDisplayID = storedDisplay
         let displayIsGone = display.map { $0.savedID != storedDisplay } ?? false
-        let storedPanelWidth = defaults.double(forKey: Self.widgetPanelWidthKey)
-        widgetPanelWidth = WidgetGeometry.clampedPanelWidth(
-            storedPanelWidth > 0 ? storedPanelWidth : WidgetMetrics.panelDefaultWidth,
-            screenFrame: screen?.frame
-        )
-        let storedPanelHeight = defaults.double(forKey: Self.widgetPanelHeightKey)
-        widgetPanelHeight = WidgetGeometry.clampedPanelHeight(
-            storedPanelHeight > 0 ? storedPanelHeight : WidgetMetrics.panelDefaultHeight,
-            visibleFrame: screen?.visibleFrame
-        )
-        let storedSettingsWidth = defaults.double(forKey: Self.settingsPanelWidthKey)
-        let storedSettingsHeight = defaults.double(forKey: Self.settingsPanelHeightKey)
-        settingsPanelSize = WidgetGeometry.clampedPanelSize(
-            CGSize(
-                width: storedSettingsWidth > 0 ? storedSettingsWidth : WidgetMetrics.settingsPanelDefaultSize.width,
-                height: storedSettingsHeight > 0 ? storedSettingsHeight : WidgetMetrics.settingsPanelDefaultSize.height
-            ),
-            screenFrame: screen?.frame,
-            visibleFrame: screen?.visibleFrame
-        )
+        func panelSize(_ keys: SizeKeys, default size: CGSize) -> CGSize {
+            let width = defaults.double(forKey: keys.width)
+            let height = defaults.double(forKey: keys.height)
+            return WidgetGeometry.clampedPanelSize(
+                CGSize(width: width > 0 ? width : size.width, height: height > 0 ? height : size.height),
+                screenFrame: screen?.frame,
+                visibleFrame: screen?.visibleFrame
+            )
+        }
+        modulePanelSize = panelSize(Self.modulePanelKeys, default: WidgetMetrics.panelDefaultSize)
+        settingsPanelSize = panelSize(Self.settingsPanelKeys, default: WidgetMetrics.settingsPanelDefaultSize)
         glassAppearance = defaults.string(forKey: Self.glassAppearanceKey)
             .flatMap(GlassAppearance.init(rawValue:)) ?? .dark
         language = defaults.string(forKey: Self.languageKey)
@@ -264,23 +236,15 @@ final class AppSettings {
         onboardingCompleted = defaults.bool(forKey: Self.onboardingCompletedKey)
         systemMetric = MetricSelection.load(from: defaults)
         // A fresh install starts with the core modules only; the rest are
-        // switched on in Settings → Modules.
-        let defaultEnabled = Set(ModuleTab.defaultTabs)
-        if let stored = defaults.stringArray(forKey: Self.tabsKey) {
-            let tabs = Set(stored.compactMap(ModuleTab.init(rawValue:)))
-            enabledTabs = StripLineup.loadedEnabled(tabs.isEmpty ? defaultEnabled : tabs)
-        } else if let (legacy, extras) = Self.legacyTabsKeys
-            .compactMap({ key, extras in
-                defaults.stringArray(forKey: key).map { ($0, extras) }
-            })
-            .first {
-            // Migration: keep the user's choices, surface freshly shipped
-            // tabs they could not have known about.
-            let tabs = Set(legacy.compactMap(ModuleTab.init(rawValue:))).union(extras)
-            enabledTabs = StripLineup.loadedEnabled(tabs.isEmpty ? defaultEnabled : tabs)
-        } else {
-            enabledTabs = StripLineup.loadedEnabled(defaultEnabled)
+        // switched on in Settings → Modules. An older stored set keeps the
+        // user's choices and surfaces the tabs they could not know about.
+        var storedTabs: Set<ModuleTab> = []
+        for (key, extras) in Self.tabsKeys {
+            guard let stored = defaults.stringArray(forKey: key) else { continue }
+            storedTabs = Set(stored.compactMap(ModuleTab.init(rawValue:))).union(extras)
+            break
         }
+        enabledTabs = StripLineup.loadedEnabled(storedTabs.isEmpty ? Set(ModuleTab.defaultTabs) : storedTabs)
         // Stored order, with any newly introduced tabs appended at the end.
         tabOrder = StripLineup.loadedOrder(
             stored: (defaults.stringArray(forKey: Self.tabOrderKey) ?? []).compactMap(ModuleTab.init(rawValue:))
@@ -352,52 +316,23 @@ final class AppSettings {
         }
     }
 
-    func setWidgetPanelWidth(_ raw: CGFloat) {
-        let clamped = WidgetGeometry.clampedPanelWidth(raw, screenFrame: stripScreen?.frame)
-        guard clamped != widgetPanelWidth else { return }
-        widgetPanelWidth = clamped
-    }
-
-    func setWidgetPanelHeight(_ raw: CGFloat) {
-        let clamped = WidgetGeometry.clampedPanelHeight(raw, visibleFrame: stripScreen?.visibleFrame)
-        guard clamped != widgetPanelHeight else { return }
-        widgetPanelHeight = clamped
-    }
-
-    func setSettingsPanelWidth(_ raw: CGFloat) {
-        let width = WidgetGeometry.clampedPanelWidth(raw, screenFrame: stripScreen?.frame)
-        guard width != settingsPanelSize.width else { return }
-        settingsPanelSize.width = width
-    }
-
-    func setSettingsPanelHeight(_ raw: CGFloat) {
-        let height = WidgetGeometry.clampedPanelHeight(raw, visibleFrame: stripScreen?.visibleFrame)
-        guard height != settingsPanelSize.height else { return }
-        settingsPanelSize.height = height
-    }
-
     /// The size `tab`'s widget panel opens at: Settings has its own, every
     /// other module shares one.
     func panelSize(for tab: ModuleTab?) -> CGSize {
-        tab == .settings
-            ? settingsPanelSize
-            : CGSize(width: widgetPanelWidth, height: widgetPanelHeight)
+        tab == .settings ? settingsPanelSize : modulePanelSize
     }
 
-    /// Writes the size `panelSize(for:)` reads for `tab`.
-    func setPanelWidth(_ width: CGFloat, for tab: ModuleTab?) {
+    /// Writes the size `panelSize(for:)` reads for `tab`, held to what the
+    /// strip's display has room for.
+    func setPanelSize(_ raw: CGSize, for tab: ModuleTab?) {
+        let size = WidgetGeometry.clampedPanelSize(
+            raw, screenFrame: stripScreen?.frame, visibleFrame: stripScreen?.visibleFrame
+        )
+        guard size != panelSize(for: tab) else { return }
         if tab == .settings {
-            setSettingsPanelWidth(width)
+            settingsPanelSize = size
         } else {
-            setWidgetPanelWidth(width)
-        }
-    }
-
-    func setPanelHeight(_ height: CGFloat, for tab: ModuleTab?) {
-        if tab == .settings {
-            setSettingsPanelHeight(height)
-        } else {
-            setWidgetPanelHeight(height)
+            modulePanelSize = size
         }
     }
 
@@ -405,10 +340,8 @@ final class AppSettings {
     /// change, or once the strip moved to another display (a smaller
     /// screen may no longer fit the stored size).
     func revalidatePanelSize() {
-        setWidgetPanelWidth(widgetPanelWidth)
-        setWidgetPanelHeight(widgetPanelHeight)
-        setSettingsPanelWidth(settingsPanelSize.width)
-        setSettingsPanelHeight(settingsPanelSize.height)
+        setPanelSize(modulePanelSize, for: nil)
+        setPanelSize(settingsPanelSize, for: .settings)
     }
 
     func moveTabs(fromOffsets source: IndexSet, toOffset destination: Int) {
@@ -422,11 +355,10 @@ final class AppSettings {
             } else {
                 try SMAppService.mainApp.unregister()
             }
-            launchAtLogin = SMAppService.mainApp.status == .enabled
         } catch {
             log.error("launch-at-login toggle failed: \(error, privacy: .public)")
-            launchAtLogin = SMAppService.mainApp.status == .enabled
         }
+        launchAtLogin = SMAppService.mainApp.status == .enabled
     }
 
     func isEnabled(_ tab: ModuleTab) -> Bool {

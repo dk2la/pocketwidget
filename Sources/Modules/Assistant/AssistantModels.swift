@@ -12,19 +12,55 @@ enum AssistantProvider: String, Codable, CaseIterable, Identifiable, Sendable {
 
     var id: String { rawValue }
 
-    private var spec: (title: String, executableName: String?) {
+    var title: String {
         switch self {
-        case .claudeCode: ("Claude", "claude")
-        case .codex: ("ChatGPT", "codex")
-        case .api: ("API", nil)
+        case .claudeCode: "Claude"
+        case .codex: "ChatGPT"
+        case .api: "API"
         }
     }
 
-    var title: String { spec.title }
-    /// Name of the command-line tool this provider drives, if any.
-    var executableName: String? { spec.executableName }
+    /// The command-line program this provider drives, if any. Commands as
+    /// documented on 2026-11-25: https://code.claude.com/docs/en/setup and
+    /// https://developers.openai.com/codex/cli
+    var program: CLIProgram? {
+        switch self {
+        case .claudeCode:
+            CLIProgram(
+                name: "claude",
+                signIn: "auth login",
+                installer: "curl -fsSL https://claude.ai/install.sh | bash",
+                cask: "claude-code",
+                package: "@anthropic-ai/claude-code"
+            )
+        case .codex:
+            CLIProgram(
+                name: "codex",
+                signIn: "login",
+                // Without the variable the installer stops to ask whether
+                // to start Codex right away.
+                installer: "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh",
+                cask: "codex",
+                package: "@openai/codex"
+            )
+        case .api: nil
+        }
+    }
 
-    var isCLI: Bool { executableName != nil }
+    var executableName: String? { program?.name }
+    var isCLI: Bool { program != nil }
+}
+
+/// A provider's command-line program: how it signs in and gets installed.
+struct CLIProgram {
+    let name: String
+    /// What signs the person in, after the program's name or path.
+    let signIn: String
+    /// The vendor's own installer, which needs only `curl`.
+    let installer: String
+    /// Homebrew cask and npm package of the same program.
+    let cask: String
+    let package: String
 }
 
 /// Assistant provider configuration. Non-secret parts live in UserDefaults;
@@ -54,32 +90,23 @@ struct AssistantConfig: Codable, Equatable {
 }
 
 /// Endpoint presets for the API provider — the hosts people actually use.
-enum AssistantAPIPreset: String, CaseIterable, Identifiable {
-    case openai
-    case anthropic
-    case openrouter
-    case perplexity
-    case ollama
+struct AssistantAPIPreset: Identifiable, Equatable {
+    let title: String
+    let baseURL: String
+    let sampleModel: String
 
-    var id: String { rawValue }
+    var id: String { title }
 
-    private var spec: (title: String, baseURL: String, sampleModel: String) {
-        switch self {
-        case .openai: ("OpenAI", "https://api.openai.com/v1", "gpt-5-mini")
-        case .anthropic: ("Anthropic", "https://api.anthropic.com/v1", "claude-opus-5")
-        case .openrouter: ("OpenRouter", "https://openrouter.ai/api/v1", "anthropic/claude-opus-5")
-        case .perplexity: ("Perplexity", "https://api.perplexity.ai", "sonar-pro")
-        case .ollama: ("Ollama", "http://localhost:11434/v1", "llama3.2")
-        }
-    }
-
-    var title: String { spec.title }
-    var baseURL: String { spec.baseURL }
-    var sampleModel: String { spec.sampleModel }
+    static let openai = Self(title: "OpenAI", baseURL: "https://api.openai.com/v1", sampleModel: "gpt-5-mini")
+    static let anthropic = Self(title: "Anthropic", baseURL: "https://api.anthropic.com/v1", sampleModel: "claude-opus-5")
+    static let openrouter = Self(title: "OpenRouter", baseURL: "https://openrouter.ai/api/v1", sampleModel: "anthropic/claude-opus-5")
+    static let perplexity = Self(title: "Perplexity", baseURL: "https://api.perplexity.ai", sampleModel: "sonar-pro")
+    static let ollama = Self(title: "Ollama", baseURL: "http://localhost:11434/v1", sampleModel: "llama3.2")
+    static let all = [openai, anthropic, openrouter, perplexity, ollama]
 
     static func matching(_ baseURL: String) -> AssistantAPIPreset? {
         let normalized = baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
-        return allCases.first { $0.baseURL == normalized }
+        return all.first { $0.baseURL == normalized }
     }
 }
 

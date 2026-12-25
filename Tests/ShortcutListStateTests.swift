@@ -8,7 +8,6 @@ final class ShortcutListStateTests: XCTestCase {
     func testNoAppInFrontIsTheEmptyScreen() {
         let state = ShortcutListState(hasApp: false, shownCount: 0, query: "", isSettled: false)
         XCTAssertEqual(state, .noApp)
-        XCTAssertTrue(state.showsEmptyScreen)
     }
 
     func testNoAppWinsOverEverythingElse() {
@@ -18,19 +17,16 @@ final class ShortcutListStateTests: XCTestCase {
     func testAppWithoutShortcutsIsTheEmptyScreen() {
         let state = ShortcutListState(hasApp: true, shownCount: 0, query: "", isSettled: true)
         XCTAssertEqual(state, .noShortcuts)
-        XCTAssertTrue(state.showsEmptyScreen)
     }
 
     func testShortcutsAreTheListNotTheEmptyScreen() {
         let state = ShortcutListState(hasApp: true, shownCount: 12, query: "", isSettled: true)
         XCTAssertEqual(state, .shortcuts)
-        XCTAssertFalse(state.showsEmptyScreen)
     }
 
     func testSearchThatFindsNothingIsNotTheEmptyScreen() {
         let state = ShortcutListState(hasApp: true, shownCount: 0, query: "zzz", isSettled: true)
         XCTAssertEqual(state, .noSearchResults)
-        XCTAssertFalse(state.showsEmptyScreen)
     }
 
     func testSearchHitsAreTheList() {
@@ -46,7 +42,6 @@ final class ShortcutListStateTests: XCTestCase {
         // says so, and the empty screen must not flash in meanwhile.
         let state = ShortcutListState(hasApp: true, shownCount: 0, query: "", isSettled: false)
         XCTAssertEqual(state, .pending)
-        XCTAssertFalse(state.showsEmptyScreen)
     }
 
     func testSearchDecidesEvenBeforeTheListIsSettled() {

@@ -9,10 +9,6 @@ struct MattermostSignInView: View {
     @State private var invalid = false
     @FocusState private var focused: Bool
 
-    private var card: RoundedRectangle {
-        RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
@@ -35,22 +31,25 @@ struct MattermostSignInView: View {
                 .foregroundStyle(Theme.textPrimary)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 9)
-                .background(Theme.cardFill, in: card)
+                .background(Theme.cardFill, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                 .accessibilityIdentifier("chats.mattermost.server")
 
-            note(invalid ? MattermostStrings.invalidAddress : MattermostStrings.serverHint,
-                 color: invalid ? Theme.critical : Theme.textTertiary)
+            Text(invalid ? MattermostStrings.invalidAddress : MattermostStrings.serverHint)
+                .font(Theme.subFont)
+                .foregroundStyle(invalid ? Theme.critical : Theme.textTertiary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 4)
 
             HStack(spacing: 8) {
                 Spacer(minLength: 0)
-                ModuleButton(label: MattermostStrings.cancel) { service.back() }
-                ModuleButton(label: MattermostStrings.open, kind: .light, enabled: !trimmed.isEmpty) { submit() }
+                ModuleButton(label: L10n.t(.mailCancel)) { service.back() }
+                ModuleButton(label: L10n.t(.licManageOpen), kind: .light, enabled: !trimmed.isEmpty, action: submit)
             }
             Spacer(minLength: 0)
         }
         .padding(.horizontal, Theme.panelInset)
         .padding(.bottom, Theme.panelInset)
-        .onSubmit { submit() }
+        .onSubmit(submit)
         .onChange(of: address) { invalid = false }
         .animation(Theme.stateSpring, value: invalid)
         .onAppear { focused = true }
@@ -65,13 +64,5 @@ struct MattermostSignInView: View {
         }
         let existing = service.accounts.filter { $0.messenger == .mattermost }
         service.add(WebClientAccounts.newMattermostAccount(server: server, existing: existing))
-    }
-
-    private func note(_ text: String, color: Color) -> some View {
-        Text(text)
-            .font(Theme.subFont)
-            .foregroundStyle(color)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 4)
     }
 }

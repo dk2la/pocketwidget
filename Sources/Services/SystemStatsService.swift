@@ -5,7 +5,7 @@ import OSLog
 
 /// Samples CPU load, memory pressure and network throughput. All readings
 /// come from Mach/BSD calls — cheap, but pointless while nobody is looking,
-/// so the poll loop only runs while at least one observer is registered.
+/// so nothing runs here on its own: the System module asks for each sample.
 @MainActor
 @Observable
 final class SystemStatsService {
@@ -13,7 +13,7 @@ final class SystemStatsService {
     private(set) var cpuUsage: Double = 0
     /// Bytes.
     private(set) var memoryUsed: UInt64 = 0
-    private(set) var memoryTotal: UInt64 = ProcessInfo.processInfo.physicalMemory
+    let memoryTotal = ProcessInfo.processInfo.physicalMemory
     /// Bytes per second.
     private(set) var downloadRate: Double = 0
     private(set) var uploadRate: Double = 0
@@ -25,56 +25,26 @@ final class SystemStatsService {
     @ObservationIgnored private var demoDownload: Double = 2_600_000
     @ObservationIgnored private var demoTick = 0
 
-    /// Number of live `beginObserving()` calls without a matching end.
-    /// Sampling runs only while this is above zero.
-    @ObservationIgnored private(set) var observerCount = 0
-    @ObservationIgnored private var pollTask: Task<Void, Never>?
-    @ObservationIgnored private var previousTicks: (busy: UInt64, total: UInt64)?
+    @ObservationIgnored private var previousLoad: host_cpu_load_info?
     @ObservationIgnored private var previousTraffic: (rx: UInt64, tx: UInt64, at: Date)?
     @ObservationIgnored private var didLogFirstSample = false
-    @ObservationIgnored private let log = Logger(subsystem: "com.dk2la.pocket", category: "stats")
+    private let log = Logger(subsystem: "com.dk2la.pocket", category: "stats")
 
     /// `mach_host_self()` hands out a fresh send right on every call and
     /// they are never returned, so the port is fetched once and kept.
-    @ObservationIgnored private let hostPort: mach_port_t
-    @ObservationIgnored private let pageSize: UInt64
+    private let hostPort: mach_port_t
+    private let pageSize: UInt64
 
     init() {
         hostPort = mach_host_self()
-        var hostPageSize: vm_size_t = 0
-        host_page_size(hostPort, &hostPageSize)
-        pageSize = UInt64(hostPageSize)
+        var size: vm_size_t = 0
+        host_page_size(hostPort, &size)
+        pageSize = UInt64(size)
     }
 
-    // MARK: - Observers
-
-    /// Registers a reader. The first one starts the poll loop with an
-    /// immediate sample so the UI is not blank until the next tick.
-    func beginObserving() {
-        observerCount += 1
-        guard observerCount == 1, pollTask == nil else { return }
-        pollTask = Task { [weak self] in
-            // The very first pass has no baseline for the CPU/network deltas,
-            // so the second sample follows quickly; after that, every 2 s.
-            var interval: Duration = .milliseconds(500)
-            while !Task.isCancelled {
-                self?.sample()
-                try? await Task.sleep(for: interval)
-                interval = .seconds(2)
-            }
-        }
-    }
-
-    /// Unregisters a reader. When the last one leaves the loop stops; the
-    /// previous tick baselines are kept so the next open shows a value at once.
-    func endObserving() {
-        observerCount = max(0, observerCount - 1)
-        guard observerCount == 0 else { return }
-        pollTask?.cancel()
-        pollTask = nil
-    }
-
-    private func sample() {
+    /// The very first sample has no baseline for the CPU and network deltas;
+    /// later ones do, across a pause too, so the next open shows a value at once.
+    func sample() {
         if isDemo {
             sampleDemo()
             return
@@ -107,7 +77,7 @@ final class SystemStatsService {
     func exitDemo() {
         guard isDemo else { return }
         isDemo = false
-        previousTicks = nil
+        previousLoad = nil
         previousTraffic = nil
         sample()
     }
@@ -126,58 +96,37 @@ final class SystemStatsService {
     // MARK: - CPU
 
     private func sampleCPU() {
-        var cpuCount: natural_t = 0
-        var info: processor_info_array_t?
-        var infoCount: mach_msg_type_number_t = 0
-        guard host_processor_info(
-            hostPort, PROCESSOR_CPU_LOAD_INFO, &cpuCount, &info, &infoCount
-        ) == KERN_SUCCESS, let info else { return }
-        defer {
-            vm_deallocate(
-                mach_task_self_,
-                vm_address_t(UInt(bitPattern: info)),
-                vm_size_t(infoCount) * vm_size_t(MemoryLayout<integer_t>.size)
-            )
+        guard let load = hostStatistics(HOST_CPU_LOAD_INFO, host_cpu_load_info()) else { return }
+        // Ticks of all cores since boot: user, system, idle, nice. The
+        // counters are 32-bit and wrap.
+        let ticks = load.cpu_ticks
+        if let previous = previousLoad?.cpu_ticks {
+            let busy = Double(ticks.0 &- previous.0) + Double(ticks.1 &- previous.1) + Double(ticks.3 &- previous.3)
+            let idle = Double(ticks.2 &- previous.2)
+            if busy + idle > 0 { cpuUsage = busy / (busy + idle) }
         }
+        previousLoad = load
+    }
 
-        var busy: UInt64 = 0
-        var total: UInt64 = 0
-        for cpu in 0..<Int(cpuCount) {
-            let base = cpu * Int(CPU_STATE_MAX)
-            let user = UInt64(info[base + Int(CPU_STATE_USER)])
-            let system = UInt64(info[base + Int(CPU_STATE_SYSTEM)])
-            let nice = UInt64(info[base + Int(CPU_STATE_NICE)])
-            let idle = UInt64(info[base + Int(CPU_STATE_IDLE)])
-            busy += user + system + nice
-            total += user + system + nice + idle
+    private func hostStatistics<Info>(_ flavor: Int32, _ empty: Info) -> Info? {
+        var info = empty
+        var count = mach_msg_type_number_t(MemoryLayout<Info>.size / MemoryLayout<integer_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) { pointer in
+            pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                host_statistics64(hostPort, flavor, $0, &count)
+            }
         }
-
-        if let previous = previousTicks, total > previous.total {
-            let busyDelta = Double(busy - previous.busy)
-            let totalDelta = Double(total - previous.total)
-            cpuUsage = totalDelta > 0 ? min(1, busyDelta / totalDelta) : 0
-        }
-        previousTicks = (busy, total)
+        return result == KERN_SUCCESS ? info : nil
     }
 
     // MARK: - Memory
 
     private func sampleMemory() {
-        var stats = vm_statistics64()
-        var count = mach_msg_type_number_t(
-            MemoryLayout<vm_statistics64>.size / MemoryLayout<integer_t>.size
-        )
-        let result = withUnsafeMutablePointer(to: &stats) { pointer in
-            pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
-                host_statistics64(hostPort, HOST_VM_INFO64, $0, &count)
-            }
-        }
-        guard result == KERN_SUCCESS else { return }
+        guard let pages = hostStatistics(HOST_VM_INFO64, vm_statistics64()) else { return }
         // "Used" the way Activity Monitor counts it: app + wired + compressed.
-        let used = (UInt64(stats.internal_page_count)
-            + UInt64(stats.wire_count)
-            + UInt64(stats.compressor_page_count)) * pageSize
-        memoryUsed = used
+        memoryUsed = (UInt64(pages.internal_page_count)
+            + UInt64(pages.wire_count)
+            + UInt64(pages.compressor_page_count)) * pageSize
     }
 
     // MARK: - Network
@@ -196,9 +145,8 @@ final class SystemStatsService {
                   sockaddr.pointee.sa_family == UInt8(AF_LINK),
                   let dataPointer = current.pointee.ifa_data
             else { continue }
-            let name = String(cString: current.pointee.ifa_name)
             // Physical interfaces only — skip loopback, tunnels, bridges.
-            guard name.hasPrefix("en") else { continue }
+            guard strncmp(current.pointee.ifa_name, "en", 2) == 0 else { continue }
             let data = dataPointer.assumingMemoryBound(to: if_data.self).pointee
             rx += UInt64(data.ifi_ibytes)
             tx += UInt64(data.ifi_obytes)

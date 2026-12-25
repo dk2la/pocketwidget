@@ -11,15 +11,12 @@ final class AssistantSetupPlanTests: XCTestCase {
         node: Bool = false,
         homebrew: Bool = false
     ) -> AssistantSetupFacts {
-        AssistantSetupFacts(
-            claudePath: claude,
-            codexPath: codex,
-            hasClaudeApp: claudeApp,
-            hasChatGPTApp: chatGPTApp,
-            hasCurl: curl,
-            hasNode: node,
-            hasHomebrew: homebrew
-        )
+        var facts = AssistantSetupFacts(hasCurl: curl, hasNode: node, hasHomebrew: homebrew)
+        facts.programs[.claudeCode] = claude
+        facts.programs[.codex] = codex
+        if claudeApp { facts.desktopApps.insert(.claudeCode) }
+        if chatGPTApp { facts.desktopApps.insert(.codex) }
+        return facts
     }
 
     func testAFoundProgramConnectsWithOneClick() {
@@ -124,11 +121,6 @@ final class AssistantSetupPlanTests: XCTestCase {
         XCTAssertEqual(AssistantTerminalScript.quoted("/usr/bin/codex"), "'/usr/bin/codex'")
         XCTAssertEqual(AssistantTerminalScript.quoted("/it's/codex"), "'/it'\\''s/codex'")
     }
-
-    func testScriptButtonSaysWhatItWillDo() {
-        XCTAssertTrue(AssistantSetupPlan.needsInstall(.claudeCode, facts: facts()))
-        XCTAssertFalse(AssistantSetupPlan.needsInstall(.claudeCode, facts: facts(claude: "/x/claude")))
-    }
 }
 
 /// Reading the answer of the test request.
@@ -191,7 +183,7 @@ final class ClaudeSafeModeTests: XCTestCase {
 /// waiting, connected.
 @MainActor
 final class AssistantSetupFlowTests: XCTestCase {
-    private var facts = AssistantSetupFacts(claudePath: "/bin/claude", hasCurl: true)
+    private var facts = AssistantSetupFacts(programs: [.claudeCode: "/bin/claude"], hasCurl: true)
     /// Answers of the test request, in order; the last one repeats.
     private var probeResults: [Result<Void, Error>] = [.success(())]
     private var probed: [(AssistantConfig, String)] = []
@@ -208,42 +200,6 @@ final class AssistantSetupFlowTests: XCTestCase {
     private var duringProbe: (() -> Void)?
 
     private let signedOut: Result<Void, Error> = .failure(CLIAssistantClient.CLIError.failed("Not logged in · Please run /login"))
-
-    private func makeFlow() -> AssistantSetupFlow {
-        let flow = AssistantSetupFlow(ports: AssistantSetupFlow.Ports(
-            detect: { [unowned self] in facts },
-            probe: { [unowned self] config, key in
-                probed.append((config, key))
-                duringProbe?()
-                let index = min(probed.count, probeResults.count) - 1
-                return probeResults[index]
-            },
-            openTerminal: { [unowned self] script in
-                scripts.append(script)
-                return terminalOpens
-            },
-            sleep: { [unowned self] duration in
-                slept.append(duration)
-                duringSleep?(slept.count)
-            },
-            currentConfig: { [unowned self] in stored },
-            storedKey: { [unowned self] in storedKey },
-            save: { [unowned self] config, key in
-                guard saveSucceeds else { return false }
-                saved.append((config, key))
-                stored = config
-                return true
-            }
-        ))
-        return flow
-    }
-
-    private func openedFlow() async -> AssistantSetupFlow {
-        let flow = makeFlow()
-        flow.setVisible(true)
-        await flow.refresh()
-        return flow
-    }
 
     // MARK: - Chooser
 
@@ -272,7 +228,7 @@ final class AssistantSetupFlowTests: XCTestCase {
 
     func testNothingIsPickedSilently() async {
         // Both programs are on the Mac; still nobody is connected.
-        facts = AssistantSetupFacts(claudePath: "/bin/claude", codexPath: "/bin/codex", hasCurl: true)
+        facts = AssistantSetupFacts(programs: [.claudeCode: "/bin/claude", .codex: "/bin/codex"], hasCurl: true)
         let flow = await openedFlow()
         XCTAssertEqual(flow.phase, .chooser)
         XCTAssertTrue(probed.isEmpty)
@@ -282,7 +238,7 @@ final class AssistantSetupFlowTests: XCTestCase {
     }
 
     func testCardsFollowWhatIsOnTheMac() async {
-        facts = AssistantSetupFacts(hasChatGPTApp: true, hasCurl: true)
+        facts = AssistantSetupFacts(desktopApps: [.codex], hasCurl: true)
         let flow = await openedFlow()
         XCTAssertEqual(flow.card(for: .claudeCode), AssistantProviderCard(status: .missing, action: .installAndSignIn))
         XCTAssertEqual(flow.card(for: .codex), AssistantProviderCard(status: .appOnly, action: .installAndSignIn))
@@ -362,7 +318,7 @@ final class AssistantSetupFlowTests: XCTestCase {
 
     func testModelNamesDoNotCarryAcrossProviders() async {
         stored = AssistantConfig(provider: .claudeCode, model: "opus")
-        facts.codexPath = "/bin/codex"
+        facts.programs[.codex] = "/bin/codex"
         let flow = await openedFlow()
         flow.open()
         await flow.connect(.codex)
@@ -476,7 +432,7 @@ final class AssistantSetupFlowTests: XCTestCase {
         let flow = await openedFlow()
         // The installer finishes during the third wait.
         duringSleep = { [unowned self] count in
-            if count == 3 { facts.codexPath = "/Users/me/.local/bin/codex" }
+            if count == 3 { facts.programs[.codex] = "/Users/me/.local/bin/codex" }
         }
         flow.startSignIn(.codex)
         await flow.pollingEnded()
@@ -509,7 +465,7 @@ final class AssistantSetupFlowTests: XCTestCase {
 
     func testPollingStopsWhenTheProviderChanges() async {
         probeResults = [signedOut]
-        facts = AssistantSetupFacts(claudePath: "/bin/claude", codexPath: "/bin/codex", hasCurl: true)
+        facts = AssistantSetupFacts(programs: [.claudeCode: "/bin/claude", .codex: "/bin/codex"], hasCurl: true)
         let flow = await openedFlow()
         await flow.connect(.claudeCode)
         duringSleep = { count in
@@ -520,6 +476,24 @@ final class AssistantSetupFlowTests: XCTestCase {
         XCTAssertEqual(probed.count, 1)
         XCTAssertEqual(flow.phase, .ownKey)
         XCTAssertFalse(flow.isPolling)
+    }
+
+    func testAnAnswerToAnEarlierWaitDoesNotEndTheNewOne() async {
+        let late = Result<Void, Error>.failure(CLIAssistantClient.CLIError.timedOut)
+        probeResults = [late, .success(())]
+        let flow = await openedFlow()
+        // Cancelled and started again while the first check is on its way.
+        duringProbe = { [unowned self] in
+            duringProbe = nil
+            flow.cancelWaiting()
+            flow.startSignIn(.claudeCode)
+        }
+        flow.startSignIn(.claudeCode)
+        await flow.pollingEnded()
+        XCTAssertEqual(probed.count, 2)
+        XCTAssertEqual(slept.count, 2)
+        XCTAssertEqual(saved.count, 1)
+        XCTAssertEqual(flow.phase, .closed)
     }
 
     func testCancelWaitingReturnsToTheChooser() async {
@@ -645,6 +619,44 @@ final class AssistantSetupFlowTests: XCTestCase {
 }
 
 /// The four questions offered in an empty chat.
+private extension AssistantSetupFlowTests {
+    func makeFlow() -> AssistantSetupFlow {
+        let flow = AssistantSetupFlow(ports: AssistantSetupFlow.Ports(
+            detect: { [unowned self] in facts },
+            probe: { [unowned self] config, key in
+                probed.append((config, key))
+                duringProbe?()
+                let index = min(probed.count, probeResults.count) - 1
+                return probeResults[index]
+            },
+            openTerminal: { [unowned self] script in
+                scripts.append(script)
+                return terminalOpens
+            },
+            sleep: { [unowned self] duration in
+                slept.append(duration)
+                duringSleep?(slept.count)
+            },
+            currentConfig: { [unowned self] in stored },
+            storedKey: { [unowned self] in storedKey },
+            save: { [unowned self] config, key in
+                guard saveSucceeds else { return false }
+                saved.append((config, key))
+                stored = config
+                return true
+            }
+        ))
+        return flow
+    }
+
+    func openedFlow() async -> AssistantSetupFlow {
+        let flow = makeFlow()
+        flow.setVisible(true)
+        await flow.refresh()
+        return flow
+    }
+}
+
 @MainActor
 final class AssistantSuggestionTests: XCTestCase {
     func testFourSuggestionsInEveryLanguage() {
@@ -670,5 +682,14 @@ final class AssistantSuggestionTests: XCTestCase {
         XCTAssertTrue(AssistantSuggestion.isOffered(transcriptIsEmpty: true, isThinking: false))
         XCTAssertFalse(AssistantSuggestion.isOffered(transcriptIsEmpty: false, isThinking: false))
         XCTAssertFalse(AssistantSuggestion.isOffered(transcriptIsEmpty: true, isThinking: true))
+    }
+}
+
+private extension AssistantSetupFlow {
+    var isPolling: Bool { polledProvider != nil }
+
+    /// Returns once no check is running.
+    func pollingEnded() async {
+        await pollTask?.value
     }
 }

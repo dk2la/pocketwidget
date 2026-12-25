@@ -28,7 +28,6 @@ enum ProcessReader {
             guard proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &info, infoSize) == infoSize else { continue }
             entries.append(ProcessSnapshot.Entry(
                 pid: pid,
-                name: name(of: pid),
                 cpuTime: nanos(info.pti_total_user &+ info.pti_total_system),
                 resident: info.pti_resident_size
             ))
@@ -36,7 +35,7 @@ enum ProcessReader {
         return ProcessSnapshot(takenAt: nanos(mach_absolute_time()), processes: entries)
     }
 
-    private static func name(of pid: pid_t) -> String {
+    static func name(of pid: pid_t) -> String {
         var short = [CChar](repeating: 0, count: Int(MAXCOMLEN) * 2 + 1)
         let shortName = proc_name(pid, &short, UInt32(short.count)) > 0 ? string(short) : "\(pid)"
         var path = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
@@ -50,51 +49,35 @@ enum ProcessReader {
     }
 }
 
-/// Per-process CPU and memory for the System module's top list. Polls only
-/// while an observer is registered, like `SystemStatsService`.
+/// Per-process CPU and memory for the System module's top list, read when
+/// the module asks, like `SystemStatsService`.
 @MainActor
 @Observable
 final class ProcessMonitor {
-    /// Every readable process at the last pass.
+    /// The heaviest processes at the last pass, by CPU and by memory.
     private(set) var loads: [ProcessLoad] = []
 
-    @ObservationIgnored private(set) var observerCount = 0
-    @ObservationIgnored private var pollTask: Task<Void, Never>?
     @ObservationIgnored private var previous: ProcessSnapshot?
 
-    func beginObserving() {
-        observerCount += 1
-        guard observerCount == 1, pollTask == nil else { return }
-        pollTask = Task { [weak self] in
-            // The first pass is only a baseline, so the second follows quickly.
-            var interval: Duration = .milliseconds(500)
-            while !Task.isCancelled {
-                await self?.sample()
-                try? await Task.sleep(for: interval)
-                interval = .seconds(2)
-            }
-        }
-    }
-
-    /// The baseline is dropped: after a pause, old CPU times would average
-    /// the whole gap into one reading.
-    func endObserving() {
-        observerCount = max(0, observerCount - 1)
-        guard observerCount == 0 else { return }
-        pollTask?.cancel()
-        pollTask = nil
+    /// After a pause, old CPU times would average the whole gap into one
+    /// reading: the next pass becomes a new baseline.
+    func dropBaseline() {
         previous = nil
     }
 
-    private func sample() async {
+    func sample() async {
+        let previous = previous
         // Several hundred syscalls: off the main thread.
-        let current = await Task.detached(priority: .utility) { ProcessReader.snapshot() }.value
-        guard pollTask != nil else { return }
+        let (current, heaviest) = await Task.detached(priority: .utility) {
+            let current = ProcessReader.snapshot()
+            let loads = ProcessLoad.loads(previous: previous, current: current)
+            return (current, ProcessLoad.heaviest(loads, count: TopProcessesSection.count, name: ProcessReader.name(of:)))
+        }.value
         // A baseline-only pass reads 0 % everywhere; keep the last list
         // on screen rather than flash a memory-ordered one.
         if previous != nil || loads.isEmpty {
-            loads = ProcessLoad.loads(previous: previous, current: current)
+            loads = heaviest
         }
-        previous = current
+        self.previous = current
     }
 }

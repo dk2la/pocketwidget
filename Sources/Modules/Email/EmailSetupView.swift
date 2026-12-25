@@ -1,12 +1,10 @@
-import AppKit
 import SwiftUI
 
 /// Mail on the Settings → Accounts page. The saved account with Change (a
 /// password account), Remove and, once its access is gone, Sign in again;
-/// setup itself is the mail service's one `MailSetupFlow`, the same
-/// the Mail module shows, so the routes per provider, the wait for the
-/// browser and the messages are the same in both places, and setup begun in
-/// one is the setup the other shows.
+/// setup itself is the mail service's one `MailSetupFlow` in the same form
+/// the Mail module shows, so setup begun in one is the setup the other
+/// shows.
 struct EmailSetupView: View {
     var service: EmailService
 
@@ -15,9 +13,11 @@ struct EmailSetupView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let config = service.config, service.needsSignInAgain {
-                signInAgain(config)
+                accountRow(config)
+                signInAgainState.padding(.bottom, 12)
             } else if flow.isActive {
-                setupForm
+                // Removing the account ends setup too.
+                MailSetupForm(flow: flow, onRemove: service.config == nil ? nil : { service.removeAccount() })
             } else if let config = service.config {
                 accountRow(config)
             } else {
@@ -26,190 +26,58 @@ struct EmailSetupView: View {
                 }
             }
         }
+        .environment(\.mailSetupPlace, .settings)
         // No account (or one without its secret): the form is right there,
         // as it always was on this page.
         .onAppear {
             if service.needsSetup { service.beginSetup() }
         }
         .animation(Theme.stateSpring, value: flow.isActive)
-        .animation(Theme.stateSpring, value: flow.phase)
-        .animation(Theme.stateSpring, value: flow.route)
-        .animation(Theme.stateSpring, value: flow.draft.provider)
-        .animation(Theme.stateSpring, value: flow.passwordWasPickedUp)
+        .animatesMailSetup(flow)
     }
 
-    // MARK: - Saved account
-
     private func accountRow(_ config: EmailAccountConfig) -> some View {
-        let provider = EmailProvider(rawValue: config.presetID) ?? .custom
-        let how = config.auth == .signIn
-            ? L10n.f(.mailSignedInWith, provider.signInName)
-            : L10n.t(.mailPasswordAccount)
-        return SettingRow(title: config.email, subtitle: how) {
+        SettingRow(title: config.email, subtitle: accountStatus(config)) {
             HStack(spacing: 14) {
                 PaletteButton(L10n.t(.mailRemove), color: Theme.critical.opacity(0.9)) {
                     service.removeAccount()
                 }
-                // A signed-in account changes by Remove and adding again.
-                if config.auth == .password {
+                if service.needsSignInAgain {
+                    if service.canSignInAgain {
+                        let busy = flow.phase == .connecting || flow.phase == .waitingForBrowser
+                        PaletteButton(L10n.t(busy ? .mailChecking : .mailSignInAgain), filled: true) {
+                            service.signInAgain()
+                        }
+                        .disabled(busy)
+                    }
+                } else if config.auth == .password {
+                    // A signed-in account changes by Remove and adding again.
                     PaletteButton(L10n.t(.mailChangeAccount), filled: true) { service.beginSetup() }
                 }
             }
         }
     }
 
-    /// A signed-in account whose access is gone: the module's "Sign in
-    /// again", for the connected address, with the same wait and reasons.
+    private func accountStatus(_ config: EmailAccountConfig) -> String {
+        if service.needsSignInAgain { return L10n.t(.mailSignedOut) }
+        guard config.auth == .signIn else { return L10n.t(.mailPasswordAccount) }
+        return L10n.f(.mailSignedInWith, (EmailProvider(rawValue: config.presetID) ?? .custom).signInName)
+    }
+
+    /// Under a signed-in account whose access is gone: the module's "Sign
+    /// in again" for the connected address, with the same wait and reasons.
     @ViewBuilder
-    private func signInAgain(_ config: EmailAccountConfig) -> some View {
-        let busy = flow.phase == .connecting || flow.phase == .waitingForBrowser
-        SettingRow(title: config.email, subtitle: L10n.t(.mailSignedOut)) {
-            HStack(spacing: 14) {
-                PaletteButton(L10n.t(.mailRemove), color: Theme.critical.opacity(0.9)) {
-                    service.removeAccount()
-                }
-                if service.canSignInAgain {
-                    PaletteButton(busy ? L10n.t(.mailChecking) : L10n.t(.mailSignInAgain), filled: true) {
-                        service.signInAgain()
-                    }
-                    .disabled(busy)
-                }
-            }
-        }
+    private var signInAgainState: some View {
         if !service.canSignInAgain {
             // A build without the provider's identifier: a plain line, not
             // a button that cannot work.
-            MailSetupNote(text: L10n.t(.mailSignInNotAvailable), place: .settings)
-                .padding(.bottom, 12)
+            MailSetupNote(text: L10n.t(.mailSignInNotAvailable))
         } else if flow.phase == .waitingForBrowser {
-            MailSignInWaitingCard { flow.cancelSignIn() }
-                .padding(.bottom, 12)
+            MailSignInWaitingCard(flow: flow)
         } else if case .failed = flow.phase {
             VStack(alignment: .leading, spacing: 10) {
-                MailSetupFailureNote(flow: flow, passwordOffered: false, place: .settings)
-            }
-            .padding(.bottom, 12)
-        }
-    }
-
-    // MARK: - Setup
-
-    @ViewBuilder
-    private var setupForm: some View {
-        SettingRow(title: L10n.t(.mailProvider)) {
-            WindowSegmented(
-                options: EmailProvider.allCases.map { ($0, $0.title) },
-                selection: Binding(get: { flow.draft.provider }, set: { flow.select($0) })
-            )
-        }
-        Hairline(color: Palette.hairline)
-        switch flow.route {
-        case .signIn: signInChoice
-        case .password: passwordForm
-        }
-    }
-
-    /// Sign-in first, "Connect with a password" under it — the module's
-    /// choice, with its button and waiting card.
-    @ViewBuilder
-    private var signInChoice: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if flow.phase == .waitingForBrowser {
-                MailSignInWaitingCard { flow.cancelSignIn() }
-            } else {
-                MailSignInChoiceFields(flow: flow, place: .settings)
+                MailSetupFailureNote(flow: flow, passwordOffered: false)
             }
         }
-        .padding(.vertical, 12)
-        if flow.phase != .waitingForBrowser {
-            actionRow {
-                if flow.routes.contains(.password) {
-                    PaletteButton(L10n.t(.mailConnectWithPassword)) { flow.choose(.password) }
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var passwordForm: some View {
-        let draft = Bindable(flow).draft
-        let provider = flow.draft.provider
-        SetupFieldRow(title: L10n.t(.mailAddress)) {
-            TextField("name@example.com", text: draft.email)
-        }
-        Hairline(color: Palette.hairline)
-        SetupFieldRow(title: L10n.t(.mailPassword), subtitle: L10n.t(.mailPasswordHint), width: 200) {
-            SecureField("", text: draft.password)
-        }
-        if provider == .custom {
-            Hairline(color: Palette.hairline)
-            SetupFieldRow(title: L10n.t(.mailImapHost)) {
-                TextField("imap.example.com", text: draft.imapHost)
-                TextField("993", text: draft.imapPort).frame(width: 56)
-            }
-            Hairline(color: Palette.hairline)
-            SetupFieldRow(title: L10n.t(.mailSmtpHost)) {
-                TextField("smtp.example.com", text: draft.smtpHost)
-                TextField("465", text: draft.smtpPort).frame(width: 56)
-            }
-        }
-        if let url = provider.appPasswordURL {
-            Hairline(color: Palette.hairline)
-            VStack(alignment: .leading, spacing: 6) {
-                PaletteButton(L10n.t(.mailGetAppPassword)) { NSWorkspace.shared.open(url) }
-                if flow.passwordWasPickedUp {
-                    Label(L10n.t(.mailPasswordPickedUp), systemImage: "checkmark")
-                        .font(Theme.subFont)
-                        .foregroundStyle(Palette.accent)
-                } else {
-                    MailSetupNote(text: L10n.t(.mailAppPasswordStep), place: .settings)
-                }
-            }
-            .padding(.vertical, 12)
-        }
-        if case .failed = flow.phase {
-            VStack(alignment: .leading, spacing: 10) {
-                MailSetupFailureNote(flow: flow, passwordOffered: true, place: .settings)
-            }
-            .padding(.top, 8)
-        }
-        Hairline(color: Palette.hairline)
-        actionRow {
-            // The way back to the provider's sign-in.
-            if flow.routes.contains(.signIn) {
-                PaletteButton(L10n.f(.mailSignInWith, provider.signInName)) { flow.choose(.signIn) }
-            }
-        } trailing: {
-            PaletteButton(
-                flow.phase == .connecting ? L10n.t(.mailChecking) : L10n.t(.mailConnect),
-                filled: true
-            ) {
-                Task { await flow.connect() }
-            }
-            .disabled(!flow.canConnect)
-        }
-    }
-
-    // MARK: - Pieces
-
-    /// The other route on the left; Remove (for a saved account), Cancel and
-    /// the route's own button on the right.
-    private func actionRow(
-        @ViewBuilder leading: () -> some View,
-        @ViewBuilder trailing: () -> some View = { EmptyView() }
-    ) -> some View {
-        HStack(spacing: 14) {
-            leading()
-            Spacer(minLength: 0)
-            if service.config != nil {
-                PaletteButton(L10n.t(.mailRemove), color: Theme.critical.opacity(0.9)) {
-                    // Ends setup too.
-                    service.removeAccount()
-                }
-            }
-            PaletteButton(L10n.t(.mailCancel), color: Palette.ink60) { flow.cancel() }
-            trailing()
-        }
-        .padding(.top, 12)
     }
 }

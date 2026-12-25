@@ -20,20 +20,22 @@ enum NoteSections {
     /// `notes` newest first, as the scan sorts them. The hero (the newest
     /// note) has its own card, so it is left out of the root notes; in a
     /// folder it still counts, or a group would look one note short.
-    static func build(_ notes: [NoteFile], in folder: URL) -> [NoteSection] {
-        let hero = notes.first?.id
-        var order: [String] = []
-        var byPath: [String: [NoteFile]] = [:]
-        for note in notes {
-            let path = folderPath(of: note, in: folder)
-            if path.isEmpty, note.id == hero { continue }
-            if byPath[path] == nil { order.append(path) }
-            byPath[path, default: []].append(note)
+    static func build(_ notes: [NoteFile]) -> [NoteSection] {
+        var root = NoteSection(path: "", notes: [])
+        var folders: [NoteSection] = []
+        var indices: [String: Int] = [:]
+        for (position, note) in notes.enumerated() {
+            if note.folder.isEmpty {
+                if position > 0 { root.notes.append(note) }
+            } else if let index = indices[note.folder] {
+                folders[index].notes.append(note)
+            } else {
+                // First-seen order is newest-note order.
+                indices[note.folder] = folders.count
+                folders.append(NoteSection(path: note.folder, notes: [note]))
+            }
         }
-        // First-seen order is newest-note order; the root goes on top.
-        let folders = order.filter { !$0.isEmpty }
-        let paths = (byPath[""] == nil ? [] : [""]) + folders
-        return paths.map { NoteSection(path: $0, notes: byPath[$0] ?? []) }
+        return (root.notes.isEmpty ? [] : [root]) + folders
     }
 
     /// Note ids in the order the list draws them, for Shift ranges: the
@@ -50,10 +52,5 @@ enum NoteSections {
             .flatMap { $0.notes.map(\.id) }
         guard let hero, !rows.contains(hero) else { return rows }
         return [hero] + rows
-    }
-
-    static func folderPath(of note: NoteFile, in folder: URL) -> String {
-        guard let relative = NotesTrash.relativePath(of: note.url, in: folder) else { return "" }
-        return (relative as NSString).deletingLastPathComponent
     }
 }

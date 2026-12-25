@@ -30,9 +30,9 @@ struct MailStage: View {
 
     var body: some View {
         StagePanel(title: ModuleTab.email.title, badge: "\(unread)") {
-            StageGlyph("square.and.pencil")
-            StageGlyph("magnifyingglass")
-            StageGlyph("arrow.clockwise")
+            StageGlyph(systemName: "square.and.pencil")
+            StageGlyph(systemName: "magnifyingglass")
+            StageGlyph(systemName: "arrow.clockwise")
                 .rotationEffect(.degrees(refreshTurns * 360))
         } content: {
             VStack(spacing: 6) {
@@ -70,18 +70,12 @@ struct MailStage: View {
                         .scaleEffect(unread ? 1 : 0.4)
                         .animation(.easeOut(duration: 0.2), value: unread)
                 }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(mail.sender)
-                    .font(Theme.bodyFont)
-                    .fontWeight(unread ? .semibold : .medium)
-                    .lineLimit(1)
-                    .foregroundStyle(unread ? Theme.textPrimary : Theme.textSecondary)
-                Text(L10n.t(mail.subject))
-                    .font(Theme.subFont)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .foregroundStyle(Theme.textTertiary)
-            }
+            StageRowText(
+                title: mail.sender,
+                weight: unread ? .semibold : .medium,
+                color: unread ? Theme.textPrimary : Theme.textSecondary,
+                detail: L10n.t(mail.subject)
+            )
             Spacer(minLength: 0)
             Text(mail.time)
                 .font(Theme.readoutSFont)
@@ -139,31 +133,23 @@ struct MailStage: View {
         }
     }
 
-    private func play() async -> Bool {
-        guard await beat(0.9) else { return false }
-        withAnimation(.easeInOut(duration: 0.6)) { refreshTurns += 1 }
-        guard await beat(0.55) else { return false }
-        withAnimation(Theme.stateSpring) { arrived = true }
-        guard await beat(1.1) else { return false }
-        withAnimation(Theme.stateSpring) { opened = true }
-        guard await beat(0.6) else { return false }
-        for count in 1...reply.count {
-            typed = count
-            guard await beat(0.045) else { return false }
-        }
-        guard await beat(0.45) else { return false }
-        sendPressed = true
-        guard await beat(0.12) else { return false }
-        sendPressed = false
+    private func play() async throws {
+        try await beat(0.9, .easeInOut(duration: 0.6)) { refreshTurns += 1 }
+        try await beat(0.55, Theme.stateSpring) { arrived = true }
+        try await beat(1.1, Theme.stateSpring) { opened = true }
+        try await beat(0.6)
+        try await count(to: reply.count, every: 0.045) { typed = $0 }
+        try await beat(0.45) { sendPressed = true }
+        try await beat(0.12) { sendPressed = false }
         withAnimation(.easeOut(duration: 0.25)) { sent = true }
-        guard await beat(2.4) else { return false }
-        withAnimation(.easeIn(duration: 0.3)) {
+        try await beat(2.4, .easeIn(duration: 0.3)) {
             arrived = false
             opened = false
         }
-        guard await beat(0.5) else { return false }
-        typed = 0
-        sent = false
-        return await beat(0.3)
+        try await beat(0.5) {
+            typed = 0
+            sent = false
+        }
+        try await beat(0.3)
     }
 }

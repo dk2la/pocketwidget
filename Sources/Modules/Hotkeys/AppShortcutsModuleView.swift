@@ -17,22 +17,16 @@ struct AppShortcutsModuleView: View {
     /// The chosen file was not the app's key preset; shown for a moment.
     @State private var importFailed = false
 
-    private enum EditorTarget: Identifiable {
-        case new
-        case existing(AppShortcut)
-
-        var id: String {
-            switch self {
-            case .new: "new"
-            case let .existing(shortcut): shortcut.id
-            }
-        }
+    private struct EditorTarget: Identifiable {
+        /// nil: a new shortcut.
+        var original: AppShortcut?
+        var id: String { original?.id ?? "new" }
     }
 
     var body: some View {
         Group {
             if let editing {
-                ShortcutEditorView(service: service, original: original(of: editing)) {
+                ShortcutEditorView(service: service, original: editing.original) {
                     self.editing = nil
                 }
                 .id(editing.id)
@@ -57,18 +51,13 @@ struct AppShortcutsModuleView: View {
         }
     }
 
-    private func original(of target: EditorTarget) -> AppShortcut? {
-        if case let .existing(shortcut) = target { return shortcut }
-        return nil
-    }
-
     // MARK: - List
 
     private var list: some View {
-        let listing = listing
+        let listing = service.listing()
         let state = ShortcutListState(
             hasApp: service.target != nil,
-            shownCount: listing.count,
+            shownCount: listing.sections.reduce(0) { $0 + $1.shortcuts.count },
             query: service.query,
             isSettled: service.snapshot != nil || service.supportsPresetImport
         )
@@ -76,8 +65,8 @@ struct AppShortcutsModuleView: View {
             if let target = service.target {
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 18) {
-                        hero(target)
-                        content(listing, state: state)
+                        hero(target, total: listing.total)
+                        content(listing.sections, state: state)
                     }
                 }
                 .emptyScreen(when: state == .noShortcuts) {
@@ -85,11 +74,11 @@ struct AppShortcutsModuleView: View {
                     // re-read and preset import, the ways out of empty.
                     VStack(alignment: .leading, spacing: 10) {
                         VStack(alignment: .leading, spacing: 18) {
-                            hero(target)
+                            hero(target, total: listing.total)
                             ModuleEmptyScreen(label: L10n.t(.keysNone), sublabel: L10n.t(.keysNoneSub))
                         }
                         EmptyActionBar(label: L10n.t(.keysAddOwn)) {
-                            editing = .new
+                            editing = EditorTarget()
                         }
                     }
                 }
@@ -101,7 +90,7 @@ struct AppShortcutsModuleView: View {
         }
     }
 
-    private func hero(_ target: AppShortcutsService.TargetApp) -> some View {
+    private func hero(_ target: AppShortcutsService.TargetApp, total: Int) -> some View {
         HeroCard {
             HStack(spacing: 12) {
                 if let icon = target.icon {
@@ -112,7 +101,7 @@ struct AppShortcutsModuleView: View {
                     IconTile(systemName: "keyboard", size: 36)
                 }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(heroCaption)
+                    Text(heroCaption(total: total))
                         .heroCaption()
                     Text(target.name)
                         .font(Theme.heroFont)
@@ -158,11 +147,10 @@ struct AppShortcutsModuleView: View {
         }
     }
 
-    private var heroCaption: String {
+    private func heroCaption(total: Int) -> String {
         if service.isReading { return L10n.t(.keysReading) }
-        let count = service.menuShortcuts.count + service.presetShortcuts.count + service.customShortcuts.count
-        guard service.snapshot != nil || count > 0 else { return L10n.t(.modKeys) }
-        let caption = L10n.f(.keysCount, count)
+        guard service.snapshot != nil || total > 0 else { return L10n.t(.modKeys) }
+        let caption = L10n.f(.keysCount, total)
         guard service.supportsPresetImport else { return caption }
         return caption + " · " + L10n.t(service.hasImportedPreset ? .keysFromFile : .keysBuiltInSet)
     }
@@ -198,44 +186,12 @@ struct AppShortcutsModuleView: View {
         .fixedSize()
     }
 
-    /// The shortcuts left after the search filter, in list order: pinned,
-    /// the user's own, then the app's by menu.
-    private struct Listing {
-        var pinned: [AppShortcut]
-        var custom: [AppShortcut]
-        var menus: [(menu: String, shortcuts: [AppShortcut])]
-
-        var count: Int {
-            pinned.count + custom.count + menus.reduce(0) { $0 + $1.shortcuts.count }
-        }
-    }
-
-    private var listing: Listing {
-        let query = service.query
-        let pinned = service.pinnedShortcuts.filter { service.matches($0, query: query) }
-        let pinnedIDs = Set(pinned.map(\.id))
-        let custom = service.customShortcuts.filter { !pinnedIDs.contains($0.id) && service.matches($0, query: query) }
-        let menus = Self.groupedByMenu(
-            (service.presetShortcuts + service.menuShortcuts)
-                .filter { !pinnedIDs.contains($0.id) && service.matches($0, query: query) }
-        )
-        return Listing(pinned: pinned, custom: custom, menus: menus)
-    }
-
     @ViewBuilder
-    private func content(_ listing: Listing, state: ShortcutListState) -> some View {
+    private func content(_ sections: [AppShortcutsService.ListSection], state: ShortcutListState) -> some View {
         switch state {
         case .shortcuts:
             LazyVStack(alignment: .leading, spacing: 18) {
-                if !listing.pinned.isEmpty {
-                    section(L10n.t(.keysPinned), listing.pinned)
-                }
-                if !listing.custom.isEmpty {
-                    section(L10n.t(.keysMine), listing.custom)
-                }
-                ForEach(listing.menus, id: \.menu) { group in
-                    section(group.menu, group.shortcuts)
-                }
+                ForEach(sections) { section($0) }
             }
         case .noSearchResults:
             // A search that finds nothing is not an empty module.
@@ -248,37 +204,23 @@ struct AppShortcutsModuleView: View {
         }
     }
 
-    private func section(_ title: String, _ shortcuts: [AppShortcut]) -> some View {
+    private func section(_ section: AppShortcutsService.ListSection) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            SectionHeader(title: title, trailing: "\(shortcuts.count)")
+            SectionHeader(title: section.title, trailing: "\(section.shortcuts.count)")
             GroupedCard {
-                ForEach(Array(shortcuts.enumerated()), id: \.element.id) { index, shortcut in
+                ForEach(section.shortcuts) { shortcut in
                     ShortcutRow(
                         shortcut: shortcut,
                         tags: service.tags(of: shortcut),
-                        isPinned: service.isPinned(shortcut),
-                        isLast: index == shortcuts.count - 1,
+                        isPinned: section.isPinned,
+                        isLast: shortcut.id == section.shortcuts.last?.id,
                         onPin: { service.togglePin(shortcut) },
-                        onEdit: { editing = .existing(shortcut) },
+                        onEdit: { editing = EditorTarget(original: shortcut) },
                         onDelete: shortcut.isCustom ? { service.deleteCustom(shortcut) } : nil
                     )
                 }
             }
         }
-    }
-
-    /// Menu shortcuts by top-level menu, in menu bar order.
-    private static func groupedByMenu(_ shortcuts: [AppShortcut]) -> [(menu: String, shortcuts: [AppShortcut])] {
-        var groups: [(menu: String, shortcuts: [AppShortcut])] = []
-        for shortcut in shortcuts {
-            let menu = shortcut.menuPath.first ?? ""
-            if let index = groups.firstIndex(where: { $0.menu == menu }) {
-                groups[index].shortcuts.append(shortcut)
-            } else {
-                groups.append((menu, [shortcut]))
-            }
-        }
-        return groups
     }
 
     private var searchBar: some View {
@@ -298,7 +240,7 @@ struct AppShortcutsModuleView: View {
                 .transition(.opacity.combined(with: .scale(scale: 0.8)))
             }
             ModuleButton(systemName: "plus", height: 30) {
-                editing = .new
+                editing = EditorTarget()
             }
             .help(L10n.t(.keysNew))
         }
@@ -490,31 +432,10 @@ private struct ShortcutEditorView: View {
                 }
             } label: {
                 Group {
-                    if service.isRecording {
-                        HStack(spacing: 7) {
-                            BlinkingDot(color: Theme.accent, size: 5)
-                            Text(L10n.t(.hkRecord))
-                                .font(Theme.subFont)
-                                .fontWeight(.medium)
-                                .foregroundStyle(Theme.accent)
-                        }
-                        .padding(.horizontal, 8)
-                        .frame(height: 26)
-                        .background(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Theme.accentWash)
-                        )
-                    } else if let keys {
+                    if let keys, !service.isRecording {
                         ShortcutKeys(keys: keys)
                     } else {
-                        Text(L10n.t(.hkRecord))
-                            .font(Theme.subFont)
-                            .fontWeight(.medium)
-                            .foregroundStyle(Theme.textSecondary)
-                            .padding(.horizontal, 8)
-                            .frame(height: 26)
-                            .background(
-                                RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Theme.raisedFill)
-                            )
+                        recordPrompt
                     }
                 }
                 .contentShape(Rectangle())
@@ -523,20 +444,34 @@ private struct ShortcutEditorView: View {
         }
     }
 
+    /// "Press keys…", lit while it listens.
+    private var recordPrompt: some View {
+        HStack(spacing: 7) {
+            if service.isRecording { BlinkingDot(color: Theme.accent, size: 5) }
+            Text(L10n.t(.hkRecord))
+                .font(Theme.subFont)
+                .fontWeight(.medium)
+                .foregroundStyle(service.isRecording ? Theme.accent : Theme.textSecondary)
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 26)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(service.isRecording ? Theme.accentWash : Theme.raisedFill)
+        )
+    }
+
     private func save() {
         guard canSave else { return }
         service.cancelRecording()
         var shortcut = original
         if !isMenuItem, let keys {
             let name = title.trimmingCharacters(in: .whitespaces)
-            if var existing = shortcut {
-                existing.title = name
-                existing.keys = keys
-                shortcut = existing
-            } else {
-                shortcut = .custom(title: name, keys: keys)
-            }
-            if let shortcut { service.saveCustom(shortcut) }
+            var edited = original ?? .custom(title: name, keys: keys)
+            edited.title = name
+            edited.keys = keys
+            service.saveCustom(edited)
+            shortcut = edited
         }
         if let shortcut {
             service.setTags(Self.parseTags(tagsText), of: shortcut)

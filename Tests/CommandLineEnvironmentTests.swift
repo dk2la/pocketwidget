@@ -269,10 +269,74 @@ final class CommandLineEnvironmentTests: XCTestCase {
         )
         let client = CLIAssistantClient(provider: .codex, model: "", commandLine: commandLine)
 
-        XCTAssertTrue(client.isInstalled)
+        XCTAssertNotNil(commandLine.locate("codex"))
         let answer = try await client.send(system: "system", prompt: "prompt")
 
         XCTAssertEqual(answer, ([tools.path] + commandLine.folders).joined(separator: ":"))
+    }
+
+    // MARK: - Reading what a program prints
+
+    /// A client for a `codex` or `claude` that runs `body`.
+    private func client(_ provider: AssistantProvider, _ body: String, timeLimit: TimeInterval = 20) throws -> CLIAssistantClient {
+        let tools = try folder("tools-\(UUID().uuidString)")
+        try script(try XCTUnwrap(provider.executableName), in: tools, "#!/bin/sh\n\(body)\n")
+        let commandLine = try environment(shell: fakeShell(path: "\(tools.path):/usr/bin:/bin"))
+        return CLIAssistantClient(provider: provider, model: "", commandLine: commandLine, timeLimit: timeLimit)
+    }
+
+    private func failure(_ client: CLIAssistantClient) async -> CLIAssistantClient.CLIError? {
+        do {
+            _ = try await client.send(system: "s", prompt: "p")
+            return nil
+        } catch {
+            return error as? CLIAssistantClient.CLIError
+        }
+    }
+
+    func testCodexAnswerIsTheLastAgentMessage() async throws {
+        let client = try client(.codex, """
+        echo 'warming up'
+        echo '{"type":"item.completed","item":{"type":"agent_message","text":"first"}}'
+        echo '{"type":"item.completed","item":{"type":"agent_message","text":" second "}}'
+        echo '{"type":"turn.completed","usage":{}}'
+        """)
+        let answer = try await client.send(system: "s", prompt: "p")
+        XCTAssertEqual(answer, "second")
+    }
+
+    func testClaudeAnswerAndFailureComeFromItsResult() async throws {
+        let answer = try await client(.claudeCode, #"echo '{"is_error":false,"result":" hi "}'"#).send(system: "s", prompt: "p")
+        XCTAssertEqual(answer, "hi")
+
+        let refused = await failure(try client(.claudeCode, #"echo '{"is_error":true,"result":"Not logged in"}'"#))
+        guard case .failed("Not logged in") = refused else { return XCTFail("\(String(describing: refused))") }
+        let broken = await failure(try client(.claudeCode, "echo oops >&2; exit 3"))
+        guard case .failed("oops") = broken else { return XCTFail("\(String(describing: broken))") }
+        let silent = await failure(try client(.claudeCode, "true"))
+        guard case .emptyOutput = silent else { return XCTFail("\(String(describing: silent))") }
+    }
+
+    /// More than a pipe holds on both streams at once must not block.
+    func testMuchOutputOnBothStreamsIsRead() async throws {
+        let client = try client(.codex, """
+        /usr/bin/head -c 300000 /dev/zero | /usr/bin/tr '\\0' e >&2
+        /usr/bin/head -c 300000 /dev/zero | /usr/bin/tr '\\0' o
+        """)
+        let answer = try await client.send(system: "s", prompt: "p")
+        XCTAssertEqual(answer.count, 300_000)
+    }
+
+    /// Past the time limit a program is stopped, even one that ignores the
+    /// polite signal.
+    func testProgramThatNeverAnswersIsStopped() async throws {
+        let pidFile = sandbox.appendingPathComponent("cli.pid")
+        let client = try client(.codex, "trap '' TERM; echo $$ > '\(pidFile.path)'; while :; do /bin/sleep 0.2; done", timeLimit: 1)
+        let late = await failure(client)
+        guard case .timedOut = late else { return XCTFail("\(String(describing: late))") }
+        try await Task.sleep(for: .seconds(1))
+        let pid = try XCTUnwrap(pid_t(String(contentsOf: pidFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
+        XCTAssertEqual(kill(pid, 0), -1, "the program must not be left running")
     }
 
     // MARK: - Finding programs

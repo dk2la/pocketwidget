@@ -12,7 +12,6 @@ export const checkoutURL = 'https://buy.polar.sh/polar_cl_XRl0NamNTAEMF94jkKTJ4G
 
 /**
  * Stable URL of the latest DMG in the public Cloudflare R2 bucket.
- * See "Downloads" in `docs/release-and-licensing.md`.
  */
 export const downloadURL = 'https://downloads.pocketwidget.tech/Pocket.dmg';
 

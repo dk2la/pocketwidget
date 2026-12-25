@@ -18,8 +18,7 @@ struct EventEditorView: View {
     init(service: CalendarService, editing: CalendarEvent?) {
         self.service = service
         self.editing = editing
-        let initial = editing.map { EventDraft(event: $0, calendar: service.calendar) } ?? service.newDraft()
-        _draft = State(initialValue: initial)
+        _draft = State(initialValue: editing.map { EventDraft(event: $0, calendar: service.calendar) } ?? service.newDraft())
     }
 
     private var isNew: Bool { editing == nil }
@@ -36,12 +35,7 @@ struct EventEditorView: View {
                 }
                 .padding(.trailing, 4)
             }
-            if let error = service.lastError {
-                Text(error)
-                    .font(Theme.subFont)
-                    .lineLimit(2)
-                    .foregroundStyle(Theme.critical)
-            }
+            CalendarErrorText(service: service)
             HStack(spacing: 8) {
                 Spacer(minLength: 0)
                 GlassCapsuleButton(label: L10n.t(.mailCancel)) {
@@ -88,48 +82,16 @@ struct EventEditorView: View {
 
     private var fields: some View {
         VStack(spacing: 0) {
-            fieldRow(L10n.t(.calTitleField)) {
-                TextField("", text: $draft.title)
-                    .textFieldStyle(.plain)
-                    .font(Theme.bodyFont)
-                    .foregroundStyle(Theme.textPrimary)
+            fieldRow(L10n.t(.calTitleField), isFirst: true) {
+                textField($draft.title)
                     .focused($titleFocused)
             }
-            Hairline()
-            fieldRow(L10n.t(.modCalendar)) {
-                calendarPicker
-                Spacer(minLength: 0)
-            }
-            Hairline()
-            fieldRow(L10n.t(.calAllDay)) {
-                InstrumentToggle(isOn: $draft.isAllDay)
-                Spacer(minLength: 0)
-            }
-            Hairline()
-            fieldRow(L10n.t(.calStarts)) {
-                datePicker($draft.start)
-                Spacer(minLength: 0)
-            }
-            Hairline()
-            fieldRow(L10n.t(.calEnds)) {
-                datePicker($draft.end)
-                Spacer(minLength: 0)
-            }
-            Hairline()
-            fieldRow(L10n.t(.calLocationField)) {
-                TextField("", text: $draft.location)
-                    .textFieldStyle(.plain)
-                    .font(Theme.bodyFont)
-                    .foregroundStyle(Theme.textPrimary)
-            }
-            Hairline()
-            fieldRow(L10n.t(.calURLField)) {
-                TextField("", text: $draft.url)
-                    .textFieldStyle(.plain)
-                    .font(Theme.bodyFont)
-                    .foregroundStyle(Theme.textPrimary)
-            }
-            Hairline()
+            fieldRow(L10n.t(.modCalendar)) { calendarPicker }
+            fieldRow(L10n.t(.calAllDay)) { InstrumentToggle(isOn: $draft.isAllDay) }
+            fieldRow(L10n.t(.calStarts)) { datePicker($draft.start) }
+            fieldRow(L10n.t(.calEnds)) { datePicker($draft.end) }
+            fieldRow(L10n.t(.calLocationField)) { textField($draft.location) }
+            fieldRow(L10n.t(.calURLField)) { textField($draft.url) }
             fieldRow(L10n.t(.calNotesField), alignment: .top) {
                 TextEditor(text: $draft.notes)
                     .scrollContentBackground(.hidden)
@@ -142,11 +104,14 @@ struct EventEditorView: View {
         .background(Theme.cardFill, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 
-    private func fieldRow<Content: View>(
+    @ViewBuilder
+    private func fieldRow(
         _ label: String,
+        isFirst: Bool = false,
         alignment: VerticalAlignment = .center,
-        @ViewBuilder content: () -> Content
+        @ViewBuilder content: () -> some View
     ) -> some View {
+        if !isFirst { Hairline() }
         HStack(alignment: alignment, spacing: 8) {
             Text(label)
                 .font(Theme.captionFont)
@@ -155,22 +120,24 @@ struct EventEditorView: View {
                 .padding(.top, alignment == .top ? 3 : 0)
             content()
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
+    }
+
+    private func textField(_ text: Binding<String>) -> some View {
+        TextField("", text: text)
+            .textFieldStyle(.plain)
+            .font(Theme.bodyFont)
+            .foregroundStyle(Theme.textPrimary)
     }
 
     private var calendarPicker: some View {
         let current = service.writableCalendars.first { $0.id == draft.calendarIdentifier }
         return Menu {
             ForEach(service.writableCalendars) { calendar in
-                Button {
+                MenuChoice(title: calendar.title, isChosen: calendar.id == draft.calendarIdentifier) {
                     draft.calendarIdentifier = calendar.id
-                } label: {
-                    if calendar.id == draft.calendarIdentifier {
-                        Label(calendar.title, systemImage: "checkmark")
-                    } else {
-                        Text(calendar.title)
-                    }
                 }
             }
         } label: {
@@ -240,12 +207,8 @@ struct EventEditorView: View {
         saving = true
         let draft = draft
         Task {
-            defer { saving = false }
-            do {
-                try await service.save(draft: draft)
-            } catch {
-                service.lastError = error.calendarMessage
-            }
+            await service.attempt { try await service.save(draft: draft) }
+            saving = false
         }
     }
 
