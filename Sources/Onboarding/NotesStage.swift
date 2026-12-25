@@ -135,19 +135,25 @@ struct NotesStage: View {
 
 /// Live input levels: a row of bars breathing out of phase.
 private struct Waveform: View {
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30)) { context in
-            let t = context.date.timeIntervalSinceReferenceDate
-            HStack(alignment: .center, spacing: 2) {
-                ForEach(0..<18, id: \.self) { index in
-                    let phase = t * 7 + Double(index) * 0.8
-                    let level = 0.25 + 0.75 * abs(sin(phase) * cos(phase * 0.37 + Double(index)))
-                    Capsule()
-                        .fill(Theme.textPrimary.opacity(0.75))
-                        .frame(width: 2, height: max(2, 16 * level))
-                }
-            }
-            .frame(maxWidth: .infinity)
+    /// After 27 half-turns of the fast wave the slow one is back in step too.
+    private static let loop = 27 * Double.pi / 7
+    private static let samples = 290
+    private static let levels: [[CGFloat]] = (0..<18).map { bar in
+        (0..<samples).map { sample in
+            let phase = Double(sample) / Double(samples) * loop * 7 + Double(bar) * 0.8
+            return max(2, 16 * (0.25 + 0.75 * abs(sin(phase) * cos(phase * 0.37 + Double(bar)))))
         }
+    }
+
+    var body: some View {
+        WaveBars(
+            heights: Self.levels,
+            step: Self.loop / Double(Self.samples),
+            color: Theme.textPrimary.opacity(0.75),
+            spacing: 2,
+            centered: true
+        )
+        .frame(maxWidth: .infinity)
+        .frame(height: 16)
     }
 }

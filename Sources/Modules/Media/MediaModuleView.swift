@@ -551,27 +551,29 @@ private struct Equalizer: View {
     private static let waves: [(period: Double, low: CGFloat, high: CGFloat)] = [
         (1.1, 4, 16), (1.2, 5, 12), (1.3, 7, 18), (1.4, 5, 14), (1.5, 3, 13),
     ]
+    /// Two steps a second; every wave is back at its start after 11…14 of them.
+    private static let step = 0.5
+    private static let bobbing: [[CGFloat]] = waves.map { wave in
+        let count = (1...30).first { (Double($0) * step / wave.period).truncatingRemainder(dividingBy: 1) < 1e-9 } ?? 30
+        return (0..<count).map { index in
+            let phase = (sin(Double(index) * step * .pi * 2 / wave.period) + 1) / 2
+            return wave.low + (wave.high - wave.low) * phase
+        }
+    }
 
     var body: some View {
-        // Two steps a second, not every frame: each step redraws the
-        // whole panel, and at display rate that costs half a core.
-        TimelineView(.animation(minimumInterval: 0.5, paused: !isPlaying || Theme.reduceMotion)) { context in
-            let t = context.date.timeIntervalSinceReferenceDate
-            HStack(alignment: .bottom, spacing: 4) {
-                ForEach(Self.waves.indices, id: \.self) { i in
-                    let wave = Self.waves[i]
-                    let phase = (sin(t * .pi * 2 / wave.period) + 1) / 2
-                    let height = isPlaying
-                        ? (Theme.reduceMotion ? (wave.low + wave.high) / 2 : wave.low + (wave.high - wave.low) * phase)
-                        : 3
-                    Capsule()
-                        .fill(tint.opacity(isPlaying ? 0.75 : 0.3))
-                        .frame(width: 4, height: height)
-                        .shadow(color: tint.opacity(0.5), radius: 1)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-        }
+        WaveBars(
+            heights: !isPlaying ? Self.waves.map { _ in [3] }
+                : Theme.reduceMotion ? Self.waves.map { [($0.low + $0.high) / 2] }
+                : Self.bobbing,
+            step: Self.step,
+            stepped: true,
+            color: tint.opacity(isPlaying ? 0.75 : 0.3),
+            width: 4,
+            spacing: 4,
+            glow: 1
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
     }
 }
 

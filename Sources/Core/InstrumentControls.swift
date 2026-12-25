@@ -38,17 +38,23 @@ struct InstrumentLabel: View {
 struct BlinkingDot: View {
     var color: Color = Theme.accent
     var size: CGFloat = 6
-    @State private var dimmed = false
 
     var body: some View {
-        Circle()
-            .fill(color)
-            .frame(width: size, height: size)
-            .opacity(dimmed ? 0.2 : 1)
-            // Value-scoped, not withAnimation-in-onAppear: re-created view
-            // identities would stack forever-animations and double the pulse.
-            .animation(.easeInOut(duration: 1).repeatForever(autoreverses: true), value: dimmed)
-            .onAppear { dimmed = true }
+        LoopingLayer(id: [color, size] as [AnyHashable]) { host in
+            let dot = CALayer()
+            dot.frame = host.bounds
+            dot.cornerRadius = size / 2
+            dot.backgroundColor = NSColor(color).cgColor
+            host.addSublayer(dot)
+            let blink = CABasicAnimation(keyPath: "opacity")
+            blink.fromValue = 1
+            blink.toValue = 0.2
+            blink.duration = 1
+            blink.autoreverses = true
+            blink.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            dot.loop(blink)
+        }
+        .frame(width: size, height: size)
     }
 }
 
