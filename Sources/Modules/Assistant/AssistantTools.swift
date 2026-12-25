@@ -293,7 +293,7 @@ final class AssistantToolbox {
             calendarService.pendingDraft = draft
             calendarService.startCreating(on: start)
             // Bring the calendar module forward so the form is actually seen.
-            NotificationCenter.default.post(name: .pocketShowModule, object: nil, userInfo: ["tab": ModuleTab.calendar.rawValue])
+            requestModule(.calendar)
             let when = Self.dateTimeFormatter.string(from: start)
             return ToolOutcome(text: "Opened a new event \"\(title)\" at \(when) for the user to confirm. Do not claim it is saved.")
 
@@ -335,7 +335,7 @@ final class AssistantToolbox {
             }
             let hits = Self.matches(query, in: mail.cachedMessages).prefix(10)
             mail.search(query)
-            NotificationCenter.default.post(name: .pocketShowModule, object: nil, userInfo: ["tab": ModuleTab.email.rawValue])
+            requestModule(.email)
             if hits.isEmpty {
                 return ToolOutcome(text: "Nothing cached matches \"\(query)\"; a server search is running in the Mail module.")
             }
@@ -351,7 +351,7 @@ final class AssistantToolbox {
                 return ToolOutcome(text: "No email matches \"\(query)\".")
             }
             mail.open(match)
-            NotificationCenter.default.post(name: .pocketShowModule, object: nil, userInfo: ["tab": ModuleTab.email.rawValue])
+            requestModule(.email)
             return ToolOutcome(text: "Opened: \(Self.describe(match))")
 
         case "open_note":
@@ -366,7 +366,7 @@ final class AssistantToolbox {
                 return ToolOutcome(text: names.isEmpty ? "There are no notes yet." : "No note matches \"\(title)\". Notes: \(names).")
             }
             notes.open(match)
-            NotificationCenter.default.post(name: .pocketShowModule, object: nil, userInfo: ["tab": ModuleTab.notes.rawValue])
+            requestModule(.notes)
             return ToolOutcome(text: "Opened note \"\(match.title)\".")
 
         case "append_note":

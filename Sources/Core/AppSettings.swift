@@ -3,44 +3,23 @@ import Observation
 import OSLog
 import ServiceManagement
 
-extension Notification.Name {
-    /// Posted by UI that wants the Settings module opened; the
-    /// AppDelegate observes it.
-    static let pocketOpenSettings = Notification.Name("pocketOpenSettings")
-    /// Posted with `userInfo["tab"]` (a ModuleTab raw value) to open that
-    /// module in the widget — e.g. the assistant handing a form to the
-    /// calendar.
-    static let pocketShowModule = Notification.Name("pocketShowModule")
-    /// Posted by UI that wants the welcome tour in the widget (settings,
-    /// context menus); the AppDelegate observes it.
-    static let pocketOpenOnboarding = Notification.Name("pocketOpenOnboarding")
-}
-
-/// Asks the AppDelegate for the Settings module, optionally on a page.
+/// Opens the Settings module in the widget, optionally on a page.
 @MainActor
 func requestSettings(page: SettingsView.Page? = nil) {
-    NotificationCenter.default.post(
-        name: .pocketOpenSettings,
-        object: nil,
-        userInfo: page.map { ["page": $0.rawValue] }
-    )
+    WidgetWindowController.current?.openSettings(page: page)
 }
 
-/// Asks the widget to bring a module's panel forward: opens it, or switches
-/// the open panel to it. Ignored while the module is switched off.
+/// Brings a module's panel forward: opens it, or switches the open panel to
+/// it. Ignored while the module is switched off.
 @MainActor
 func requestModule(_ tab: ModuleTab) {
-    NotificationCenter.default.post(
-        name: .pocketShowModule,
-        object: nil,
-        userInfo: ["tab": tab.rawValue]
-    )
+    WidgetWindowController.current?.showModule(tab)
 }
 
-/// Asks the AppDelegate for the welcome tour, from its first page.
+/// Opens the welcome tour, from its first page.
 @MainActor
 func requestOnboarding() {
-    NotificationCenter.default.post(name: .pocketOpenOnboarding, object: nil)
+    WidgetWindowController.current?.openOnboarding()
 }
 
 /// User preferences, persisted to UserDefaults.

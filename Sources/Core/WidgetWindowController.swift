@@ -8,6 +8,9 @@ import SwiftUI
 /// the widget closes it.
 @MainActor
 final class WidgetWindowController: NSObject {
+    /// The app's one widget; how module UI reaches it (`requestModule(_:)`).
+    private(set) static weak var current: WidgetWindowController?
+
     private let panel = FloatingPanel()
     private let viewModel = WidgetViewModel()
     private let settings: AppSettings
@@ -49,6 +52,7 @@ final class WidgetWindowController: NSObject {
         self.services = services
         super.init()
 
+        Self.current = self
         viewModel.controller = self
         viewModel.isMinimized = settings.widgetMinimized
         viewModel.isLocked = services.isLocked
@@ -57,12 +61,6 @@ final class WidgetWindowController: NSObject {
             self,
             selector: #selector(screenParametersDidChange),
             name: NSApplication.didChangeScreenParametersNotification,
-            object: nil
-        )
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(showModuleRequested(_:)),
-            name: .pocketShowModule,
             object: nil
         )
 
@@ -144,10 +142,8 @@ final class WidgetWindowController: NSObject {
 
     /// Another module asked for this one to come forward (the assistant
     /// handing a prefilled form to the calendar).
-    @objc private func showModuleRequested(_ notification: Notification) {
-        guard let raw = notification.userInfo?["tab"] as? String,
-              let tab = ModuleTab(rawValue: raw), settings.isEnabled(tab),
-              !viewModel.isLocked else { return }
+    func showModule(_ tab: ModuleTab) {
+        guard settings.isEnabled(tab), !viewModel.isLocked else { return }
         if tab == .settings {
             openSettings()
             return

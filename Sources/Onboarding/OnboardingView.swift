@@ -240,11 +240,7 @@ private struct OnboardingAction: View {
                     // Setup lives in the module: open it on the sign-in
                     // choice, the same setup Settings shows.
                     services.emailService.beginSetup()
-                    NotificationCenter.default.post(
-                        name: .pocketShowModule,
-                        object: nil,
-                        userInfo: ["tab": ModuleTab.email.rawValue]
-                    )
+                    requestModule(.email)
                 }
             }
         case .playbooks:
@@ -271,11 +267,7 @@ private struct OnboardingAction: View {
             } else {
                 PillButton(L10n.t(.obConnect), systemName: "sparkles", size: .small) {
                     // Setup lives in the module: open it on the chooser.
-                    NotificationCenter.default.post(
-                        name: .pocketShowModule,
-                        object: nil,
-                        userInfo: ["tab": ModuleTab.assistant.rawValue]
-                    )
+                    requestModule(.assistant)
                 }
             }
         case .welcome, .ready:

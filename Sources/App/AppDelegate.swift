@@ -27,21 +27,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.widgetController?.settingsDidChange()
         }
 
-        // Module UI (e.g. the "+ new" playbook card) asks for a settings
-        // page through this notification.
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(handleOpenSettings(_:)),
-            name: .pocketOpenSettings,
-            object: nil
-        )
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(openOnboarding),
-            name: .pocketOpenOnboarding,
-            object: nil
-        )
-
         startLicensing()
         services.startChats()
 
@@ -61,14 +46,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // user switched it off.
         if CommandLine.arguments.contains("--settings") {
             services.beginProtectedAccess()
-            showSettings(page: nil)
+            requestSettings()
         } else if let tab = Self.launchTab() {
             // `--tab <module>`: open that module's panel, skip the tour —
             // for screenshots and promo recordings.
             services.beginProtectedAccess()
             Task {
                 try? await Task.sleep(for: .milliseconds(600))
-                NotificationCenter.default.post(name: .pocketShowModule, object: nil, userInfo: ["tab": tab.rawValue])
+                requestModule(tab)
             }
         } else if (settings.showOnboardingAtLaunch && !UITestMode.isActive)
             || CommandLine.arguments.contains("--onboarding") {
@@ -174,7 +159,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func openSettings() {
-        showSettings(page: nil)
+        requestSettings()
     }
 
     @objc private func checkForUpdates() {
@@ -182,16 +167,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func openOnboarding() {
-        widgetController?.openOnboarding()
-    }
-
-    @objc private func handleOpenSettings(_ notification: Notification) {
-        let page = (notification.userInfo?["page"] as? String)
-            .flatMap(SettingsView.Page.init(rawValue:))
-        showSettings(page: page)
-    }
-
-    private func showSettings(page: SettingsView.Page?) {
-        widgetController?.openSettings(page: page)
+        requestOnboarding()
     }
 }
