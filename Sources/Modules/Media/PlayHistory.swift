@@ -104,10 +104,10 @@ final class PlayHistory {
     func attachArtwork(_ image: NSImage, to track: MediaTrack) {
         let key = PlayHistoryEntry.key(title: track.title, artist: track.artist)
         guard let index = entries.firstIndex(where: { $0.id == key }) else { return }
-        // The largest tile is 92 pt at 2x, a touch larger under the pointer.
-        covers[key] = image.square(side: 190)?.cgImage.map { NSImage(cgImage: $0, size: .zero) }
-        guard !isDemo, let data = image.square(side: 160)?
-            .representation(using: .jpeg, properties: [.compressionFactor: 0.8])
+        // A grid tile is 92 to about 120 pt wide, drawn at 2x.
+        let cover = image.square(side: 240)
+        covers[key] = cover?.cgImage.map { NSImage(cgImage: $0, size: .zero) }
+        guard !isDemo, let data = cover?.representation(using: .jpeg, properties: [.compressionFactor: 0.8])
         else { return }
         let file = Self.fileName(for: key)
         entries[index].artworkFile = file
