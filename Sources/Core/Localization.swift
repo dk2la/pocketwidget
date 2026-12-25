@@ -349,7 +349,6 @@ struct L10nKey: Sendable {
     static let playApps = L10nKey(row: ["%d apps", "%d прил.", "%d apps", "%d apps", "%d 个应用", "%d apps", "%d Apps", "%d app", "%d個のApp", "앱 %d개"])
     static let playCloseRest = L10nKey(row: ["closes others", "закрывает прочие", "ferme le reste", "cierra el resto", "关闭其他", "fecha o resto", "schließt andere", "chiude il resto", "他を閉じる", "다른 앱 닫기"])
     static let playFocus = L10nKey(row: ["focus", "фокус", "focus", "enfoque", "专注", "foco", "Fokus", "focus", "集中", "집중"])
-    static let playDone = L10nKey(row: ["done", "выполнен", "terminé", "hecho", "已完成", "concluído", "fertig", "fatto", "完了", "완료"])
     static let playLastRun = L10nKey(row: ["Last run · %@", "Последний запуск · %@", "Dernier lancement · %@", "Última ejecución · %@", "上次运行 · %@", "Última execução · %@", "Zuletzt gestartet · %@", "Ultimo avvio · %@", "前回の実行 · %@", "마지막 실행 · %@"])
     static let playClosed = L10nKey(row: ["closed %d", "закрыто %d", "fermé %d", "cerradas %d", "已关闭 %d", "fechadas %d", "geschlossen %d", "chiuse %d", "終了 %d", "닫음 %d"])
     static let playOpened = L10nKey(row: ["opened %d", "открыто %d", "ouvert %d", "abiertas %d", "已打开 %d", "abertas %d", "geöffnet %d", "aperte %d", "起動 %d", "열림 %d"])
