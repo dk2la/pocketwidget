@@ -347,10 +347,7 @@ struct CLIAssistantClient: Sendable {
         finished.leave()
         stop.cancel()
         guard !isLate.withLock({ $0 }) else { throw CLIError.timedOut }
-        return ProcessResult(
-            exitCode: process.terminationStatus,
-            stdout: String(decoding: stdout, as: UTF8.self),
-            stderr: String(decoding: stderr, as: UTF8.self)
-        )
+        let texts = [stdout, stderr].map { String(decoding: $0, as: UTF8.self) }
+        return ProcessResult(exitCode: process.terminationStatus, stdout: texts[0], stderr: texts[1])
     }
 }

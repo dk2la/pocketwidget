@@ -201,42 +201,6 @@ final class AssistantSetupFlowTests: XCTestCase {
 
     private let signedOut: Result<Void, Error> = .failure(CLIAssistantClient.CLIError.failed("Not logged in · Please run /login"))
 
-    private func makeFlow() -> AssistantSetupFlow {
-        let flow = AssistantSetupFlow(ports: AssistantSetupFlow.Ports(
-            detect: { [unowned self] in facts },
-            probe: { [unowned self] config, key in
-                probed.append((config, key))
-                duringProbe?()
-                let index = min(probed.count, probeResults.count) - 1
-                return probeResults[index]
-            },
-            openTerminal: { [unowned self] script in
-                scripts.append(script)
-                return terminalOpens
-            },
-            sleep: { [unowned self] duration in
-                slept.append(duration)
-                duringSleep?(slept.count)
-            },
-            currentConfig: { [unowned self] in stored },
-            storedKey: { [unowned self] in storedKey },
-            save: { [unowned self] config, key in
-                guard saveSucceeds else { return false }
-                saved.append((config, key))
-                stored = config
-                return true
-            }
-        ))
-        return flow
-    }
-
-    private func openedFlow() async -> AssistantSetupFlow {
-        let flow = makeFlow()
-        flow.setVisible(true)
-        await flow.refresh()
-        return flow
-    }
-
     // MARK: - Chooser
 
     func testFirstOpenShowsTheChooser() {
@@ -655,6 +619,44 @@ final class AssistantSetupFlowTests: XCTestCase {
 }
 
 /// The four questions offered in an empty chat.
+private extension AssistantSetupFlowTests {
+    func makeFlow() -> AssistantSetupFlow {
+        let flow = AssistantSetupFlow(ports: AssistantSetupFlow.Ports(
+            detect: { [unowned self] in facts },
+            probe: { [unowned self] config, key in
+                probed.append((config, key))
+                duringProbe?()
+                let index = min(probed.count, probeResults.count) - 1
+                return probeResults[index]
+            },
+            openTerminal: { [unowned self] script in
+                scripts.append(script)
+                return terminalOpens
+            },
+            sleep: { [unowned self] duration in
+                slept.append(duration)
+                duringSleep?(slept.count)
+            },
+            currentConfig: { [unowned self] in stored },
+            storedKey: { [unowned self] in storedKey },
+            save: { [unowned self] config, key in
+                guard saveSucceeds else { return false }
+                saved.append((config, key))
+                stored = config
+                return true
+            }
+        ))
+        return flow
+    }
+
+    func openedFlow() async -> AssistantSetupFlow {
+        let flow = makeFlow()
+        flow.setVisible(true)
+        await flow.refresh()
+        return flow
+    }
+}
+
 @MainActor
 final class AssistantSuggestionTests: XCTestCase {
     func testFourSuggestionsInEveryLanguage() {
