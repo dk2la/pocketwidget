@@ -140,6 +140,15 @@ final class AudioSystemMonitor {
         }
     }
 
+    /// The speaker button: silence, or half volume again.
+    func toggleMute() {
+        setVolume(volume > 0 ? 0 : 0.5)
+    }
+
+    var volumeSymbol: String {
+        volume > 0 ? "speaker.wave.2.fill" : "speaker.slash.fill"
+    }
+
     private func deviceName(_ id: AudioObjectID) -> String? {
         var address = AudioObjectPropertyAddress(
             mSelector: kAudioObjectPropertyName,

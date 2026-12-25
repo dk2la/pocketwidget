@@ -12,20 +12,17 @@ struct MetricsModuleView: View {
     var audio: AudioSystemMonitor
     var settings: AppSettings
 
-    /// Whether this view instance currently holds a stats observer. SwiftUI
-    /// can fire appear/disappear repeatedly during transitions; the flag
-    /// keeps the contribution to the service's count at exactly zero or one.
-    @State private var isObservingStats = false
     /// Starts empty on every open: nothing is sampled in the background.
     @State private var history: [MetricSample] = []
 
     /// Sampling step and window of the charts.
-    static let step: Double = 2
-    static let window = 60
+    nonisolated static let step: Double = 2
+    nonisolated static let window = 60
 
     private var focus: Gauge { settings.systemMetric }
 
     var body: some View {
+        let now = currentSample
         VStack(alignment: .leading, spacing: 10) {
             GeometryReader { proxy in
                 ScrollView(.vertical, showsIndicators: false) {
@@ -33,7 +30,7 @@ struct MetricsModuleView: View {
                         MetricPanel(
                             gauge: focus,
                             history: history,
-                            now: currentSample,
+                            now: now,
                             audio: audio,
                             chartHeight: MetricGrid.chartHeight(available: proxy.size.height)
                         )
@@ -41,39 +38,21 @@ struct MetricsModuleView: View {
                         // instead of morphing one series into another.
                         .id(focus)
                         .transition(.opacity)
-                        cards(width: proxy.size.width)
+                        cards(width: proxy.size.width, now: now)
                         TopProcessesSection(loads: processes.loads, gauge: focus, isDemo: stats.isDemo)
                     }
                 }
             }
             ModuleFootnote(systemName: "eye", text: L10n.t(.sysLiveNote))
         }
-        .onAppear {
-            guard !isObservingStats else { return }
-            isObservingStats = true
-            stats.beginObserving()
-            processes.beginObserving()
-        }
-        .onDisappear {
-            guard isObservingStats else { return }
-            isObservingStats = false
-            stats.endObserving()
-            processes.endObserving()
-        }
-        .task {
-            // One clock for every series, so the charts line up.
-            while !Task.isCancelled {
-                record()
-                try? await Task.sleep(for: .seconds(Self.step))
-            }
-        }
+        .task { try? await watch() }
     }
 
     // MARK: - Cards
 
     /// Every metric as a card with a small chart, in rows that share the
     /// width evenly.
-    private func cards(width: CGFloat) -> some View {
+    private func cards(width: CGFloat, now: MetricSample) -> some View {
         let all = Gauge.allCases
         let rows = MetricGrid.rows(width: width, count: all.count)
         let starts = rows.indices.map { rows[..<$0].reduce(0, +) }
@@ -86,7 +65,7 @@ struct MetricsModuleView: View {
                             MetricStatCard(
                                 gauge: gauge,
                                 history: history,
-                                now: currentSample,
+                                now: now,
                                 isSelected: gauge == focus
                             ) {
                                 withAnimation(.snappy) { settings.systemMetric = gauge }
@@ -112,11 +91,25 @@ struct MetricsModuleView: View {
         )
     }
 
-    private func record() {
-        history.append(currentSample)
-        if history.count > Self.window {
-            history.removeFirst(history.count - Self.window)
+    /// One clock for every reading, so the charts line up and a tick redraws
+    /// the module once. Runs until the module leaves the screen.
+    private func watch() async throws {
+        processes.dropBaseline()
+        await sample(keeping: 0)
+        // The first pass may lack a baseline, so a second follows quickly
+        // and takes its place.
+        try await Task.sleep(for: .milliseconds(500))
+        await sample(keeping: 0)
+        while true {
+            try await Task.sleep(for: .seconds(Self.step))
+            await sample(keeping: Self.window - 1)
         }
+    }
+
+    private func sample(keeping kept: Int) async {
+        await processes.sample()
+        stats.sample()
+        history = history.suffix(kept) + [currentSample]
     }
 }
 

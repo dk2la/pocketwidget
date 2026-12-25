@@ -9,7 +9,9 @@ struct TopProcessesSection: View {
     let gauge: Gauge
     var isDemo = false
 
-    static let count = 5
+    nonisolated static let count = 5
+
+    @State private var known = KnownApps()
 
     private var key: ProcessSortKey { ProcessSortKey(gauge: gauge) }
 
@@ -42,12 +44,10 @@ struct TopProcessesSection: View {
     }
 
     private func row(_ load: ProcessLoad) -> some View {
-        let app = isDemo ? nil : NSRunningApplication(processIdentifier: load.pid)
-        let icon = isDemo ? Self.demoIcon(load.pid) : app?.icon
-        let primary = key == .cpu ? ProcessLoad.formatCPU(load.cpu) : ProcessLoad.formatMemory(load.resident)
-        let secondary = key == .cpu ? ProcessLoad.formatMemory(load.resident) : ProcessLoad.formatCPU(load.cpu)
+        let app = app(of: load)
+        let cpu = ProcessLoad.formatCPU(load.cpu), memory = ProcessLoad.formatMemory(load.resident)
         return HStack(spacing: 10) {
-            if let icon {
+            if let icon = app?.icon {
                 Image(nsImage: icon)
                     .resizable()
                     .interpolation(.high)
@@ -55,24 +55,44 @@ struct TopProcessesSection: View {
             } else {
                 IconTile(systemName: "gearshape", size: 24)
             }
-            Text(app?.localizedName ?? load.name)
+            Text(app?.name ?? load.name)
                 .font(Theme.bodyFont)
                 .foregroundStyle(Theme.textPrimary)
                 .lineLimit(1)
                 .truncationMode(.middle)
             Spacer(minLength: 8)
-            Text(secondary)
+            Text(key == .cpu ? memory : cpu)
                 .font(Theme.captionFont)
                 .monospacedDigit()
                 .foregroundStyle(Theme.textTertiary)
                 .lineLimit(1)
-            Text(primary)
+            Text(key == .cpu ? cpu : memory)
                 .font(Theme.smallValueFont)
                 .foregroundStyle(Theme.textPrimary)
                 .lineLimit(1)
                 .frame(minWidth: 52, alignment: .trailing)
         }
         .accessibilityElement(children: .combine)
+    }
+
+    /// An app keeps its icon while it runs; asking the system for it on
+    /// every tick costs more than drawing the row.
+    private final class KnownApps {
+        var apps: [String: (name: String?, icon: NSImage?)] = [:]
+    }
+
+    private func app(of load: ProcessLoad) -> (name: String?, icon: NSImage?)? {
+        let key = "\(load.pid) \(load.name)"
+        if let app = known.apps[key] { return app }
+        if isDemo {
+            guard let bundle = Self.demoBundles[load.pid],
+                  let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle)
+            else { return nil }
+            known.apps[key] = (nil, NSWorkspace.shared.icon(forFile: url.path))
+        } else if let app = NSRunningApplication(processIdentifier: load.pid) {
+            known.apps[key] = (app.localizedName, app.icon)
+        }
+        return known.apps[key]
     }
 
     // MARK: - Demo
@@ -90,11 +110,4 @@ struct TopProcessesSection: View {
     private static let demoBundles: [Int32: String] = [
         1: "com.apple.Safari", 2: "com.apple.dt.Xcode", 4: "com.apple.Music", 5: "com.apple.finder"
     ]
-
-    private static func demoIcon(_ pid: Int32) -> NSImage? {
-        guard let bundle = demoBundles[pid],
-              let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle)
-        else { return nil }
-        return NSWorkspace.shared.icon(forFile: url.path)
-    }
 }

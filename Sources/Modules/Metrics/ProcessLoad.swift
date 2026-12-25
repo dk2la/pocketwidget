@@ -5,7 +5,6 @@ import Foundation
 struct ProcessSnapshot: Sendable {
     struct Entry: Sendable {
         let pid: Int32
-        let name: String
         /// User + system CPU time since the process started.
         let cpuTime: UInt64
         /// Resident memory, bytes.
@@ -32,7 +31,7 @@ enum ProcessSortKey: Equatable {
 /// One process's load between two snapshots.
 struct ProcessLoad: Equatable, Identifiable, Sendable {
     let pid: Int32
-    let name: String
+    var name: String
     /// Share of one core, as Activity Monitor counts it: 1.5 is 150 %.
     let cpu: Double
     /// Bytes.
@@ -42,7 +41,8 @@ struct ProcessLoad: Equatable, Identifiable, Sendable {
 
     /// Loads of the processes alive in `current`. A process with no
     /// baseline (new, or the first pass) or whose counter went backwards
-    /// (a reused pid) reads as 0 % until the next pass.
+    /// (a reused pid) reads as 0 % until the next pass. Names are left empty:
+    /// `heaviest` reads the few that are shown.
     static func loads(previous: ProcessSnapshot?, current: ProcessSnapshot) -> [ProcessLoad] {
         var baseline: [Int32: UInt64] = [:]
         var elapsed: Double = 0
@@ -57,7 +57,17 @@ struct ProcessLoad: Equatable, Identifiable, Sendable {
             if elapsed > 0, let before = baseline[entry.pid], entry.cpuTime >= before {
                 cpu = Double(entry.cpuTime - before) / elapsed
             }
-            return ProcessLoad(pid: entry.pid, name: entry.name, cpu: cpu, resident: entry.resident)
+            return ProcessLoad(pid: entry.pid, name: "", cpu: cpu, resident: entry.resident)
+        }
+    }
+
+    /// Everything a list of `count` rows may show under either key, named.
+    static func heaviest(_ loads: [ProcessLoad], count: Int, name: (Int32) -> String) -> [ProcessLoad] {
+        let byCPU = top(loads, by: .cpu, count: count)
+        return (byCPU + top(loads, by: .memory, count: count).filter { !byCPU.contains($0) }).map { load in
+            var load = load
+            load.name = name(load.pid)
+            return load
         }
     }
 
