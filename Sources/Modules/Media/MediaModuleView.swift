@@ -117,6 +117,25 @@ struct CoverImage: View {
     }
 }
 
+/// The play or pause glyph on a filled disc.
+struct PlayDisc: View {
+    var isPlaying = false
+    let size: CGFloat
+    let color: Color
+    var font = Theme.iconSmallFont
+
+    var body: some View {
+        Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+            .font(font)
+            .foregroundStyle(Theme.inkOnAccent)
+            // The triangle looks off-center when it is not.
+            .offset(x: isPlaying ? 0 : size > 40 ? 2 : 1)
+            .frame(width: size, height: size)
+            .background(Circle().fill(color))
+            .contentShape(Circle())
+    }
+}
+
 // MARK: - Provider chooser
 
 /// Shown when no music app can be driven: one row per supported app with
@@ -402,15 +421,9 @@ private struct PlayerCard: View {
             Button {
                 media.togglePlayPause()
             } label: {
-                Image(systemName: track.isPlaying ? "pause.fill" : "play.fill")
-                    .font(Theme.iconLargeFont)
-                    .foregroundStyle(Theme.inkOnAccent)
-                    .offset(x: track.isPlaying ? 0 : 2)
-                    .frame(width: 52, height: 52)
-                    .background(Circle().fill(tint))
+                PlayDisc(isPlaying: track.isPlaying, size: 52, color: tint, font: Theme.iconLargeFont)
                     .shadow(color: tint.opacity(0.55), radius: 12)
                     .scaleEffect(isArtHovered ? 1 : 0.4)
-                    .contentShape(Circle())
             }
             .buttonStyle(PressableStyle())
             .disabled(!media.canControlActive)
@@ -466,14 +479,8 @@ private struct PlayerCard: View {
             Button {
                 media.togglePlayPause()
             } label: {
-                Image(systemName: track.isPlaying ? "pause.fill" : "play.fill")
-                    .font(Theme.iconSmallFont)
-                    .foregroundStyle(Theme.inkOnAccent)
-                    .offset(x: track.isPlaying ? 0 : 1)
-                    .frame(width: 32, height: 32)
-                    .background(Circle().fill(Color.white))
+                PlayDisc(isPlaying: track.isPlaying, size: 32, color: .white)
                     .shadow(color: .white.opacity(0.3), radius: 4)
-                    .contentShape(Circle())
             }
             .buttonStyle(PressableStyle())
             transportButton("forward.fill") { media.next() }

@@ -150,21 +150,12 @@ struct MetricSample {
 }
 
 enum Format {
-    static func gigabytes(_ value: Double) -> String {
-        String(format: "%.1f", value)
-    }
-
-    static func rateParts(_ rate: Double) -> (value: String, unit: String) {
-        switch rate {
-        case ..<1_000: ("0", "KB/s")
-        case ..<1_000_000: (String(format: "%.0f", rate / 1_000), "KB/s")
-        case ..<1_000_000_000: (String(format: "%.1f", rate / 1_000_000), "MB/s")
-        default: (String(format: "%.1f", rate / 1_000_000_000), "GB/s")
-        }
-    }
-
     static func rate(_ rate: Double) -> String {
-        let parts = rateParts(rate)
-        return "\(parts.value) \(parts.unit)"
+        switch rate {
+        case ..<1_000: "0 KB/s"
+        case ..<1_000_000: String(format: "%.0f KB/s", rate / 1_000)
+        case ..<1_000_000_000: String(format: "%.1f MB/s", rate / 1_000_000)
+        default: String(format: "%.1f GB/s", rate / 1_000_000_000)
+        }
     }
 }

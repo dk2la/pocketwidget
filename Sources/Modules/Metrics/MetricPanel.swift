@@ -347,7 +347,7 @@ extension Gauge {
     func format(_ v: Double) -> String {
         switch self {
         case .cpu, .battery, .volume: "\(Int(v.rounded()))%"
-        case .memory: "\(Format.gigabytes(v)) GB"
+        case .memory: String(format: "%.1f GB", v)
         case .network: Format.rate(v)
         }
     }

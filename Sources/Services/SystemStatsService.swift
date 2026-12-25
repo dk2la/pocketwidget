@@ -25,7 +25,7 @@ final class SystemStatsService {
     @ObservationIgnored private var demoDownload: Double = 2_600_000
     @ObservationIgnored private var demoTick = 0
 
-    @ObservationIgnored private var previousTicks: (busy: UInt64, total: UInt64)?
+    @ObservationIgnored private var previousLoad: host_cpu_load_info?
     @ObservationIgnored private var previousTraffic: (rx: UInt64, tx: UInt64, at: Date)?
     @ObservationIgnored private var didLogFirstSample = false
     private let log = Logger(subsystem: "com.dk2la.pocket", category: "stats")
@@ -77,7 +77,7 @@ final class SystemStatsService {
     func exitDemo() {
         guard isDemo else { return }
         isDemo = false
-        previousTicks = nil
+        previousLoad = nil
         previousTraffic = nil
         sample()
     }
@@ -96,57 +96,37 @@ final class SystemStatsService {
     // MARK: - CPU
 
     private func sampleCPU() {
-        var cpuCount: natural_t = 0
-        var info: processor_info_array_t?
-        var infoCount: mach_msg_type_number_t = 0
-        guard host_processor_info(
-            hostPort, PROCESSOR_CPU_LOAD_INFO, &cpuCount, &info, &infoCount
-        ) == KERN_SUCCESS, let info else { return }
-        defer {
-            vm_deallocate(
-                mach_task_self_,
-                vm_address_t(UInt(bitPattern: info)),
-                vm_size_t(infoCount) * vm_size_t(MemoryLayout<integer_t>.size)
-            )
+        guard let load = hostStatistics(HOST_CPU_LOAD_INFO, host_cpu_load_info()) else { return }
+        // Ticks of all cores since boot: user, system, idle, nice. The
+        // counters are 32-bit and wrap.
+        let ticks = load.cpu_ticks
+        if let previous = previousLoad?.cpu_ticks {
+            let busy = Double(ticks.0 &- previous.0) + Double(ticks.1 &- previous.1) + Double(ticks.3 &- previous.3)
+            let idle = Double(ticks.2 &- previous.2)
+            if busy + idle > 0 { cpuUsage = busy / (busy + idle) }
         }
+        previousLoad = load
+    }
 
-        var busy: UInt64 = 0
-        var total: UInt64 = 0
-        for cpu in 0..<Int(cpuCount) {
-            let base = cpu * Int(CPU_STATE_MAX)
-            let user = UInt64(info[base + Int(CPU_STATE_USER)])
-            let system = UInt64(info[base + Int(CPU_STATE_SYSTEM)])
-            let nice = UInt64(info[base + Int(CPU_STATE_NICE)])
-            let idle = UInt64(info[base + Int(CPU_STATE_IDLE)])
-            busy += user + system + nice
-            total += user + system + nice + idle
+    private func hostStatistics<Info>(_ flavor: Int32, _ empty: Info) -> Info? {
+        var info = empty
+        var count = mach_msg_type_number_t(MemoryLayout<Info>.size / MemoryLayout<integer_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) { pointer in
+            pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                host_statistics64(hostPort, flavor, $0, &count)
+            }
         }
-
-        if let previous = previousTicks, total > previous.total {
-            let busyDelta = Double(busy - previous.busy)
-            let totalDelta = Double(total - previous.total)
-            cpuUsage = totalDelta > 0 ? min(1, busyDelta / totalDelta) : 0
-        }
-        previousTicks = (busy, total)
+        return result == KERN_SUCCESS ? info : nil
     }
 
     // MARK: - Memory
 
     private func sampleMemory() {
-        var stats = vm_statistics64()
-        var count = mach_msg_type_number_t(
-            MemoryLayout<vm_statistics64>.size / MemoryLayout<integer_t>.size
-        )
-        let result = withUnsafeMutablePointer(to: &stats) { pointer in
-            pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
-                host_statistics64(hostPort, HOST_VM_INFO64, $0, &count)
-            }
-        }
-        guard result == KERN_SUCCESS else { return }
+        guard let pages = hostStatistics(HOST_VM_INFO64, vm_statistics64()) else { return }
         // "Used" the way Activity Monitor counts it: app + wired + compressed.
-        memoryUsed = (UInt64(stats.internal_page_count)
-            + UInt64(stats.wire_count)
-            + UInt64(stats.compressor_page_count)) * pageSize
+        memoryUsed = (UInt64(pages.internal_page_count)
+            + UInt64(pages.wire_count)
+            + UInt64(pages.compressor_page_count)) * pageSize
     }
 
     // MARK: - Network
