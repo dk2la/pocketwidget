@@ -117,6 +117,18 @@ final class CalendarServiceTests: XCTestCase {
         XCTAssertTrue(service.eventsByDay.isEmpty)
     }
 
+    func testABurstOfChangeNotesLoadsOnce() async {
+        let service = await makeService()
+        system.resetCounts()
+        system.storedEvents = [event("Dentist", day: 10, hour: 15, calendar: "home", source: system.id)]
+
+        for _ in 0..<5 { system.storeChanged() }
+        await service.settle()
+
+        XCTAssertEqual(system.reloadCount, 1)
+        XCTAssertEqual(titles(on: 10, in: service), ["Dentist"])
+    }
+
     func testAnUnreachableSourceKeepsShowingItsEvents() async {
         other.storedEvents = [event("Standup", day: 10, hour: 9, calendar: Self.work, source: other.id)]
         let service = await makeService()

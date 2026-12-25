@@ -642,7 +642,7 @@ extension CalendarService {
             let lastDay = min(event.lastDay(in: calendar), loaded.range.end)
             while day <= lastDay {
                 days[day, default: []].append(event)
-                guard let next = calendar.date(byAdding: .day, value: 1, to: day) else { break }
+                guard day < lastDay, let next = calendar.date(byAdding: .day, value: 1, to: day) else { break }
                 day = next
             }
         }

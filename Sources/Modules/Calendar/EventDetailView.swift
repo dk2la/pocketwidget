@@ -134,7 +134,7 @@ struct EventDetailView: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
             if attendee.isOrganizer {
-                InstrumentLabel(L10n.t(.calOrganizer), color: Theme.textQuaternary)
+                InstrumentLabel(L10n.t(.calOrganizer))
             }
             Spacer(minLength: 0)
             Image(systemName: glyph.name)
