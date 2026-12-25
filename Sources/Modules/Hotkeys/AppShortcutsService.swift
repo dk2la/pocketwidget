@@ -1,6 +1,5 @@
 import AppKit
 import UniformTypeIdentifiers
-import Carbon.HIToolbox
 import Observation
 import OSLog
 
@@ -15,46 +14,50 @@ import OSLog
 @MainActor
 @Observable
 final class AppShortcutsService {
-    struct TargetApp {
+    final class TargetApp {
         let bundleID: String
         let name: String
-        let icon: NSImage?
+        private let url: URL?
+        private let running: NSRunningApplication?
+        /// Fetched when first drawn, not on every app switch. An app that has
+        /// quit since has no icon of its own any more, its bundle does.
+        private(set) lazy var icon = running?.icon ?? url.map { NSWorkspace.shared.icon(forFile: $0.path) }
+
+        init(bundleID: String, name: String?, url: URL?, running: NSRunningApplication? = nil) {
+            self.bundleID = bundleID
+            self.name = name ?? bundleID
+            self.url = url
+            self.running = running
+        }
+    }
+
+    /// One group of the list: the pinned shortcuts, the user's own, or a menu.
+    struct ListSection: Identifiable {
+        let id: String
+        let title: String
+        var isPinned = false
+        var shortcuts: [AppShortcut]
     }
 
     private(set) var target: TargetApp?
     /// The user holds this app instead of following the frontmost one.
-    private(set) var heldBundleID: String?
+    private var heldBundleID: String?
     private(set) var isTrusted = WindowLayoutService.isTrusted
     /// Bundle id whose menu is being read right now.
-    private(set) var readingBundleID: String?
-    private(set) var snapshots: [String: MenuSnapshot] = [:]
-    private(set) var prefs: [String: AppShortcutPrefs] = [:]
-    /// The read for the target failed (it hung or quit mid-read).
-    private(set) var lastReadFailed = false
+    private var readingBundleID: String?
     var query = ""
-    private(set) var isRecording = false
+    /// Takes the key presses while a shortcut is being recorded.
+    private var keyMonitor: Any?
 
     @ObservationIgnored private var lastFrontmost: TargetApp?
     @ObservationIgnored private var observers = 0
-    @ObservationIgnored private var keyMonitor: Any?
-    @ObservationIgnored private var onRecorded: ((KeyStroke) -> Void)?
-    /// Parsed once per app — the bundled files never change at run time.
-    @ObservationIgnored private var builtInPresets: [String: [AppShortcut]] = [:]
+    /// Read from disk when the module first opens.
+    @ObservationIgnored private lazy var files = AppShortcutFiles()
     @ObservationIgnored private let log = Logger(subsystem: "com.dk2la.pocket", category: "hotkeys")
 
     @ObservationIgnored private static let heldAppKey = "hotkeys.heldApp"
-    @ObservationIgnored private static let folder: URL = {
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return support.appendingPathComponent("Pocket", isDirectory: true)
-    }()
-    /// The user's data — pins, tags, own shortcuts.
-    @ObservationIgnored private static let prefsURL = folder.appendingPathComponent("hotkeys.json")
-    /// Disposable: rebuilt from the apps' menus whenever it is missing.
-    @ObservationIgnored private static let menusURL = folder.appendingPathComponent("hotkeys-menus.json")
 
     init() {
-        prefs = Self.load([String: AppShortcutPrefs].self, from: Self.prefsURL) ?? [:]
-        snapshots = Self.load([String: MenuSnapshot].self, from: Self.menusURL) ?? [:]
         if let frontmost = NSWorkspace.shared.frontmostApplication {
             lastFrontmost = Self.targetApp(for: frontmost)
         }
@@ -120,7 +123,7 @@ final class AppShortcutsService {
     /// Our own panel taking focus must not swap the list away.
     private static func targetApp(for app: NSRunningApplication) -> TargetApp? {
         guard let bundleID = app.bundleIdentifier, bundleID != Bundle.main.bundleIdentifier else { return nil }
-        return TargetApp(bundleID: bundleID, name: app.localizedName ?? bundleID, icon: app.icon)
+        return TargetApp(bundleID: bundleID, name: app.localizedName, url: app.bundleURL, running: app)
     }
 
     /// A held app may not be running: name and icon come from its bundle.
@@ -131,11 +134,7 @@ final class AppShortcutsService {
         }
         let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
         let name = url.map { FileManager.default.displayName(atPath: $0.path).replacingOccurrences(of: ".app", with: "") }
-        return TargetApp(
-            bundleID: bundleID,
-            name: name ?? bundleID,
-            icon: url.map { NSWorkspace.shared.icon(forFile: $0.path) }
-        )
+        return TargetApp(bundleID: bundleID, name: name, url: url)
     }
 
     // MARK: - Reading
@@ -157,12 +156,11 @@ final class AppShortcutsService {
         guard observers > 0, isTrusted, readingBundleID == nil,
               let target, let app = Self.runningApp(target.bundleID) else { return }
         let version = Self.version(of: app)
-        if !force, let snapshot = snapshots[target.bundleID], snapshot.appVersion == version { return }
+        if !force, let snapshot, snapshot.appVersion == version { return }
 
         let bundleID = target.bundleID
         let pid = app.processIdentifier
         readingBundleID = bundleID
-        lastReadFailed = false
         Task {
             let started = Date()
             let shortcuts = await Task.detached(priority: .utility) {
@@ -172,11 +170,9 @@ final class AppShortcutsService {
             readingBundleID = nil
             if let shortcuts {
                 log.info("read \(bundleID, privacy: .public): \(shortcuts.count, privacy: .public) shortcuts in \(elapsed, privacy: .public) ms")
-                snapshots[bundleID] = MenuSnapshot(appVersion: version, readAt: Date(), shortcuts: shortcuts)
-                Self.save(snapshots, to: Self.menusURL)
+                files.snapshots[bundleID] = MenuSnapshot(appVersion: version, readAt: Date(), shortcuts: shortcuts)
             } else {
                 log.notice("read \(bundleID, privacy: .public) failed after \(elapsed, privacy: .public) ms")
-                if bundleID == self.target?.bundleID { lastReadFailed = true }
             }
             // The user may have switched apps while this one was read.
             if bundleID != self.target?.bundleID { readIfNeeded() }
@@ -198,53 +194,67 @@ final class AppShortcutsService {
     // MARK: - Shortcuts of the target
 
     var snapshot: MenuSnapshot? {
-        target.flatMap { snapshots[$0.bundleID] }
+        target.flatMap { files.snapshots[$0.bundleID] }
     }
 
     private var targetPrefs: AppShortcutPrefs {
-        target.flatMap { prefs[$0.bundleID] } ?? AppShortcutPrefs()
-    }
-
-    var customShortcuts: [AppShortcut] { targetPrefs.custom }
-
-    /// The menu bar's shortcuts, minus those the app's preset already lists
-    /// (Resolve's app menu repeats ⌘, and ⌘Q).
-    var menuShortcuts: [AppShortcut] {
-        let shortcuts = snapshot?.shortcuts ?? []
-        let presetKeys = Set(presetShortcuts.map(\.keys))
-        guard !presetKeys.isEmpty else { return shortcuts }
-        return shortcuts.filter { !presetKeys.contains($0.keys) }
+        target.flatMap { files.prefs[$0.bundleID] } ?? AppShortcutPrefs()
     }
 
     /// The app has a key preset format: import is offered.
-    var supportsPresetImport: Bool { targetPreset != nil }
+    var supportsPresetImport: Bool { target?.bundleID == ResolveKeyPreset.bundleID }
     var hasImportedPreset: Bool { targetPrefs.imported != nil }
 
     /// The imported preset, else the built-in default set.
     var presetShortcuts: [AppShortcut] {
-        if let imported = targetPrefs.imported { return imported }
-        guard let target, let preset = targetPreset else { return [] }
-        if let cached = builtInPresets[target.bundleID] { return cached }
-        let shortcuts = preset.builtIn
-        builtInPresets[target.bundleID] = shortcuts
-        return shortcuts
+        targetPrefs.imported ?? (supportsPresetImport ? ResolveKeyPreset.builtIn : [])
     }
 
-    /// Pinned shortcuts in pin order; pins whose item is gone are skipped.
-    var pinnedShortcuts: [AppShortcut] {
-        let all = Dictionary((customShortcuts + presetShortcuts + menuShortcuts).map { ($0.id, $0) }) { first, _ in first }
-        return targetPrefs.pinned.compactMap { all[$0] }
+    /// How many shortcuts the target has, and those left after the search
+    /// filter in list order: pinned, the user's own, then the app's by menu.
+    func listing() -> (total: Int, sections: [ListSection]) {
+        let prefs = targetPrefs
+        let preset = presetShortcuts
+        // Minus those the preset already lists (Resolve's app menu repeats
+        // ⌘, and ⌘Q).
+        let presetKeys = Set(preset.map(\.keys))
+        let app = preset + (snapshot?.shortcuts ?? []).filter { !presetKeys.contains($0.keys) }
+        let all = prefs.custom + app
+
+        let query = query.trimmingCharacters(in: .whitespaces)
+        // Pin order; pins whose item is gone are skipped.
+        let pinned = prefs.pinned.compactMap { id in all.first { $0.id == id } }.filter { matches($0, query) }
+        let pinnedIDs = Set(pinned.map(\.id))
+        let isListed = { (shortcut: AppShortcut) in !pinnedIDs.contains(shortcut.id) && self.matches(shortcut, query) }
+
+        var sections = [
+            ListSection(id: "pinned", title: L10n.t(.keysPinned), isPinned: true, shortcuts: pinned),
+            ListSection(id: "custom", title: L10n.t(.keysMine), shortcuts: prefs.custom.filter(isListed)),
+        ]
+        // By top-level menu, in menu bar order.
+        for shortcut in app where isListed(shortcut) {
+            let menu = shortcut.menuPath.first ?? ""
+            let id = "menu:" + menu
+            if let index = sections.lastIndex(where: { $0.id == id }) {
+                sections[index].shortcuts.append(shortcut)
+            } else {
+                sections.append(ListSection(id: id, title: menu, shortcuts: [shortcut]))
+            }
+        }
+        return (all.count, sections.filter { !$0.shortcuts.isEmpty })
     }
 
-    private var targetPreset: KeyPreset? {
-        target.flatMap { KeyPreset.forApp($0.bundleID) }
+    /// Title, menu path and tags, ignoring case and accents.
+    private func matches(_ shortcut: AppShortcut, _ query: String) -> Bool {
+        query.isEmpty
+            || shortcut.title.localizedStandardContains(query)
+            || shortcut.menuPath.contains { $0.localizedStandardContains(query) }
+            || tags(of: shortcut).contains { $0.localizedStandardContains(query) }
     }
 
     /// Asks for the app's exported preset and keeps it in place of the
     /// built-in set. False when the file is not that app's export.
-    @discardableResult
     func importPreset() -> Bool {
-        guard let preset = targetPreset else { return false }
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
@@ -254,7 +264,7 @@ final class AppShortcutsService {
         defer { PanelHold.shared.end(yield) }
         guard panel.runModal() == .OK, let url = panel.url else { return true }
         guard let text = try? String(contentsOf: url, encoding: .utf8),
-              let shortcuts = preset.parse(text) else {
+              let shortcuts = ResolveKeyPreset.parse(text) else {
             log.notice("import \(url.lastPathComponent, privacy: .public): not a key preset")
             return false
         }
@@ -268,21 +278,8 @@ final class AppShortcutsService {
         updatePrefs { $0.imported = nil }
     }
 
-    func isPinned(_ shortcut: AppShortcut) -> Bool {
-        targetPrefs.pinned.contains(shortcut.id)
-    }
-
     func tags(of shortcut: AppShortcut) -> [String] {
         targetPrefs.tags[shortcut.id] ?? []
-    }
-
-    /// Title, menu path and tags, ignoring case and accents.
-    func matches(_ shortcut: AppShortcut, query: String) -> Bool {
-        let query = query.trimmingCharacters(in: .whitespaces)
-        guard !query.isEmpty else { return true }
-        return shortcut.title.localizedStandardContains(query)
-            || shortcut.menuPath.contains { $0.localizedStandardContains(query) }
-            || tags(of: shortcut).contains { $0.localizedStandardContains(query) }
     }
 
     func togglePin(_ shortcut: AppShortcut) {
@@ -322,10 +319,9 @@ final class AppShortcutsService {
 
     private func updatePrefs(_ change: (inout AppShortcutPrefs) -> Void) {
         guard let bundleID = target?.bundleID else { return }
-        var current = prefs[bundleID] ?? AppShortcutPrefs()
+        var current = targetPrefs
         change(&current)
-        prefs[bundleID] = current.isEmpty ? nil : current
-        Self.save(prefs, to: Self.prefsURL)
+        files.prefs[bundleID] = current.isEmpty ? nil : current
     }
 
     // MARK: - Recording
@@ -335,49 +331,54 @@ final class AppShortcutsService {
     /// Esc alone cancels.
     func startRecording(_ completion: @escaping (KeyStroke) -> Void) {
         cancelRecording()
-        isRecording = true
-        onRecorded = completion
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            let keyCode = event.keyCode
-            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            MainActor.assumeIsolated {
-                self?.capture(keyCode: keyCode, flags: flags)
-            }
-            return nil
+        keyMonitor = KeyCombo.monitorKeys { [weak self] combo in
+            if let combo { completion(KeyStroke(modifiers: combo.modifiers, keyCode: combo.keyCode)) }
+            self?.cancelRecording()
         }
     }
+
+    var isRecording: Bool { keyMonitor != nil }
 
     func cancelRecording() {
-        if let keyMonitor {
-            NSEvent.removeMonitor(keyMonitor)
-        }
-        keyMonitor = nil
-        onRecorded = nil
-        isRecording = false
+        guard let keyMonitor else { return }
+        NSEvent.removeMonitor(keyMonitor)
+        self.keyMonitor = nil
+    }
+}
+
+/// What the module keeps on disk, per bundle id. Every change is written.
+@MainActor
+@Observable
+private final class AppShortcutFiles {
+    /// The user's data — pins, tags, own shortcuts.
+    var prefs: [String: AppShortcutPrefs] {
+        didSet { Self.save(prefs, "hotkeys.json") }
+    }
+    /// Disposable: rebuilt from the apps' menus whenever it is missing.
+    var snapshots: [String: MenuSnapshot] {
+        didSet { Self.save(snapshots, "hotkeys-menus.json") }
     }
 
-    private func capture(keyCode: UInt16, flags: NSEvent.ModifierFlags) {
-        guard let combo = KeyCombo(keyCode: keyCode, flags: flags) else { return }
-        let completion = onRecorded
-        cancelRecording()
-        if Int(combo.keyCode) == kVK_Escape, combo.modifiers == 0 { return }
-        completion?(KeyStroke(modifiers: combo.modifiers, keyCode: combo.keyCode))
+    init() {
+        prefs = Self.load("hotkeys.json") ?? [:]
+        snapshots = Self.load("hotkeys-menus.json") ?? [:]
     }
 
-    // MARK: - Persistence
+    private static let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("Pocket", isDirectory: true)
 
-    private static func load<T: Decodable>(_ type: T.Type, from url: URL) -> T? {
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        return try? JSONDecoder().decode(type, from: data)
+    private static func load<T: Decodable>(_ name: String) -> T? {
+        guard let data = try? Data(contentsOf: folder.appendingPathComponent(name)) else { return nil }
+        return try? JSONDecoder().decode(T.self, from: data)
     }
 
-    private static func save<T: Encodable>(_ value: T, to url: URL) {
+    private static func save(_ value: some Encodable, _ name: String) {
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try JSONEncoder().encode(value).write(to: url, options: .atomic)
+            try JSONEncoder().encode(value).write(to: folder.appendingPathComponent(name), options: .atomic)
         } catch {
             Logger(subsystem: "com.dk2la.pocket", category: "hotkeys")
-                .error("failed to save \(url.lastPathComponent, privacy: .public): \(error, privacy: .public)")
+                .error("failed to save \(name, privacy: .public): \(error, privacy: .public)")
         }
     }
 }

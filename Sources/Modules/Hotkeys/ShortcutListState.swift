@@ -31,9 +31,4 @@ enum ShortcutListState: Equatable {
             self = isSettled ? .noShortcuts : .pending
         }
     }
-
-    /// True when the list area is the empty screen.
-    var showsEmptyScreen: Bool {
-        self == .noApp || self == .noShortcuts
-    }
 }
