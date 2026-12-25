@@ -21,7 +21,7 @@ final class WidgetViewModel {
     /// Page shown by the Settings module; deep links set it before opening.
     let settingsPage = SettingsPageSelection()
     /// Settings was opened from the welcome tour: its page list then leads
-    /// with "‹ Back" to the tour page it left (`onResumeOnboarding`).
+    /// with "‹ Back" to the tour page it left.
     var cameFromOnboarding = false
     /// The Settings slot shows the welcome tour instead of Settings (see
     /// WidgetPanelContent).
@@ -39,21 +39,8 @@ final class WidgetViewModel {
     var stripFrame: CGRect = .zero
     var panelFrame: CGRect = .zero
 
-    @ObservationIgnored var onTabTapped: ((ModuleTab) -> Void)?
-    @ObservationIgnored var onClose: (() -> Void)?
-    @ObservationIgnored var onRestore: (() -> Void)?
-    /// Back from a settings detour to the tour (see `cameFromOnboarding`).
-    @ObservationIgnored var onResumeOnboarding: (() -> Void)?
-    /// Drag reads the global cursor itself (NSEvent.mouseLocation) — the
-    /// window moves mid-drag, so gesture-local coordinates would feed back.
-    @ObservationIgnored var onDragChanged: (() -> Void)?
-    @ObservationIgnored var onDragEnded: (() -> Void)?
-    /// Resize grips (width on the panel's outer edge, height on the bottom).
-    /// They read the global cursor for the same feedback reason as the drag.
-    @ObservationIgnored var onResizeChanged: (() -> Void)?
-    @ObservationIgnored var onResizeEnded: (() -> Void)?
-    @ObservationIgnored var onHeightResizeChanged: (() -> Void)?
-    @ObservationIgnored var onHeightResizeEnded: (() -> Void)?
+    /// Takes the clicks and drags of the strip and the panel.
+    @ObservationIgnored weak var controller: WidgetWindowController?
 
     func setSelectedTab(_ tab: ModuleTab?) {
         guard tab != selectedTab else { return }

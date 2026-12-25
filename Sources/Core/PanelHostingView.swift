@@ -16,6 +16,8 @@ final class PanelHostingView<Content: View>: NSHostingView<Content> {
     required init(rootView: Content) {
         super.init(rootView: rootView)
         sizingOptions = []
+        wantsLayer = true
+        layer?.backgroundColor = .clear
     }
 
     /// The view to install as the panel's `contentView`.
@@ -65,7 +67,23 @@ final class PanelHostingView<Content: View>: NSHostingView<Content> {
         hoverArea = area
     }
 
-    override func mouseEntered(with event: NSEvent) {}
+    /// The cursor came over the window (true) or left it.
+    var onMouseCrossing: ((Bool) -> Void)?
 
-    override func mouseExited(with event: NSEvent) {}
+    override func mouseEntered(with event: NSEvent) {
+        if event.trackingArea === hoverArea { onMouseCrossing?(true) }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        if event.trackingArea === hoverArea { onMouseCrossing?(false) }
+    }
+}
+
+/// State change with implicit animations suppressed (drag and display
+/// changes want an instant collapse, not a clipped spring).
+@MainActor
+func withoutAnimation(_ body: () -> Void) {
+    var transaction = Transaction()
+    transaction.disablesAnimations = true
+    withTransaction(transaction, body)
 }

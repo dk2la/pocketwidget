@@ -30,10 +30,9 @@ enum WidgetMetrics {
     /// edge, height grip on the bottom. Defaults are deliberately compact.
     static let panelMinWidth: CGFloat = 300
     static let panelMaxWidth: CGFloat = 900
-    static let panelDefaultWidth: CGFloat = 340
     static let panelMinHeight: CGFloat = 260
     static let panelMaxHeight: CGFloat = 1200
-    static let panelDefaultHeight: CGFloat = 360
+    static let panelDefaultSize = CGSize(width: 340, height: 360)
     /// The Settings module's panel: sized on its own, so a roomy Settings
     /// does not make every module large. Same limits as the module panel.
     static let settingsPanelDefaultSize = CGSize(width: 720, height: 520)
@@ -93,37 +92,32 @@ enum WidgetGeometry {
         edge: WidgetEdge,
         offset: Double,
         iconCount: Int,
-        in visibleFrame: CGRect
+        in vf: CGRect
     ) -> NSRect {
-        let vf = visibleFrame
-        let size = stripSize(iconCount: iconCount, edge: edge)
+        let center = CGPoint(x: vf.minX + offset * vf.width, y: vf.minY + offset * vf.height)
+        var frame = centered(on: center, size: stripSize(iconCount: iconCount, edge: edge), in: vf)
         let inset = WidgetMetrics.edgeInset
         switch edge {
-        case .left:
-            return NSRect(
-                x: vf.minX + inset,
-                y: clampedOrigin(center: vf.minY + offset * vf.height, length: size.height, low: vf.minY, high: vf.maxY),
-                width: size.width, height: size.height
-            )
-        case .right:
-            return NSRect(
-                x: vf.maxX - inset - size.width,
-                y: clampedOrigin(center: vf.minY + offset * vf.height, length: size.height, low: vf.minY, high: vf.maxY),
-                width: size.width, height: size.height
-            )
-        case .bottom:
-            return NSRect(
-                x: clampedOrigin(center: vf.minX + offset * vf.width, length: size.width, low: vf.minX, high: vf.maxX),
-                y: vf.minY + inset,
-                width: size.width, height: size.height
-            )
-        case .top:
-            return NSRect(
-                x: clampedOrigin(center: vf.minX + offset * vf.width, length: size.width, low: vf.minX, high: vf.maxX),
-                y: vf.maxY - inset - size.height,
-                width: size.width, height: size.height
-            )
+        case .left: frame.origin.x = vf.minX + inset
+        case .right: frame.origin.x = vf.maxX - inset - frame.width
+        case .bottom: frame.origin.y = vf.minY + inset
+        case .top: frame.origin.y = vf.maxY - inset - frame.height
         }
+        return frame
+    }
+
+    /// `size` beside the strip, on the side facing the screen centre: centred
+    /// on the strip along its axis and held inside the visible frame there.
+    private static func frame(beside strip: NSRect, edge: WidgetEdge, size: CGSize, in vf: CGRect) -> NSRect {
+        var frame = centered(on: CGPoint(x: strip.midX, y: strip.midY), size: size, in: vf)
+        let gap = WidgetMetrics.panelGap
+        switch edge {
+        case .left: frame.origin.x = strip.maxX + gap
+        case .right: frame.origin.x = strip.minX - gap - size.width
+        case .bottom: frame.origin.y = strip.maxY + gap
+        case .top: frame.origin.y = strip.minY - gap - size.height
+        }
+        return frame
     }
 
     /// Window rect covering strip + panel, plus both rects in window-local
@@ -156,33 +150,7 @@ enum WidgetGeometry {
             height: min(panelSize.height, available.height)
         )
 
-        let panel: NSRect = switch edge {
-        case .left:
-            NSRect(
-                x: strip.maxX + gap,
-                y: clampedOrigin(center: strip.midY, length: size.height, low: vf.minY, high: vf.maxY),
-                width: size.width, height: size.height
-            )
-        case .right:
-            NSRect(
-                x: strip.minX - gap - size.width,
-                y: clampedOrigin(center: strip.midY, length: size.height, low: vf.minY, high: vf.maxY),
-                width: size.width, height: size.height
-            )
-        case .bottom:
-            NSRect(
-                x: clampedOrigin(center: strip.midX, length: size.width, low: vf.minX, high: vf.maxX),
-                y: strip.maxY + gap,
-                width: size.width, height: size.height
-            )
-        case .top:
-            NSRect(
-                x: clampedOrigin(center: strip.midX, length: size.width, low: vf.minX, high: vf.maxX),
-                y: strip.minY - gap - size.height,
-                width: size.width, height: size.height
-            )
-        }
-
+        let panel = frame(beside: strip, edge: edge, size: size, in: vf)
         let window = strip.union(panel)
         return ExpandedLayout(
             window: window,
@@ -195,19 +163,8 @@ enum WidgetGeometry {
     /// centre (the same side a panel opens on), centred on the strip along
     /// its axis and clamped to the visible frame. The strip never moves.
     static func eventPillFrame(strip: NSRect, edge: WidgetEdge, pillSize size: CGSize, visibleFrame vf: NSRect) -> NSRect {
-        let gap = WidgetMetrics.panelGap
-        let origin: CGPoint = switch edge {
-        case .left: CGPoint(x: strip.maxX + gap, y: strip.midY - size.height / 2)
-        case .right: CGPoint(x: strip.minX - gap - size.width, y: strip.midY - size.height / 2)
-        case .bottom: CGPoint(x: strip.midX - size.width / 2, y: strip.maxY + gap)
-        case .top: CGPoint(x: strip.midX - size.width / 2, y: strip.minY - gap - size.height)
-        }
-        return NSRect(
-            x: min(max(origin.x, vf.minX), max(vf.maxX - size.width, vf.minX)),
-            y: min(max(origin.y, vf.minY), max(vf.maxY - size.height, vf.minY)),
-            width: size.width,
-            height: size.height
-        )
+        let pill = frame(beside: strip, edge: edge, size: size, in: vf)
+        return centered(on: CGPoint(x: pill.midX, y: pill.midY), size: size, in: vf)
     }
 
     /// Nearest edge + normalized offset for a dropped strip frame.
@@ -286,7 +243,14 @@ enum WidgetGeometry {
         )
     }
 
-    private static func clampedOrigin(center: CGFloat, length: CGFloat, low: CGFloat, high: CGFloat) -> CGFloat {
-        min(max(center - length / 2, low), max(high - length, low))
+    /// `size` centred on a point and held inside `vf`; a size larger than it
+    /// starts at its lower left.
+    private static func centered(on center: CGPoint, size: CGSize, in vf: CGRect) -> NSRect {
+        NSRect(
+            x: min(max(center.x - size.width / 2, vf.minX), max(vf.maxX - size.width, vf.minX)),
+            y: min(max(center.y - size.height / 2, vf.minY), max(vf.maxY - size.height, vf.minY)),
+            width: size.width,
+            height: size.height
+        )
     }
 }

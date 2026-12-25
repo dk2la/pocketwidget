@@ -14,13 +14,11 @@ final class WidgetWindowController: NSObject {
     private let services: ModuleServices
     private var collapseTask: Task<Void, Never>?
     private var openTask: Task<Void, Never>?
-    private var dragStartMouse: CGPoint?
-    private var dragStartOrigin: CGPoint?
-    private var isDragging = false
-    private var resizeStartMouseX: CGFloat?
-    private var resizeStartWidth: CGFloat?
-    private var resizeStartMouseY: CGFloat?
-    private var resizeStartHeight: CGFloat?
+    /// Cursor and window origin when the drag of the strip began.
+    private var dragStart: (mouse: CGPoint, origin: CGPoint)?
+    private var isDragging: Bool { dragStart != nil }
+    /// Cursor and panel size when the drag of a resize grip began.
+    private var resizeStart: (mouse: CGPoint, size: CGSize)?
     /// Mouse monitors active only while the panel is open and the
     /// close-on-outside-click setting is on.
     private let outsideClickMonitors = OutsideClickMonitors()
@@ -28,7 +26,8 @@ final class WidgetWindowController: NSObject {
     /// back to the user's app when it closes.
     private lazy var focusKeeper = PanelFocusKeeper(panel: panel)
     /// Cursor watch, alive under the same conditions as the monitors.
-    private var mouseLeaveTask: Task<Void, Never>?
+    private var mouseWatch: MouseWatch?
+    private var mouseCheckTask: Task<Void, Never>?
     /// Set while a minimize/restore is mid-flight: the settings write it
     /// makes would otherwise bounce back through settingsDidChange and
     /// stomp the running animation.
@@ -50,16 +49,7 @@ final class WidgetWindowController: NSObject {
         self.services = services
         super.init()
 
-        viewModel.onTabTapped = { [weak self] tab in self?.toggleTab(tab) }
-        viewModel.onClose = { [weak self] in self?.closePanel() }
-        viewModel.onRestore = { [weak self] in self?.setMinimized(false) }
-        viewModel.onResumeOnboarding = { [weak self] in self?.openOnboarding(resume: true) }
-        viewModel.onDragChanged = { [weak self] in self?.dragChanged() }
-        viewModel.onDragEnded = { [weak self] in self?.dragEnded() }
-        viewModel.onResizeChanged = { [weak self] in self?.resizeChanged() }
-        viewModel.onResizeEnded = { [weak self] in self?.resizeEnded() }
-        viewModel.onHeightResizeChanged = { [weak self] in self?.heightResizeChanged() }
-        viewModel.onHeightResizeEnded = { [weak self] in self?.heightResizeEnded() }
+        viewModel.controller = self
         viewModel.isMinimized = settings.widgetMinimized
         viewModel.isLocked = services.isLocked
 
@@ -77,25 +67,33 @@ final class WidgetWindowController: NSObject {
         )
 
         attach()
-        observeAccess()
-        observeChats()
-        setUpLiveEvents()
-    }
-
-    // MARK: - Lock (Trial ended, License invalid…)
-
-    /// Re-arms itself: Observation reports one change per registration.
-    private func observeAccess() {
-        withObservationTracking {
+        observe { [services] in
             _ = services.isLocked
             _ = services.access.isRefreshing
         } onChange: { [weak self] in
+            self?.accessDidChange()
+        }
+        observe { [services, viewModel] in
+            _ = viewModel.panelContent
+            _ = services.chatsService.minimumPanelWidth
+        } onChange: { [weak self] in
+            self?.chatsDidChange()
+        }
+        setUpLiveEvents()
+    }
+
+    /// Calls `onChange` after each change of what `read` touches. Re-arms
+    /// itself: Observation reports one change per registration.
+    private func observe(_ read: @escaping @MainActor () -> Void, onChange: @escaping @MainActor () -> Void) {
+        withObservationTracking(read) { [weak self] in
             Task { @MainActor in
-                self?.accessDidChange()
-                self?.observeAccess()
+                onChange()
+                self?.observe(read, onChange: onChange)
             }
         }
     }
+
+    // MARK: - Lock (Trial ended, License invalid…)
 
     /// Locking swaps the strip for one lock button and the panel for the
     /// lock screen; unlocking brings the modules back, no restart needed.
@@ -132,20 +130,7 @@ final class WidgetWindowController: NSObject {
     // MARK: - Chats
 
     /// Tells the Chats service when its panel is on screen, and lays the
-    /// panel out again when its width need changes under it. Re-arms
-    /// itself: Observation reports one change per registration.
-    private func observeChats() {
-        withObservationTracking {
-            _ = viewModel.panelContent
-            _ = services.chatsService.minimumPanelWidth
-        } onChange: { [weak self] in
-            Task { @MainActor in
-                self?.chatsDidChange()
-                self?.observeChats()
-            }
-        }
-    }
-
+    /// panel out again when its width need changes under it.
     private func chatsDidChange() {
         // Exactly while the widget shows the Chats module: not behind the
         // lock screen, not while the panel is closed.
@@ -198,37 +183,47 @@ final class WidgetWindowController: NSObject {
         isTogglingMinimize = true
         defer { isTogglingMinimize = false }
 
+        // The pill goes too: it sits beside the full strip, a rolled-up
+        // strip would leave it floating off its end.
+        interruptPanel()
+
+        // Grow first / shrink last: the window must never be smaller than
+        // the strip mid-animation or the content would be clipped.
+        panel.setFrame(stripFrame(minimized: false, on: screen), display: true)
+        withAnimation(Theme.stateSpring) {
+            viewModel.setSelectedTab(nil)
+            viewModel.isMinimized = minimized
+            viewModel.stripFrame = CGRect(origin: .zero, size: stripFrame(minimized: minimized, on: screen).size)
+            viewModel.panelFrame = .zero
+        }
+        endTour()
+        if minimized {
+            dockAfterCloseAnimation()
+        }
+        settings.widgetMinimized = minimized
+        log.info("minimized -> \(minimized, privacy: .public)")
+    }
+
+    /// Something else takes over — a drag, a minimize, a display change:
+    /// whatever the panel or the pill was in the middle of ends at once.
+    private func interruptPanel() {
         openTask?.cancel()
         collapseTask?.cancel()
         collapseTask = nil
         stopAutoClose()
         focusKeeper.moduleClosed()
-        // The pill sits beside the full strip; a rolled-up strip would
-        // leave it floating off its end.
         eventPill.dismiss()
+    }
 
-        let full = stripFrame(minimized: false, on: screen)
-        let target = stripFrame(minimized: minimized, on: screen)
-        // Grow first / shrink last: the window must never be smaller than
-        // the strip mid-animation or the content would be clipped.
-        panel.setFrame(full, display: true)
-        withAnimation(Theme.stateSpring) {
-            viewModel.setSelectedTab(nil)
-            viewModel.isMinimized = minimized
-            viewModel.stripFrame = CGRect(origin: .zero, size: target.size)
-            viewModel.panelFrame = .zero
+    /// Shrinks the window to the strip only after the close animation has
+    /// finished, otherwise it would clip the panel mid-flight.
+    private func dockAfterCloseAnimation() {
+        collapseTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(WidgetMetrics.windowCollapseDelayMilliseconds))
+            guard !Task.isCancelled, let self else { return }
+            self.collapseTask = nil
+            self.applyDockedFrame()
         }
-        endTour()
-        if minimized {
-            collapseTask = Task { [weak self] in
-                try? await Task.sleep(for: .milliseconds(WidgetMetrics.windowCollapseDelayMilliseconds))
-                guard !Task.isCancelled, let self else { return }
-                self.collapseTask = nil
-                self.panel.setFrame(target, display: true)
-            }
-        }
-        settings.widgetMinimized = minimized
-        log.info("minimized -> \(minimized, privacy: .public)")
     }
 
     private func stripFrame(minimized: Bool, on screen: NSScreen) -> NSRect {
@@ -261,52 +256,75 @@ final class WidgetWindowController: NSObject {
                 self?.closePanel()
             }
         )
-        watchMouseLeave()
+        mouseWatch = MouseWatch()
+        checkMouse()
     }
 
     private func stopAutoClose() {
         outsideClickMonitors.remove()
-        mouseLeaveTask?.cancel()
-        mouseLeaveTask = nil
+        mouseCheckTask?.cancel()
+        mouseCheckTask = nil
+        mouseWatch = nil
     }
 
     /// Leaving the widget closes the panel too — once the cursor has been
     /// over it (a panel opened by a hotkey or another module must not shut
     /// before the user gets there), and only after a grace period, so an
-    /// overshoot past the edge does not count. Polled: the window's frame
-    /// changes on every open, resize and drag, which a tracking area would
-    /// have to follow.
-    private func watchMouseLeave() {
-        mouseLeaveTask = Task { [weak self] in
-            var hasBeenInside = false
-            var outsideSince: ContinuousClock.Instant?
-            while !Task.isCancelled {
-                try? await Task.sleep(for: Self.mouseLeavePoll)
-                guard !Task.isCancelled, let self else { return }
-                if PanelHold.shared.isHeld {
-                    // Held open (see PanelHold). Afterwards the cursor has
-                    // to come back before leaving counts again, or the
-                    // panel would shut the moment a picker closes.
-                    hasBeenInside = false
-                    outsideSince = nil
-                } else if self.containsMouse {
-                    hasBeenInside = true
-                    outsideSince = nil
-                } else if hasBeenInside, self.mayCloseOnLeave {
-                    let now = ContinuousClock.now
-                    let since = outsideSince ?? now
-                    outsideSince = since
-                    if now - since >= Self.mouseLeaveGrace {
-                        self.closePanel()
-                        return
-                    }
-                } else {
-                    outsideSince = nil
-                }
+    /// overshoot past the edge does not count.
+    @MainActor
+    private struct MouseWatch {
+        var hasBeenInside = false
+        var outsideSince: ContinuousClock.Instant?
+        /// The holds begun by then (see `PanelHold.count`).
+        var holds = PanelHold.shared.count
+    }
+
+    /// The cursor crossed the window's edge. A cursor that leaves was
+    /// inside, whatever the last look saw.
+    private func mouseCrossed(inside: Bool) {
+        guard mouseWatch != nil else { return }
+        if !inside, !PanelHold.shared.isHeld {
+            mouseWatch = MouseWatch(hasBeenInside: true)
+        }
+        checkMouse()
+    }
+
+    /// One look at the cursor, and when to look next: often only while it
+    /// is on its way out. Crossings report themselves; the slow look finds
+    /// one macOS did not report (another window lay over the edge).
+    private func checkMouse() {
+        guard var watch = mouseWatch else { return }
+        var next = Self.mouseRestingPoll
+        if PanelHold.shared.isHeld || watch.holds != PanelHold.shared.count {
+            // Held open (see PanelHold). Afterwards the cursor has to come
+            // back before leaving counts again, or the panel would shut the
+            // moment a picker closes.
+            watch = MouseWatch()
+        }
+        if !PanelHold.shared.isHeld, containsMouse {
+            watch = MouseWatch(hasBeenInside: true)
+            // In the slack around the window: no crossing is left to come.
+            if !panel.frame.contains(NSEvent.mouseLocation) { next = Self.mouseLeavePoll }
+        } else if watch.hasBeenInside {
+            next = Self.mouseLeavePoll
+            let now = ContinuousClock.now
+            let since = watch.outsideSince ?? now
+            watch.outsideSince = mayCloseOnLeave ? since : nil
+            if watch.outsideSince != nil, now - since >= Self.mouseLeaveGrace {
+                closePanel()
+                return
             }
+        }
+        mouseWatch = watch
+        mouseCheckTask?.cancel()
+        mouseCheckTask = Task { [weak self] in
+            try? await Task.sleep(for: next, tolerance: next / 4)
+            guard !Task.isCancelled else { return }
+            self?.checkMouse()
         }
     }
 
+    private static let mouseRestingPoll: Duration = .seconds(1)
     private static let mouseLeavePoll: Duration = .milliseconds(100)
     private static let mouseLeaveGrace: Duration = .milliseconds(400)
     /// Slack around the window, so the cursor riding its edge still counts.
@@ -365,8 +383,7 @@ final class WidgetWindowController: NSObject {
             settings: settings
         )
         let hostingView = PanelHostingView(rootView: rootView)
-        hostingView.wantsLayer = true
-        hostingView.layer?.backgroundColor = .clear
+        hostingView.onMouseCrossing = { [weak self] inside in self?.mouseCrossed(inside: inside) }
         panel.contentView = hostingView.makeWindowContentView()
 
         applyDockedFrame()
@@ -378,13 +395,8 @@ final class WidgetWindowController: NSObject {
         // The strip stays on its saved display; if that one is gone it
         // moves to the built-in screen, same edge and offset.
         settings.refreshStripDisplay()
-        eventPill.dismiss()
-        openTask?.cancel()
-        collapseTask?.cancel()
-        collapseTask = nil
-        stopAutoClose()
-        focusKeeper.moduleClosed()
-        withInstantTransaction {
+        interruptPanel()
+        withoutAnimation {
             viewModel.setSelectedTab(nil)
         }
         applyDockedFrame()
@@ -400,7 +412,7 @@ final class WidgetWindowController: NSObject {
 
     // MARK: - Panel open/close
 
-    private func toggleTab(_ tab: ModuleTab) {
+    func toggleTab(_ tab: ModuleTab) {
         log.info("tab -> \(tab.rawValue, privacy: .public)")
         if viewModel.showsTour {
             // A strip icon while the tour is up ends it: Settings shows in
@@ -460,57 +472,43 @@ final class WidgetWindowController: NSObject {
         installOutsideClickMonitors()
     }
 
-    private func closePanel() {
+    func closePanel() {
         guard viewModel.selectedTab != nil else { return }
         stopAutoClose()
         openTask?.cancel()
         focusKeeper.moduleClosed()
         viewModel.setSelectedTab(nil)
         endTour()
-        // Shrink the window only after the close animation has finished,
-        // otherwise it would clip the panel mid-flight.
-        collapseTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(WidgetMetrics.windowCollapseDelayMilliseconds))
-            guard !Task.isCancelled, let self else { return }
-            self.collapseTask = nil
-            self.applyDockedFrame()
-        }
+        dockAfterCloseAnimation()
     }
 
     // MARK: - Dragging
 
-    private func dragChanged() {
+    /// Reads the global cursor: the window moves mid-drag, so
+    /// gesture-local coordinates would feed back. The grips do the same.
+    func dragChanged() {
         let now = NSEvent.mouseLocation
-        guard let startMouse = dragStartMouse, let startOrigin = dragStartOrigin else {
+        guard let start = dragStart else {
             // Drag takes over: the panel snaps shut, the strip follows the
             // cursor. The collapsed frame equals the strip's current spot,
             // so there is no visual jump.
-            openTask?.cancel()
-            collapseTask?.cancel()
-            collapseTask = nil
-            stopAutoClose()
-            focusKeeper.moduleClosed()
-            eventPill.dismiss()
-            withInstantTransaction {
+            interruptPanel()
+            withoutAnimation {
                 viewModel.setSelectedTab(nil)
             }
             endTour()
             applyDockedFrame()
-            dragStartMouse = now
-            dragStartOrigin = panel.frame.origin
-            isDragging = true
+            dragStart = (now, panel.frame.origin)
             return
         }
         panel.setFrameOrigin(CGPoint(
-            x: startOrigin.x + (now.x - startMouse.x),
-            y: startOrigin.y + (now.y - startMouse.y)
+            x: start.origin.x + (now.x - start.mouse.x),
+            y: start.origin.y + (now.y - start.mouse.y)
         ))
     }
 
-    private func dragEnded() {
-        dragStartMouse = nil
-        dragStartOrigin = nil
-        isDragging = false
+    func dragEnded() {
+        dragStart = nil
 
         let mouse = NSEvent.mouseLocation
         let dropScreen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) }
@@ -551,7 +549,7 @@ final class WidgetWindowController: NSObject {
         // The window IS the strip here, so its local rect is the origin. Set
         // it without an implicit animation: the window frame already moved,
         // and animating the content on top of that reads as a slide.
-        withInstantTransaction {
+        withoutAnimation {
             viewModel.stripFrame = CGRect(origin: .zero, size: strip.size)
             viewModel.panelFrame = .zero
         }
@@ -587,68 +585,53 @@ final class WidgetWindowController: NSObject {
         return services.chatsService.minimumPanelWidth.map { CGFloat($0) }
     }
 
-    /// The width the open panel is drawn at, which a drag of the grip
-    /// starts from.
-    private func shownPanelWidth() -> CGFloat {
-        let tab = viewModel.selectedTab
-        return WidgetGeometry.panelWidth(
-            saved: settings.panelSize(for: tab).width,
-            minimum: minimumPanelWidth(for: tab),
-            screenFrame: currentScreen?.frame
-        )
-    }
-
     // MARK: - Panel resize
 
-    private func resizeChanged() {
-        let mouseX = NSEvent.mouseLocation.x
-        guard let startX = resizeStartMouseX, let startWidth = resizeStartWidth else {
-            resizeStartMouseX = mouseX
-            resizeStartWidth = shownPanelWidth()
+    /// The grips resize whichever size the open panel uses.
+    func resizeChanged(_ axis: Axis) {
+        let tab = viewModel.selectedTab
+        var size = settings.panelSize(for: tab)
+        let minimum = minimumPanelWidth(for: tab)
+        let mouse = NSEvent.mouseLocation
+        guard let start = resizeStart else {
+            // The width starts from the one on screen.
+            let width = WidgetGeometry.panelWidth(saved: size.width, minimum: minimum, screenFrame: currentScreen?.frame)
+            resizeStart = (mouse, CGSize(width: width, height: size.height))
             return
         }
-        // The grips resize whichever size the open panel uses. The grip
-        // sits on the panel's outer edge; on a right-docked widget
-        // the panel grows leftwards, so the axis flips.
-        let sign: CGFloat = settings.widgetEdge == .right ? -1 : 1
-        // Under a module's minimum (a messenger page) a drag narrower than it is
-        // ignored, so it cannot overwrite the saved width for nothing.
-        guard let width = WidgetGeometry.draggedPanelWidth(
-            start: startWidth,
-            delta: sign * (mouseX - startX),
-            minimum: minimumPanelWidth(for: viewModel.selectedTab)
-        ) else { return }
-        settings.setPanelWidth(width, for: viewModel.selectedTab)
-    }
-
-    private func resizeEnded() {
-        resizeStartMouseX = nil
-        resizeStartWidth = nil
-        log.info("panel width -> \(Int(self.settings.panelSize(for: self.viewModel.selectedTab).width), privacy: .public)")
-    }
-
-    private func heightResizeChanged() {
-        let mouseY = NSEvent.mouseLocation.y
-        guard let startY = resizeStartMouseY, let startHeight = resizeStartHeight else {
-            resizeStartMouseY = mouseY
-            resizeStartHeight = settings.panelSize(for: viewModel.selectedTab).height
-            return
+        switch axis {
+        case .horizontal:
+            // The grip sits on the panel's outer edge; on a right-docked
+            // widget the panel grows leftwards, so the axis flips. Under a
+            // module's minimum (a messenger page) a drag narrower than it is
+            // ignored, so it cannot overwrite the saved width for nothing.
+            let sign: CGFloat = settings.widgetEdge == .right ? -1 : 1
+            guard let width = WidgetGeometry.draggedPanelWidth(
+                start: start.size.width,
+                delta: sign * (mouse.x - start.mouse.x),
+                minimum: minimum
+            ) else { return }
+            size.width = width
+        case .vertical:
+            // Side docks keep the panel centered on the strip, so both ends
+            // move by half the height change — double the delta to keep the
+            // dragged bottom edge under the cursor. Top/bottom docks grow
+            // one-way, 1:1, from the edge away from the strip.
+            let up = mouse.y - start.mouse.y
+            let growth = switch settings.widgetEdge {
+            case .bottom: up
+            case .top: -up
+            case .left, .right: -2 * up
+            }
+            size.height = start.size.height + growth
         }
-        // Side docks keep the panel centered on the strip, so both ends move
-        // by half the height change — double the delta to keep the dragged
-        // bottom edge under the cursor. Top/bottom docks grow one-way, 1:1.
-        let delta: CGFloat = switch settings.widgetEdge {
-        case .bottom: mouseY - startY // grip on the top edge, grows upward
-        case .top: startY - mouseY // grip on the bottom edge, grows downward
-        case .left, .right: (startY - mouseY) * 2
-        }
-        settings.setPanelHeight(startHeight + delta, for: viewModel.selectedTab)
+        settings.setPanelSize(size, for: tab)
     }
 
-    private func heightResizeEnded() {
-        resizeStartMouseY = nil
-        resizeStartHeight = nil
-        log.info("panel height -> \(Int(self.settings.panelSize(for: self.viewModel.selectedTab).height), privacy: .public)")
+    func resizeEnded() {
+        resizeStart = nil
+        let size = settings.panelSize(for: viewModel.selectedTab)
+        log.info("panel size -> \(Int(size.width), privacy: .public)x\(Int(size.height), privacy: .public)")
     }
 
     private func applyLayout(_ layout: WidgetGeometry.ExpandedLayout) {
@@ -657,18 +640,10 @@ final class WidgetWindowController: NSObject {
         // Animating them would slide the strip across the new window — the
         // "flying in from nowhere" effect. The panel's own transition plays
         // on the next tick, when setSelectedTab lands.
-        withInstantTransaction {
+        withoutAnimation {
             viewModel.stripFrame = layout.stripLocal
             viewModel.panelFrame = layout.panelLocal
         }
-    }
-
-    /// State change with implicit animations suppressed (drag/display
-    /// changes want instant collapse, not a clipped spring).
-    private func withInstantTransaction(_ body: () -> Void) {
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction, body)
     }
 }
 

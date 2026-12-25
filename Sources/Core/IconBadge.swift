@@ -8,45 +8,15 @@ enum IconBadge: Equatable {
     case timer(remaining: TimeInterval)
     case musicPlaying
 
-    enum TimerState: Equatable {
-        case idle
-        case running(remaining: TimeInterval)
-        case paused(remaining: TimeInterval)
-        case finished
-
-        /// `TimerService` resets a finished countdown to its full length,
-        /// so finished reads as idle from its fields.
-        init(isRunning: Bool, remaining: TimeInterval, duration: TimeInterval) {
-            if isRunning {
-                self = .running(remaining: remaining)
-            } else if remaining < duration {
-                self = .paused(remaining: remaining)
-            } else {
-                self = .idle
-            }
-        }
-    }
-
-    enum PlaybackState: Equatable {
-        case playing
-        case paused
-        case none
-    }
-
-    /// Only a running timer and playing music are live; a disabled module
-    /// shows nothing, and there is no setting for it.
+    /// Only a running timer (`timerRemaining`, nil otherwise) and playing
+    /// music are live; there is no setting for it.
     static func badge(
-        for module: ModuleTab, enabled: Bool, timer: TimerState, playback: PlaybackState
+        for module: ModuleTab, timerRemaining: TimeInterval?, isPlaying: Bool
     ) -> IconBadge? {
-        guard enabled else { return nil }
         switch module {
-        case .timer:
-            if case .running(let remaining) = timer { return .timer(remaining: remaining) }
-            return nil
-        case .media:
-            return playback == .playing ? .musicPlaying : nil
-        default:
-            return nil
+        case .timer: timerRemaining.map { .timer(remaining: $0) }
+        case .media: isPlaying ? .musicPlaying : nil
+        default: nil
         }
     }
 }

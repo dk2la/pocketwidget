@@ -6,55 +6,30 @@ final class IconBadgeTests: XCTestCase {
     // MARK: - Timer
 
     func testRunningTimerShowsRemainingTime() {
-        let badge = IconBadge.badge(for: .timer, enabled: true, timer: .running(remaining: 754), playback: .none)
+        let badge = IconBadge.badge(for: .timer, timerRemaining: 754, isPlaying: false)
         XCTAssertEqual(badge, .timer(remaining: 754))
     }
 
-    func testPausedTimerShowsNothing() {
-        let badge = IconBadge.badge(for: .timer, enabled: true, timer: .paused(remaining: 754), playback: .none)
-        XCTAssertNil(badge)
-    }
-
-    func testFinishedTimerShowsNothing() {
-        XCTAssertNil(IconBadge.badge(for: .timer, enabled: true, timer: .finished, playback: .none))
-        XCTAssertNil(IconBadge.badge(for: .timer, enabled: true, timer: .idle, playback: .none))
-    }
-
-    func testDisabledTimerShowsNothing() {
-        let badge = IconBadge.badge(for: .timer, enabled: false, timer: .running(remaining: 754), playback: .none)
-        XCTAssertNil(badge)
+    func testTimerThatIsNotRunningShowsNothing() {
+        XCTAssertNil(IconBadge.badge(for: .timer, timerRemaining: nil, isPlaying: false))
     }
 
     // MARK: - Music
 
     func testPlayingMusicShowsLiveIndicator() {
-        let badge = IconBadge.badge(for: .media, enabled: true, timer: .idle, playback: .playing)
+        let badge = IconBadge.badge(for: .media, timerRemaining: nil, isPlaying: true)
         XCTAssertEqual(badge, .musicPlaying)
     }
 
     func testPausedMusicShowsNothing() {
-        XCTAssertNil(IconBadge.badge(for: .media, enabled: true, timer: .idle, playback: .paused))
-        XCTAssertNil(IconBadge.badge(for: .media, enabled: true, timer: .idle, playback: .none))
-    }
-
-    func testDisabledMusicShowsNothing() {
-        XCTAssertNil(IconBadge.badge(for: .media, enabled: false, timer: .idle, playback: .playing))
+        XCTAssertNil(IconBadge.badge(for: .media, timerRemaining: nil, isPlaying: false))
     }
 
     // MARK: - Other modules
 
     func testOtherModulesNeverShowLiveBadges() {
         for tab in [ModuleTab.notes, .email, .calendar] {
-            XCTAssertNil(IconBadge.badge(for: tab, enabled: true, timer: .running(remaining: 60), playback: .playing))
+            XCTAssertNil(IconBadge.badge(for: tab, timerRemaining: 60, isPlaying: true))
         }
-    }
-
-    // MARK: - Timer state from the service's fields
-
-    func testTimerStateFromServiceFields() {
-        XCTAssertEqual(IconBadge.TimerState(isRunning: true, remaining: 900, duration: 1500), .running(remaining: 900))
-        XCTAssertEqual(IconBadge.TimerState(isRunning: false, remaining: 900, duration: 1500), .paused(remaining: 900))
-        // A finished countdown resets to its full length, the same as idle.
-        XCTAssertEqual(IconBadge.TimerState(isRunning: false, remaining: 1500, duration: 1500), .idle)
     }
 }
