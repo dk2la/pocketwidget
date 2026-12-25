@@ -2,7 +2,6 @@ import AppKit
 import CryptoKit
 import Foundation
 import Observation
-import OSLog
 
 /// Sender pictures for the inbox, Gmail-style: a Gravatar for the address
 /// when one exists, otherwise the caller falls back to coloured initials.
@@ -31,8 +30,7 @@ final class SenderAvatarStore {
     }
 
     @ObservationIgnored private var inFlight: Set<String> = []
-    @ObservationIgnored private let log = Logger(subsystem: "com.dk2la.pocket", category: "avatars")
-    @ObservationIgnored private let cacheDirectory: URL = {
+    private static let cacheDirectory: URL = {
         let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
         let dir = base.appendingPathComponent("com.dk2la.pocket/avatars", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -58,8 +56,8 @@ final class SenderAvatarStore {
         guard !inFlight.contains(key) else { return }
         inFlight.insert(key)
         let hash = Self.hash(key)
-        let file = cacheDirectory.appendingPathComponent(hash)
-        let missing = cacheDirectory.appendingPathComponent(hash + ".none")
+        let file = Self.cacheDirectory.appendingPathComponent(hash)
+        let missing = Self.cacheDirectory.appendingPathComponent(hash + ".none")
         Task { [weak self] in
             let result = await Self.load(hash: hash, file: file, missingMarker: missing)
             guard let self else { return }
