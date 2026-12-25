@@ -389,7 +389,6 @@ struct L10nKey: Sendable {
     static let sysMemory = L10nKey(row: ["Memory", "Память", "Mémoire", "Memoria", "内存", "Memória", "Speicher", "Memoria", "メモリ", "메모리"])
     static let sysNetwork = L10nKey(row: ["Network", "Сеть", "Réseau", "Red", "网络", "Rede", "Netzwerk", "Rete", "ネットワーク", "네트워크"])
     static let sysBattery = L10nKey(row: ["Battery", "Батарея", "Batterie", "Batería", "电池", "Bateria", "Batterie", "Batteria", "バッテリー", "배터리"])
-    static let sysCharging = L10nKey(row: ["charging", "заряжается", "en charge", "cargando", "充电中", "a carregar", "lädt", "in carica", "充電中", "충전 중"])
     static let sysVolume = L10nKey(row: ["Volume", "Громкость", "Volume", "Volumen", "音量", "Volume", "Lautstärke", "Volume", "音量", "음량"])
     static let sysNow = L10nKey(row: ["Now", "Сейчас", "Maintenant", "Ahora", "当前", "Agora", "Jetzt", "Ora", "現在", "지금"])
     static let sysLiveNote = L10nKey(row: ["Measured only while this tab is open", "Замеры идут, только пока вкладка открыта", "Mesuré seulement quand cet onglet est ouvert", "Solo se mide con esta pestaña abierta", "仅在此标签页打开时测量", "Medido só com este separador aberto", "Nur gemessen, solange dieser Tab offen ist", "Misurato solo con questa scheda aperta", "このタブを開いている間だけ計測", "이 탭이 열려 있을 때만 측정"])
