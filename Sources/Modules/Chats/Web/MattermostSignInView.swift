@@ -42,8 +42,8 @@ struct MattermostSignInView: View {
 
             HStack(spacing: 8) {
                 Spacer(minLength: 0)
-                ModuleButton(label: MattermostStrings.cancel) { service.back() }
-                ModuleButton(label: MattermostStrings.open, kind: .light, enabled: !trimmed.isEmpty, action: submit)
+                ModuleButton(label: L10n.t(.mailCancel)) { service.back() }
+                ModuleButton(label: L10n.t(.licManageOpen), kind: .light, enabled: !trimmed.isEmpty, action: submit)
             }
             Spacer(minLength: 0)
         }

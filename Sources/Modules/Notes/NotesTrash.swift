@@ -93,7 +93,8 @@ struct NotesTrash: Sendable {
     }
 
     /// Moves `source` to `target`, or to the first free name next to it,
-    /// creating the folder if missing. Returns where it landed. The moved file is never left hidden: iCloud Drive flags files inside
+    /// creating the folder if missing. Returns where it landed.
+    /// The moved file is never left hidden: iCloud Drive flags files inside
     /// a hidden folder (a trash in a synced notes folder) as hidden, the
     /// flag travels with the file, and a hidden note is invisible to
     /// Pocket, Finder and Obsidian alike.
@@ -137,8 +138,9 @@ struct NotesTrash: Sendable {
                   let mirrored = Self.relativePath(of: url, in: rootParts)
             else { continue }
             let origin = URL(fileURLWithPath: "/" + mirrored)
-            guard let originPath = folderParts.map({ Self.relativePath(of: origin, in: $0) }) ?? mirrored
-            else { continue }
+            let below = folderParts.map { Self.relativePath(of: origin, in: $0) } ?? mirrored
+            // Trashed from another notes folder.
+            guard let originPath = below else { continue }
             let trashedAt = values.addedToDirectoryDate ?? values.contentModificationDate ?? .distantPast
             items.append(TrashedNote(url: url, origin: origin, originPath: originPath, trashedAt: trashedAt))
         }

@@ -57,7 +57,7 @@ struct WebClientWebContent: View {
     private var placeholder: some View {
         if case .failed(let message) = state {
             ModuleEmptyScreen(label: WebClientStrings.loadFailed(account.messenger), sublabel: message.isEmpty ? nil : message) {
-                PillButton(WebClientStrings.tryAgain, systemName: "arrow.clockwise", size: .small) {
+                PillButton(L10n.t(.licTryAgain), systemName: "arrow.clockwise", size: .small) {
                     connection?.retry()
                 }
             }
