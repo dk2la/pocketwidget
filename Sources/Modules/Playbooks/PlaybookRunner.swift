@@ -68,10 +68,10 @@ final class PlaybookRunner {
     // MARK: - Steps
 
     private func perform(_ step: PlaybookStep, of playbook: Playbook, into result: inout PlaybookRunResult) async {
-        switch step {
-        case .openApps(_, let bundleIDs, let layout):
+        switch step.kind {
+        case .openApps:
             var launched: [String] = []
-            for bundleID in bundleIDs {
+            for bundleID in step.bundleIDs {
                 if await launch(bundleID) {
                     launched.append(bundleID)
                     result.opened += 1
@@ -79,27 +79,24 @@ final class PlaybookRunner {
                     result.failures.append(bundleID)
                 }
             }
-            if layout != .none, !launched.isEmpty {
-                await WindowLayoutService().arrange(bundleIDs: launched, layout: layout, on: NSScreen.main)
+            if step.layout != .none, !launched.isEmpty {
+                await WindowLayoutService().arrange(bundleIDs: launched, layout: step.layout, on: NSScreen.main)
             }
 
         case .closeOtherApps:
             result.closed += closeApps(keeping: Set(playbook.appBundleIDs))
 
-        case .runShortcut(_, let name):
-            runShortcut(named: name, into: &result)
+        case .runShortcut, .setFocus:
+            runShortcut(named: step.shortcut, into: &result)
 
-        case .setFocus(_, let shortcutName):
-            runShortcut(named: shortcutName, into: &result)
-
-        case .startTimer(_, let minutes):
-            guard minutes > 0 else { return }
+        case .startTimer:
+            guard step.minutes > 0 else { return }
             timer.reset()
-            timer.setDuration(TimeInterval(minutes * 60))
+            timer.setDuration(TimeInterval(step.minutes * 60))
             timer.start()
 
-        case .openURLs(_, let urls):
-            for raw in urls {
+        case .openURLs:
+            for raw in step.urls {
                 if let url = Self.url(from: raw) {
                     NSWorkspace.shared.open(url)
                 } else {
@@ -112,14 +109,8 @@ final class PlaybookRunner {
     /// Launches (or activates) the app and waits until the system reports
     /// it running, so a following layout step has windows to move.
     private func launch(_ bundleID: String) async -> Bool {
-        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
-            return false
-        }
-        return await withCheckedContinuation { continuation in
-            NSWorkspace.shared.openApplication(at: url, configuration: .init()) { _, error in
-                continuation.resume(returning: error == nil)
-            }
-        }
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return false }
+        return (try? await NSWorkspace.shared.openApplication(at: url, configuration: .init())) != nil
     }
 
     private func closeApps(keeping keep: Set<String>) -> Int {

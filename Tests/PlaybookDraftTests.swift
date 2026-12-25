@@ -43,7 +43,6 @@ final class PlaybookDraftTests: XCTestCase {
         XCTAssertEqual(draft.playbook.name, "")
         XCTAssertTrue(draft.playbook.steps.isEmpty)
         XCTAssertFalse(draft.canSave)
-        XCTAssertFalse(draft.isChanged)
     }
 
     func testSavingANewDraftAddsOnePlaybook() throws {
@@ -52,7 +51,7 @@ final class PlaybookDraftTests: XCTestCase {
         var draft = PlaybookDraft(editing: nil)
         draft.playbook.name = "Evening"
         draft.playbook.icon = "moon.zzz.fill"
-        draft.playbook.steps = [.closeOtherApps(id: UUID())]
+        draft.playbook.steps = [PlaybookStep(kind: .closeOtherApps)]
 
         XCTAssertTrue(draft.save(to: store))
 
@@ -67,7 +66,7 @@ final class PlaybookDraftTests: XCTestCase {
         let store = try makeStore([])
         var draft = PlaybookDraft(editing: nil)
         draft.playbook.name = "   "
-        draft.playbook.steps = [.closeOtherApps(id: UUID())]
+        draft.playbook.steps = [PlaybookStep(kind: .closeOtherApps)]
 
         XCTAssertFalse(draft.canSave)
         XCTAssertFalse(draft.save(to: store))
@@ -82,18 +81,17 @@ final class PlaybookDraftTests: XCTestCase {
         XCTAssertFalse(draft.isNew)
         XCTAssertEqual(draft.playbook, existing)
         XCTAssertTrue(draft.canSave)
-        XCTAssertFalse(draft.isChanged)
     }
 
     func testSavingAnEditReplacesThatPlaybookInPlace() throws {
         let first = work()
-        let second = Playbook(name: "Clear", steps: [.closeOtherApps(id: UUID())])
+        let second = Playbook(name: "Clear", steps: [PlaybookStep(kind: .closeOtherApps)])
         let store = try makeStore([first, second])
         var draft = PlaybookDraft(editing: first)
         draft.playbook.name = "Deep work"
         draft.playbook.steps.append(.openURLs(id: UUID(), urls: ["https://example.com"]))
 
-        XCTAssertTrue(draft.isChanged)
+        XCTAssertNotEqual(draft.playbook, first)
         XCTAssertTrue(draft.save(to: store))
 
         XCTAssertEqual(store.playbooks.count, 2)
@@ -115,8 +113,8 @@ final class PlaybookDraftTests: XCTestCase {
         var new = PlaybookDraft(editing: nil)
         new.playbook.name = "Half-made"
 
-        XCTAssertTrue(edit.isChanged)
-        XCTAssertTrue(new.isChanged)
+        XCTAssertNotEqual(edit.playbook, existing)
+        XCTAssertFalse(new.playbook.name.isEmpty)
         XCTAssertEqual(store.playbooks, [existing])
         XCTAssertEqual(try Data(contentsOf: fileURL), onDisk)
     }
@@ -140,8 +138,8 @@ final class PlaybookDraftTests: XCTestCase {
         var draft = PlaybookDraft(editing: nil)
         draft.playbook.name = "  Morning "
         draft.playbook.steps = [
-            .runShortcut(id: UUID(), name: " Lights on "),
-            .setFocus(id: UUID(), shortcutName: " Work focus"),
+            PlaybookStep(kind: .runShortcut, shortcut: " Lights on "),
+            PlaybookStep(kind: .setFocus, shortcut: " Work focus"),
             .openURLs(id: UUID(), urls: [" https://a.example ", "", "   ", "https://b.example"]),
         ]
 
@@ -149,13 +147,10 @@ final class PlaybookDraftTests: XCTestCase {
 
         let saved = try XCTUnwrap(store.playbooks.first)
         XCTAssertEqual(saved.name, "Morning")
-        guard case .runShortcut(_, let shortcut) = saved.steps[0],
-              case .setFocus(_, let focus) = saved.steps[1],
-              case .openURLs(_, let urls) = saved.steps[2]
-        else { return XCTFail("step kinds changed on save") }
-        XCTAssertEqual(shortcut, "Lights on")
-        XCTAssertEqual(focus, "Work focus")
-        XCTAssertEqual(urls, ["https://a.example", "https://b.example"])
+        XCTAssertEqual(saved.steps.map(\.kind), [.runShortcut, .setFocus, .openURLs])
+        XCTAssertEqual(saved.steps[0].shortcut, "Lights on")
+        XCTAssertEqual(saved.steps[1].shortcut, "Work focus")
+        XCTAssertEqual(saved.steps[2].urls, ["https://a.example", "https://b.example"])
     }
 
     func testEveryStepKindSurvivesSaveAndReload() throws {
@@ -168,6 +163,28 @@ final class PlaybookDraftTests: XCTestCase {
 
         let reloaded = PlaybookStore(fileURL: fileURL).playbooks
         XCTAssertEqual(reloaded.first?.steps.map(\.kind), PlaybookStep.Kind.allCases)
+    }
+
+    /// The stored shape: only the kind's own fields, under the keys files
+    /// have had since steps exist; missing ones fall back.
+    func testStepsKeepTheirStoredShape() throws {
+        let id = "11111111-1111-1111-1111-111111111111"
+        let stored: [(json: String, keys: Set<String>)] = [
+            (#"{"kind":"openApps","id":"\#(id)","bundleIDs":["a.b"],"layout":"grid2x2"}"#, ["bundleIDs", "layout"]),
+            (#"{"kind":"closeOtherApps","id":"\#(id)"}"#, []),
+            (#"{"kind":"runShortcut","id":"\#(id)","name":"x"}"#, ["name"]),
+            (#"{"kind":"setFocus","id":"\#(id)","shortcutName":"y"}"#, ["shortcutName"]),
+            (#"{"kind":"startTimer","id":"\#(id)","minutes":7}"#, ["minutes"]),
+            (#"{"kind":"openURLs","id":"\#(id)","urls":["z"]}"#, ["urls"]),
+        ]
+        for (json, keys) in stored {
+            let step = try JSONDecoder().decode(PlaybookStep.self, from: Data(json.utf8))
+            let written = try JSONSerialization.jsonObject(with: JSONEncoder().encode(step)) as? NSDictionary
+            XCTAssertEqual(written, try JSONSerialization.jsonObject(with: Data(json.utf8)) as? NSDictionary)
+            XCTAssertEqual(Set(try XCTUnwrap(written?.allKeys as? [String])), keys.union(["kind", "id"]))
+        }
+        let bare = try JSONDecoder().decode(PlaybookStep.self, from: Data(#"{"kind":"startTimer"}"#.utf8))
+        XCTAssertEqual(bare.minutes, 0)
     }
 
     // MARK: - Steps
@@ -188,7 +205,7 @@ final class PlaybookDraftTests: XCTestCase {
 
     func testDeletingRemovesOnlyThatPlaybook() throws {
         let first = work()
-        let second = Playbook(name: "Clear", steps: [.closeOtherApps(id: UUID())])
+        let second = Playbook(name: "Clear", steps: [PlaybookStep(kind: .closeOtherApps)])
         let store = try makeStore([first, second])
 
         PlaybookDraft(editing: first).delete(from: store)

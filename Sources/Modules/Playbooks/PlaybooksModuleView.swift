@@ -21,19 +21,13 @@ struct PlaybooksModuleView: View {
     /// Opened playbook whose Delete was clicked once and waits for the
     /// confirming click.
     @State private var confirmingDeleteID: UUID?
-    @State private var confirmTask: Task<Void, Never>?
     /// Not observable — re-read on appearance, set by the guide on success.
     @State private var accessibilityTrusted = WindowLayoutService.isTrusted
 
     /// Some playbook arranges windows, which silently does nothing without
     /// Accessibility — say so where the playbooks are run.
     private var needsAccessibility: Bool {
-        !accessibilityTrusted && store.playbooks.contains { playbook in
-            playbook.steps.contains { step in
-                if case .openApps(_, _, let layout) = step { return layout != .none }
-                return false
-            }
-        }
+        !accessibilityTrusted && store.playbooks.contains { $0.steps.contains { $0.layout != .none } }
     }
 
     /// The route on screen: an opened or edited playbook deleted meanwhile
@@ -66,6 +60,7 @@ struct PlaybooksModuleView: View {
             }
         }
         .onAppear { accessibilityTrusted = WindowLayoutService.isTrusted }
+        .disarmsDelete($confirmingDeleteID)
         .onChange(of: runner.lastRun) { _, record in
             guard let record else { return }
             justRanID = record.playbook.id
@@ -138,18 +133,16 @@ struct PlaybooksModuleView: View {
                 // shortcut to one of them, the list is the whole set.
                 VStack(alignment: .leading, spacing: 8) {
                     SectionHeader(title: L10n.t(.modPlaybooks), trailing: "\(store.playbooks.count)")
-                    list(store.playbooks)
+                    GroupedCard {
+                        ForEach(store.playbooks) { playbook in
+                            row(for: playbook)
+                        }
+                        AddRow(label: L10n.t(.playAdd)) {
+                            show(.editor(nil))
+                        }
+                    }
                 }
             }
-        }
-    }
-
-    private func list(_ playbooks: [Playbook]) -> some View {
-        GroupedCard {
-            ForEach(playbooks) { playbook in
-                row(for: playbook)
-            }
-            newRow
         }
     }
 
@@ -160,19 +153,7 @@ struct PlaybooksModuleView: View {
         let justRan = justRanID == playbook.id
         return HStack(alignment: .center, spacing: 12) {
             IconTile(systemName: playbook.icon)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(playbook.name)
-                    .font(Theme.bodyFont)
-                    .fontWeight(.medium)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .foregroundStyle(Theme.textPrimary)
-                Text(summary(for: playbook))
-                    .font(Theme.subFont)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .foregroundStyle(Theme.textTertiary)
-            }
+            labels(playbook.name, weight: .medium, detail: summary(for: playbook), detailLines: 1)
             Spacer(minLength: 0)
             if justRan {
                 Image(systemName: "checkmark")
@@ -193,6 +174,23 @@ struct PlaybooksModuleView: View {
         .animation(.easeOut(duration: 0.15), value: justRan)
     }
 
+    /// The two lines of a row: what it is over what it does.
+    private func labels(_ title: String, weight: Font.Weight? = nil, detail: String?, detailLines: Int) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(Theme.bodyFont)
+                .fontWeight(weight)
+                .lineLimit(1)
+                .foregroundStyle(Theme.textPrimary)
+            if let detail {
+                Text(detail)
+                    .font(Theme.subFont)
+                    .lineLimit(detailLines)
+                    .foregroundStyle(Theme.textTertiary)
+            }
+        }
+    }
+
     // MARK: - Opened playbook
 
     /// One playbook on its own: Back, Delete and Edit pinned on top, then
@@ -205,16 +203,12 @@ struct PlaybooksModuleView: View {
                     show(.list)
                 }
                 Spacer(minLength: 0)
-                ModuleButton(
-                    label: confirming ? L10n.t(.calDelete) : nil,
-                    systemName: "trash",
-                    height: 28,
-                    tint: Theme.critical.opacity(0.9)
-                ) {
-                    deleteTapped(playbook)
+                PlaybookTrashButton(playbook: playbook, armedID: $confirmingDeleteID) {
+                    withAnimation(.snappy) {
+                        store.remove(playbook)
+                        route = .list
+                    }
                 }
-                .help(L10n.t(.calDelete))
-                .accessibilityLabel(L10n.t(confirming ? .calConfirmDelete : .calDelete))
                 // Edit gives up its label while Delete shows one: both do
                 // not fit beside Back at the smallest panel size.
                 ModuleButton(
@@ -235,27 +229,6 @@ struct PlaybooksModuleView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    }
-
-    /// Delete asks first, as it does in the editor: the first click grows
-    /// the trash button a "Delete" label for a few seconds, the second one
-    /// deletes and leads back to the list.
-    private func deleteTapped(_ playbook: Playbook) {
-        confirmTask?.cancel()
-        guard confirmingDeleteID == playbook.id else {
-            confirmingDeleteID = playbook.id
-            confirmTask = Task {
-                try? await Task.sleep(for: .seconds(3))
-                guard !Task.isCancelled else { return }
-                confirmingDeleteID = nil
-            }
-            return
-        }
-        confirmingDeleteID = nil
-        withAnimation(.snappy) {
-            store.remove(playbook)
-            route = .list
-        }
     }
 
     // MARK: - Editor
@@ -300,12 +273,11 @@ struct PlaybooksModuleView: View {
                     Text(summary(for: playbook))
                         .font(Theme.subFont)
                         .lineLimit(1)
-                        .truncationMode(.tail)
                         .foregroundStyle(Theme.textSecondary)
                 }
             }
             HStack(spacing: 4) {
-                ForEach(appIDs(of: playbook).prefix(6), id: \.self) { bundleID in
+                ForEach(playbook.appBundleIDs.prefix(6), id: \.self) { bundleID in
                     if let icon = AppVisuals.icon(for: bundleID) {
                         Image(nsImage: icon)
                             .resizable()
@@ -324,14 +296,6 @@ struct PlaybooksModuleView: View {
                     runner.run(playbook)
                 }
             }
-        }
-    }
-
-    /// Apps the playbook opens, in step order.
-    private func appIDs(of playbook: Playbook) -> [String] {
-        playbook.steps.flatMap { step -> [String] in
-            if case .openApps(_, let bundleIDs, _) = step { return bundleIDs }
-            return []
         }
     }
 
@@ -361,19 +325,7 @@ struct PlaybooksModuleView: View {
     private func stepRow(_ step: PlaybookStep, number: Int, isLast: Bool) -> some View {
         HStack(alignment: .center, spacing: 12) {
             IconTile(systemName: step.kind.icon)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(step.kind.title)
-                    .font(Theme.bodyFont)
-                    .lineLimit(1)
-                    .foregroundStyle(Theme.textPrimary)
-                if let detail = detail(for: step) {
-                    Text(detail)
-                        .font(Theme.subFont)
-                        .lineLimit(2)
-                        .truncationMode(.tail)
-                        .foregroundStyle(Theme.textTertiary)
-                }
-            }
+            labels(step.kind.title, detail: detail(for: step), detailLines: 2)
             Spacer(minLength: 8)
             Text("\(number)")
                 .font(Theme.subFont)
@@ -386,60 +338,55 @@ struct PlaybooksModuleView: View {
     /// The specifics of a step: which apps and how they are laid out, which
     /// shortcut, how long, which sites.
     private func detail(for step: PlaybookStep) -> String? {
-        switch step {
-        case .openApps(_, let bundleIDs, let layout):
-            var parts: [String] = []
-            if !bundleIDs.isEmpty {
-                parts.append(bundleIDs.map { AppVisuals.name(for: $0) ?? $0 }.joined(separator: ", "))
+        var parts: [String] = []
+        switch step.kind {
+        case .openApps:
+            if !step.bundleIDs.isEmpty {
+                parts.append(step.bundleIDs.map { AppVisuals.name(for: $0) ?? $0 }.joined(separator: ", "))
             }
-            if layout != .none { parts.append(layout.title) }
-            return parts.isEmpty ? nil : parts.joined(separator: " · ")
+            if step.layout != .none { parts.append(step.layout.title) }
         case .closeOtherApps:
-            return nil
-        case .runShortcut(_, let name), .setFocus(_, let name):
-            return name.isEmpty ? nil : name
-        case .startTimer(_, let minutes):
-            return L10n.f(.ageMin, minutes)
-        case .openURLs(_, let urls):
-            let hosts = urls.map { URL(string: $0)?.host ?? $0 }
-            return hosts.isEmpty ? nil : hosts.joined(separator: ", ")
+            break
+        case .runShortcut, .setFocus:
+            if !step.shortcut.isEmpty { parts.append(step.shortcut) }
+        case .startTimer:
+            parts.append(L10n.f(.ageMin, step.minutes))
+        case .openURLs:
+            if !step.urls.isEmpty { parts.append(step.urls.map { URL(string: $0)?.host ?? $0 }.joined(separator: ", ")) }
         }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     /// "3 apps · Three columns · focus · 25 min" — one token per step.
     private func summary(for playbook: Playbook) -> String {
         var parts: [String] = []
         for step in playbook.steps {
-            switch step {
-            case .openApps(_, let bundleIDs, let layout):
-                parts.append(L10n.f(.playApps, bundleIDs.count))
-                if layout != .none { parts.append(layout.title) }
-            case .closeOtherApps:
-                parts.append(L10n.t(.playCloseRest))
-            case .runShortcut(_, let name):
-                parts.append(name.isEmpty ? L10n.t(.playStepShortcut) : name)
-            case .setFocus:
-                parts.append(L10n.t(.playFocus))
-            case .startTimer(_, let minutes):
-                parts.append(L10n.f(.ageMin, minutes))
-            case .openURLs(_, let urls):
-                parts.append(L10n.f(.playLinks, urls.count))
+            switch step.kind {
+            case .openApps:
+                parts.append(L10n.f(.playApps, step.bundleIDs.count))
+                if step.layout != .none { parts.append(step.layout.title) }
+            case .closeOtherApps: parts.append(L10n.t(.playCloseRest))
+            case .runShortcut: parts.append(step.shortcut.isEmpty ? step.kind.title : step.shortcut)
+            case .setFocus: parts.append(L10n.t(.playFocus))
+            case .startTimer: parts.append(L10n.f(.ageMin, step.minutes))
+            case .openURLs: parts.append(L10n.f(.playLinks, step.urls.count))
             }
         }
         return parts.isEmpty ? L10n.t(.playEmpty) : parts.joined(separator: " · ")
     }
 
-    /// The last row of the list: opens the editor on a new playbook.
-    private var newRow: some View {
-        AddRow(label: L10n.t(.playAdd)) {
-            show(.editor(nil))
-        }
-    }
-
     // MARK: - Access notice
 
+    /// One quiet line under the list.
+    private func notice<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        HStack(spacing: 10, content: content)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(Theme.cardFill, in: RoundedRectangle(cornerRadius: Theme.groupRadius, style: .continuous))
+    }
+
     private var accessNotice: some View {
-        HStack(spacing: 10) {
+        notice {
             Image(systemName: "macwindow")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(Theme.accent)
@@ -454,9 +401,6 @@ struct PlaybooksModuleView: View {
                 }
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(Theme.cardFill, in: RoundedRectangle(cornerRadius: Theme.groupRadius, style: .continuous))
     }
 
     // MARK: - Run register
@@ -464,27 +408,65 @@ struct PlaybooksModuleView: View {
     /// "«Работа» — закрыто 6, ошибок 1". Shown only when something failed:
     /// success already has its checkmark in the row.
     private func runRegister(_ last: PlaybookRunner.RunRecord) -> some View {
-        HStack(spacing: 10) {
-            Circle()
-                .fill(Theme.critical)
-                .frame(width: 5, height: 5)
+        notice {
+            StatusDot(color: Theme.critical, size: 5)
             Text(registerText(last))
                 .font(Theme.subFont)
                 .lineLimit(1)
                 .foregroundStyle(Theme.textSecondary)
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(Theme.cardFill, in: RoundedRectangle(cornerRadius: Theme.groupRadius, style: .continuous))
     }
 
     private func registerText(_ last: PlaybookRunner.RunRecord) -> String {
         var parts: [String] = []
         if last.result.closed > 0 { parts.append(L10n.f(.playClosed, last.result.closed)) }
         if last.result.opened > 0 { parts.append(L10n.f(.playOpened, last.result.opened)) }
-        if !last.result.failures.isEmpty { parts.append(L10n.f(.playErrors, last.result.failures.count)) }
-        let detail = parts.isEmpty ? L10n.t(.playDone) : parts.joined(separator: ", ")
-        return "«\(last.playbook.name)» — \(detail)"
+        parts.append(L10n.f(.playErrors, last.result.failures.count))
+        return "«\(last.playbook.name)» — \(parts.joined(separator: ", "))"
+    }
+}
+
+/// The trash button of an opened playbook and of its editor in the panel.
+/// Delete asks first: the first click grows it a "Delete" label for a few
+/// seconds (see `disarmsDelete`), the second one deletes.
+struct PlaybookTrashButton: View {
+    let playbook: Playbook
+    /// The playbook whose Delete was clicked once.
+    @Binding var armedID: UUID?
+    let onDelete: () -> Void
+
+    var body: some View {
+        let confirming = armedID == playbook.id
+        ModuleButton(
+            label: confirming ? L10n.t(.calDelete) : nil,
+            systemName: "trash",
+            height: 28,
+            tint: Theme.critical.opacity(0.9)
+        ) {
+            $armedID.confirmDelete(of: playbook.id, onDelete)
+        }
+        .help(L10n.t(.calDelete))
+        .accessibilityLabel(L10n.t(confirming ? .calConfirmDelete : .calDelete))
+    }
+}
+
+extension Binding where Value == UUID? {
+    /// One click on Delete: the first arms it, the second runs `delete`.
+    @MainActor
+    func confirmDelete(of id: UUID, _ delete: () -> Void) {
+        let confirmed = wrappedValue == id
+        wrappedValue = confirmed ? nil : id
+        if confirmed { delete() }
+    }
+}
+
+extension View {
+    /// Takes back a Delete that got no second click for three seconds.
+    func disarmsDelete(_ armedID: Binding<UUID?>) -> some View {
+        task(id: armedID.wrappedValue) {
+            guard armedID.wrappedValue != nil, (try? await Task.sleep(for: .seconds(3))) != nil else { return }
+            armedID.wrappedValue = nil
+        }
     }
 }

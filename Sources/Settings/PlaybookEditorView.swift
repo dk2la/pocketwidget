@@ -29,9 +29,9 @@ struct PlaybookEditorView: View {
     /// Re-read when the app comes back to front — the user may have just
     /// flipped the switch in System Settings.
     @State private var accessibilityTrusted = false
-    /// Delete was clicked once and waits for the confirming click.
-    @State private var confirmingDelete = false
-    @State private var confirmTask: Task<Void, Never>?
+    /// The playbook, once its Delete was clicked and waits for the
+    /// confirming click.
+    @State private var confirmingDeleteID: UUID?
 
     /// `existing == nil` means "create new".
     init(store: PlaybookStore, existing: Playbook?, layout: Layout = .page, onDone: @escaping () -> Void) {
@@ -75,24 +75,16 @@ struct PlaybookEditorView: View {
             apps = await AppCatalog.discover()
         }
         .task {
-            shortcuts = await ShortcutsCatalog.installedShortcuts()
+            shortcuts = await ShortcutsCatalog.shared.installedShortcuts()
         }
-        .onAppear {
-            accessibilityTrusted = WindowLayoutService.isTrusted
-            // An editor in the widget keeps its panel open: the cursor
-            // wanders while typing, and granting access leads out to
-            // System Settings. Unsaved input must not vanish with a panel
-            // that shut by itself; the close button and the tabs still work.
-            if isPanel { PanelHold.shared.begin() }
-        }
-        // Settings switches the layout live as its panel is resized.
-        .onChange(of: isPanel) { _, nowPanel in
-            if nowPanel { PanelHold.shared.begin() } else { PanelHold.shared.end() }
-        }
-        .onDisappear {
-            if isPanel { PanelHold.shared.end() }
-            confirmTask?.cancel()
-        }
+        .onAppear { accessibilityTrusted = WindowLayoutService.isTrusted }
+        // An editor in the widget keeps its panel open: the cursor wanders
+        // while typing, and granting access leads out to System Settings.
+        // Unsaved input must not vanish with a panel that shut by itself;
+        // the close button and the tabs still work. Settings switches the
+        // layout live as its panel is resized.
+        .holdsPanel(while: isPanel)
+        .disarmsDelete($confirmingDeleteID)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             accessibilityTrusted = WindowLayoutService.isTrusted
         }
@@ -100,27 +92,24 @@ struct PlaybookEditorView: View {
 
     // MARK: - Name + icon
 
-    @ViewBuilder
     private var identitySection: some View {
-        if isPanel {
-            // No room for a label column: the placeholder names the field.
-            VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: isPanel ? 8 : 10) {
+            identityRow(.playName) {
                 PaletteTextField(placeholder: L10n.t(.playName), text: $draft.playbook.name)
-                iconChoices
             }
-        } else {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 12) {
-                    InstrumentLabel(L10n.t(.playName), color: Palette.ink40)
-                        .frame(width: 60, alignment: .leading)
-                    PaletteTextField(placeholder: L10n.t(.playName), text: $draft.playbook.name)
-                }
-                HStack(spacing: 12) {
-                    InstrumentLabel(L10n.t(.playIcon), color: Palette.ink40)
-                        .frame(width: 60, alignment: .leading)
-                    iconChoices
-                }
+            identityRow(.playIcon) { iconChoices }
+        }
+    }
+
+    /// A field beside its label. The panel has no room for a label column:
+    /// there the placeholder names the field.
+    private func identityRow<Field: View>(_ label: L10nKey, @ViewBuilder _ field: () -> Field) -> some View {
+        HStack(spacing: 12) {
+            if !isPanel {
+                InstrumentLabel(L10n.t(label), color: Palette.ink40)
+                    .frame(width: 60, alignment: .leading)
             }
+            field()
         }
     }
 
@@ -155,26 +144,7 @@ struct PlaybookEditorView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.vertical, 6)
             }
-            ForEach($draft.playbook.steps) { $step in
-                let index = draft.playbook.steps.firstIndex { $0.id == step.id } ?? 0
-                PlaybookStepCard(
-                    step: $step,
-                    compact: isPanel,
-                    apps: apps,
-                    shortcuts: shortcuts,
-                    accessibilityTrusted: accessibilityTrusted,
-                    canMoveUp: index > 0,
-                    canMoveDown: index < draft.playbook.steps.count - 1,
-                    onMoveUp: { draft.moveStep(step.id, by: -1) },
-                    onMoveDown: { draft.moveStep(step.id, by: 1) },
-                    onRemove: { draft.removeStep(step.id) },
-                    onGrantAccess: {
-                        WindowLayoutService.requestAccess {
-                            accessibilityTrusted = true
-                        }
-                    }
-                )
-            }
+            ForEach($draft.playbook.steps) { stepCard($0) }
             addStepMenu
                 .padding(.top, 2)
         }
@@ -217,7 +187,7 @@ struct PlaybookEditorView: View {
             // Back gives up its label while Delete shows one: all three do
             // not fit at the smallest panel size.
             ModuleButton(
-                label: confirmingDelete ? nil : L10n.t(.playBack),
+                label: confirmingDeleteID == nil ? L10n.t(.playBack) : nil,
                 systemName: "chevron.left",
                 height: 28
             ) {
@@ -226,23 +196,13 @@ struct PlaybookEditorView: View {
             .help(L10n.t(.playBack))
             Spacer(minLength: 0)
             if !draft.isNew {
-                // The same trash button the opened playbook carries.
-                ModuleButton(
-                    label: confirmingDelete ? L10n.t(.calDelete) : nil,
-                    systemName: "trash",
-                    height: 28,
-                    tint: Theme.critical.opacity(0.9)
-                ) {
-                    deleteTapped()
-                }
-                .help(L10n.t(.calDelete))
-                .accessibilityLabel(L10n.t(confirmingDelete ? .calConfirmDelete : .calDelete))
+                PlaybookTrashButton(playbook: draft.playbook, armedID: $confirmingDeleteID, onDelete: delete)
             }
             ModuleButton(label: L10n.t(.calSave), kind: .accent, height: 28, enabled: draft.canSave) {
                 save()
             }
         }
-        .animation(Theme.stateSpring, value: confirmingDelete)
+        .animation(Theme.stateSpring, value: confirmingDeleteID)
     }
 
     /// Page layout: everything in one row under the fields.
@@ -266,30 +226,18 @@ struct PlaybookEditorView: View {
     }
 
     /// Delete asks first: the first click turns it into "Confirm delete"
-    /// (the trash button of the panel grows a label instead) for a few
-    /// seconds, the second one deletes.
+    /// for a few seconds, the second one deletes.
     private var deleteButton: some View {
         PaletteButton(
-            confirmingDelete ? L10n.t(.calConfirmDelete) : L10n.t(.calDelete),
+            L10n.t(confirmingDeleteID == nil ? .calDelete : .calConfirmDelete),
             color: Theme.critical.opacity(0.9)
         ) {
-            deleteTapped()
+            $confirmingDeleteID.confirmDelete(of: draft.playbook.id, delete)
         }
-        .animation(Theme.stateSpring, value: confirmingDelete)
+        .animation(Theme.stateSpring, value: confirmingDeleteID)
     }
 
-    private func deleteTapped() {
-        confirmTask?.cancel()
-        guard confirmingDelete else {
-            confirmingDelete = true
-            confirmTask = Task {
-                try? await Task.sleep(for: .seconds(3))
-                guard !Task.isCancelled else { return }
-                confirmingDelete = false
-            }
-            return
-        }
-        confirmingDelete = false
+    private func delete() {
         draft.delete(from: store)
         onDone()
     }
@@ -302,44 +250,32 @@ struct PlaybookEditorView: View {
 
 // MARK: - Step card
 
-/// One step: kind label with move/remove controls on top, the kind's
-/// fields underneath. Bindings into the enum payload are rebuilt per
-/// field so the card never has to know the step's index.
-private struct PlaybookStepCard: View {
-    @Binding var step: PlaybookStep
-    /// Narrow (panel) layout: rows that would not fit side by side stack.
-    let compact: Bool
-    let apps: [InstalledApp]
-    let shortcuts: [String]
-    let accessibilityTrusted: Bool
-    let canMoveUp: Bool
-    let canMoveDown: Bool
-    let onMoveUp: () -> Void
-    let onMoveDown: () -> Void
-    let onRemove: () -> Void
-    let onGrantAccess: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+private extension PlaybookEditorView {
+    /// One step: kind label with move/remove controls on top, the kind's
+    /// fields underneath. In the panel, rows that would not fit side by
+    /// side stack.
+    func stepCard(_ step: Binding<PlaybookStep>) -> some View {
+        let (id, kind) = (step.wrappedValue.id, step.wrappedValue.kind)
+        return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Image(systemName: step.kind.icon)
+                Image(systemName: kind.icon)
                     .font(Theme.iconSmallFont)
                     .foregroundStyle(Palette.accent)
                     .frame(width: 18)
-                Text(step.kind.title)
+                Text(kind.title)
                     .font(Theme.bodyFont)
                     .fontWeight(.medium)
                     .foregroundStyle(Palette.ink)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
-                control("chevron.up", enabled: canMoveUp, action: onMoveUp)
-                control("chevron.down", enabled: canMoveDown, action: onMoveDown)
-                control("xmark", enabled: true, action: onRemove)
+                control("chevron.up", enabled: id != draft.playbook.steps.first?.id) { draft.moveStep(id, by: -1) }
+                control("chevron.down", enabled: id != draft.playbook.steps.last?.id) { draft.moveStep(id, by: 1) }
+                control("xmark", enabled: true) { draft.playbook.steps.removeAll { $0.id == id } }
             }
-            fields
+            fields(of: step)
         }
-        .padding(compact ? 10 : 12)
+        .padding(isPanel ? 10 : 12)
         .background(Palette.desk, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
@@ -347,7 +283,7 @@ private struct PlaybookStepCard: View {
         )
     }
 
-    private func control(_ symbol: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+    func control(_ symbol: String, enabled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 10, weight: .semibold))
@@ -362,55 +298,53 @@ private struct PlaybookStepCard: View {
     }
 
     @ViewBuilder
-    private var fields: some View {
-        switch step {
+    func fields(of step: Binding<PlaybookStep>) -> some View {
+        switch step.wrappedValue.kind {
         case .openApps:
-            AppPickerView(apps: apps, selected: bundleIDs)
-            layoutPicker
+            AppPickerView(apps: apps, selected: step.bundleIDs)
+            layoutPicker(step.layout)
         case .closeOtherApps:
             EmptyView()
-        case .runShortcut:
-            shortcutPicker(shortcutName)
-        case .setFocus:
-            shortcutPicker(focusShortcutName)
+        case .runShortcut, .setFocus:
+            shortcutPicker(step.shortcut)
         case .startTimer:
             HStack(spacing: 8) {
-                PaletteTextField(placeholder: L10n.t(.playMinutes), text: minutesText)
+                PaletteTextField(placeholder: L10n.t(.playMinutes), text: step.minutesText)
                     .frame(width: 90)
                 Text(L10n.t(.playMinutes).lowercased())
                     .font(Theme.subFont)
                     .foregroundStyle(Palette.ink40)
             }
         case .openURLs:
-            urlsEditor
+            urlsEditor(step.urlsText)
         }
     }
 
     // MARK: Layout
 
-    private var layoutPicker: some View {
+    func layoutPicker(_ layout: Binding<WindowLayout>) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            if compact {
+            if isPanel {
                 // Caption over the tiles, which share the card's width.
                 HStack(spacing: 10) {
-                    layoutCaption
+                    layoutCaption(layout.wrappedValue)
                 }
-                layoutTiles
+                layoutTiles(layout)
             } else {
                 HStack(spacing: 10) {
-                    layoutCaption
-                    layoutTiles
+                    layoutCaption(layout.wrappedValue)
+                    layoutTiles(layout)
                 }
             }
             if layout.wrappedValue != .none, !accessibilityTrusted {
-                if compact {
+                if isPanel {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             layoutHintIcon
                             layoutHintText
                                 .fixedSize(horizontal: false, vertical: true)
                         }
-                        PaletteButton(L10n.t(.playGrantAccess), vPad: 4, action: onGrantAccess)
+                        PaletteButton(L10n.t(.playGrantAccess), vPad: 4, action: grantAccess)
                     }
                 } else {
                     HStack(spacing: 8) {
@@ -419,7 +353,7 @@ private struct PlaybookStepCard: View {
                             .lineLimit(1)
                             .truncationMode(.tail)
                         Spacer(minLength: 0)
-                        PaletteButton(L10n.t(.playGrantAccess), action: onGrantAccess)
+                        PaletteButton(L10n.t(.playGrantAccess), action: grantAccess)
                     }
                 }
             }
@@ -428,18 +362,18 @@ private struct PlaybookStepCard: View {
 
     /// "Layout" on the left, the chosen arrangement's name on the right.
     @ViewBuilder
-    private var layoutCaption: some View {
+    func layoutCaption(_ layout: WindowLayout) -> some View {
         Text(L10n.t(.playLayout))
             .font(Theme.subFont)
             .foregroundStyle(Palette.ink60)
         Spacer(minLength: 0)
-        Text(layout.wrappedValue.title)
+        Text(layout.title)
             .font(Theme.subFont)
             .foregroundStyle(Palette.ink40)
             .lineLimit(1)
     }
 
-    private var layoutTiles: some View {
+    func layoutTiles(_ layout: Binding<WindowLayout>) -> some View {
         HStack(spacing: 4) {
             ForEach(WindowLayout.allCases) { option in
                 let isActive = layout.wrappedValue == option
@@ -449,7 +383,7 @@ private struct PlaybookStepCard: View {
                     Image(systemName: option.icon)
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(isActive ? Palette.accent : Palette.ink60)
-                        .frame(minWidth: 28, maxWidth: compact ? .infinity : 28, minHeight: 24, maxHeight: 24)
+                        .frame(minWidth: 28, maxWidth: isPanel ? .infinity : 28, minHeight: 24, maxHeight: 24)
                         .paletteTile(isActive: isActive)
                 }
                 .buttonStyle(PressableStyle())
@@ -458,23 +392,29 @@ private struct PlaybookStepCard: View {
         }
     }
 
-    private var layoutHintIcon: some View {
+    var layoutHintIcon: some View {
         Image(systemName: "exclamationmark.triangle")
             .font(.system(size: 10, weight: .semibold))
             .foregroundStyle(Theme.selection)
     }
 
-    private var layoutHintText: some View {
+    var layoutHintText: some View {
         Text(L10n.t(.playLayoutHint))
             .font(Theme.subFont)
             .foregroundStyle(Palette.ink60)
+    }
+
+    func grantAccess() {
+        WindowLayoutService.requestAccess {
+            accessibilityTrusted = true
+        }
     }
 
     // MARK: Shortcut
 
     /// Menu over the installed shortcuts plus a free-text field — the CLI
     /// list can lag behind a shortcut created a moment ago.
-    private func shortcutPicker(_ name: Binding<String>) -> some View {
+    func shortcutPicker(_ name: Binding<String>) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Menu {
                 if shortcuts.isEmpty {
@@ -497,9 +437,7 @@ private struct PlaybookStepCard: View {
                         .font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(Palette.ink40)
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(Palette.raised, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .inputBox()
                 .contentShape(Rectangle())
             }
             .menuStyle(.button)
@@ -511,9 +449,9 @@ private struct PlaybookStepCard: View {
 
     // MARK: URLs
 
-    private var urlsEditor: some View {
+    func urlsEditor(_ text: Binding<String>) -> some View {
         ZStack(alignment: .topLeading) {
-            TextEditor(text: urlsText)
+            TextEditor(text: text)
                 .font(Theme.bodyFont)
                 .foregroundStyle(Palette.ink)
                 .scrollContentBackground(.hidden)
@@ -521,7 +459,7 @@ private struct PlaybookStepCard: View {
                 .padding(.vertical, 4)
                 .frame(height: 84)
                 .background(Palette.raised, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-            if urlsText.wrappedValue.isEmpty {
+            if text.wrappedValue.isEmpty {
                 Text(L10n.t(.playURLsHint))
                     .font(Theme.bodyFont)
                     .foregroundStyle(Palette.ink40)
@@ -531,67 +469,23 @@ private struct PlaybookStepCard: View {
             }
         }
     }
+}
 
-    // MARK: Payload bindings
-
-    /// Binding into one case's payload: `get` reads it (nil for another
-    /// case), `set` rebuilds the step around the new value.
-    private func payload<T>(
-        _ fallback: T,
-        get: @escaping (PlaybookStep) -> T?,
-        set: @escaping (PlaybookStep, T) -> PlaybookStep?
-    ) -> Binding<T> {
-        Binding(get: { get(step) ?? fallback }, set: { if let next = set(step, $0) { step = next } })
-    }
-
-    private var bundleIDs: Binding<[String]> {
-        payload([]) {
-            if case .openApps(_, let ids, _) = $0 { ids } else { nil }
-        } set: {
-            if case .openApps(let id, _, let layout) = $0 { .openApps(id: id, bundleIDs: $1, layout: layout) } else { nil }
-        }
-    }
-
-    private var layout: Binding<WindowLayout> {
-        payload(.none) {
-            if case .openApps(_, _, let layout) = $0 { layout } else { nil }
-        } set: {
-            if case .openApps(let id, let ids, _) = $0 { .openApps(id: id, bundleIDs: ids, layout: $1) } else { nil }
-        }
-    }
-
-    private var shortcutName: Binding<String> {
-        payload("") {
-            if case .runShortcut(_, let name) = $0 { name } else { nil }
-        } set: {
-            if case .runShortcut(let id, _) = $0 { .runShortcut(id: id, name: $1) } else { nil }
-        }
-    }
-
-    private var focusShortcutName: Binding<String> {
-        payload("") {
-            if case .setFocus(_, let name) = $0 { name } else { nil }
-        } set: {
-            if case .setFocus(let id, _) = $0 { .setFocus(id: id, shortcutName: $1) } else { nil }
-        }
-    }
-
-    private var minutesText: Binding<String> {
-        payload("") {
-            if case .startTimer(_, let minutes) = $0, minutes > 0 { String(minutes) } else { nil }
-        } set: {
-            if case .startTimer(let id, _) = $0 { .startTimer(id: id, minutes: Int($1.filter(\.isNumber)) ?? 0) } else { nil }
-        }
+private extension Binding where Value == PlaybookStep {
+    var minutesText: Binding<String> {
+        Binding<String>(
+            get: { wrappedValue.minutes > 0 ? String(wrappedValue.minutes) : "" },
+            set: { wrappedValue.minutes = Int($0.filter(\.isNumber)) ?? 0 }
+        )
     }
 
     /// Lines map straight to entries; empties survive while typing and
     /// are dropped on save.
-    private var urlsText: Binding<String> {
-        payload("") {
-            if case .openURLs(_, let urls) = $0 { urls.joined(separator: "\n") } else { nil }
-        } set: {
-            if case .openURLs(let id, _) = $0 { .openURLs(id: id, urls: $1.components(separatedBy: "\n")) } else { nil }
-        }
+    var urlsText: Binding<String> {
+        Binding<String>(
+            get: { wrappedValue.urls.joined(separator: "\n") },
+            set: { wrappedValue.urls = $0.components(separatedBy: "\n") }
+        )
     }
 }
 
@@ -607,9 +501,43 @@ private struct PaletteTextField: View {
             .textFieldStyle(.plain)
             .font(Theme.bodyFont)
             .foregroundStyle(Palette.ink)
-            .padding(.horizontal, 10)
+            .inputBox()
+    }
+}
+
+private extension View {
+    func inputBox() -> some View {
+        padding(.horizontal, 10)
             .padding(.vertical, 6)
             .background(Palette.raised, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+    }
+}
+
+extension View {
+    /// Keeps the open panel from closing by itself while `active`, for as
+    /// long as this view is on screen.
+    func holdsPanel(while active: Bool) -> some View {
+        modifier(PanelHolder(active: active))
+    }
+}
+
+private struct PanelHolder: ViewModifier {
+    let active: Bool
+    /// Begin and end must pair up even when the view goes away in the same
+    /// update that ends `active`.
+    @State private var isHolding = false
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { hold(active) }
+            .onChange(of: active) { _, active in hold(active) }
+            .onDisappear { hold(false) }
+    }
+
+    private func hold(_ hold: Bool) {
+        guard hold != isHolding else { return }
+        isHolding = hold
+        if hold { PanelHold.shared.begin() } else { PanelHold.shared.end() }
     }
 }
 
@@ -626,6 +554,7 @@ private struct AppPickerView: View {
     @State private var sources: Set<AppSource> = []
 
     var body: some View {
+        let shown = filtered
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
@@ -636,9 +565,7 @@ private struct AppPickerView: View {
                     .font(Theme.bodyFont)
                     .foregroundStyle(Palette.ink)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(Palette.raised, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .inputBox()
             sourceChips
             if apps.isEmpty {
                 HStack(spacing: 8) {
@@ -652,7 +579,7 @@ private struct AppPickerView: View {
             } else {
                 ScrollView(.vertical) {
                     LazyVStack(alignment: .leading, spacing: 1) {
-                        ForEach(filtered) { app in
+                        ForEach(shown) { app in
                             row(app)
                         }
                     }
@@ -660,7 +587,7 @@ private struct AppPickerView: View {
                 }
                 .frame(height: 150)
                 .background(Palette.raised.opacity(0.5), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                Text("\(filtered.count) / \(apps.count) · " + L10n.f(.playSelectedCount, selected.count))
+                Text("\(shown.count) / \(apps.count) · " + L10n.f(.playSelectedCount, selected.count))
                     .font(Theme.subFont)
                     .foregroundStyle(Palette.ink40)
                     .lineLimit(1)
@@ -700,13 +627,9 @@ private struct AppPickerView: View {
             ForEach(shown) { source in
                 let isOn = sources.contains(source)
                 Button {
-                    if isOn {
-                        sources.remove(source)
-                    } else {
-                        sources.insert(source)
-                    }
+                    sources.formSymmetricDifference([source])
                 } label: {
-                    Text(source.title)
+                    Text(source.rawValue)
                         .font(Theme.captionFont)
                         .lineLimit(1)
                         .foregroundStyle(isOn ? Palette.accent : Palette.ink60)
@@ -722,19 +645,15 @@ private struct AppPickerView: View {
         }
     }
 
+    /// In the catalog's order, with the selected apps floated to the top so
+    /// choices stay visible.
     private var filtered: [InstalledApp] {
+        let matching = apps.filter {
+            (sources.isEmpty || sources.contains($0.source))
+                && (filter.isEmpty || $0.name.localizedCaseInsensitiveContains(filter))
+        }
         let chosen = Set(selected)
-        var matching = apps
-        if !sources.isEmpty {
-            matching = matching.filter { sources.contains($0.source) }
-        }
-        if !filter.isEmpty {
-            matching = matching.filter { $0.name.localizedCaseInsensitiveContains(filter) }
-        }
-        // Selected apps float to the top so choices stay visible.
-        return matching.sorted {
-            (chosen.contains($0.id) ? 0 : 1, $0.name) < (chosen.contains($1.id) ? 0 : 1, $1.name)
-        }
+        return matching.filter { chosen.contains($0.id) } + matching.filter { !chosen.contains($0.id) }
     }
 
     private func row(_ app: InstalledApp) -> some View {
@@ -788,21 +707,12 @@ struct InstalledApp: Identifiable, Equatable, Sendable {
 /// /Applications and ~/Applications, preinstalled and vendor bundles
 /// elsewhere.
 enum AppSource: String, CaseIterable, Identifiable, Sendable {
-    case applications
-    case user
-    case system
-    case other
+    case applications = "Applications"
+    case user = "~/Applications"
+    case system = "System"
+    case other = "Other"
 
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .applications: "Applications"
-        case .user: "~/Applications"
-        case .system: "System"
-        case .other: "Other"
-        }
-    }
+    var id: Self { self }
 
     static func categorize(path: String, home: String) -> AppSource {
         if path.hasPrefix("\(home)/Applications/") { return .user }
@@ -825,7 +735,10 @@ enum AppCatalog {
                   !path.contains("/Library/Developer/"), // simulators, previews
                   !path.hasPrefix("/Volumes/")
             else { return }
-            guard let bundle = Bundle(path: path), let bundleID = bundle.bundleIdentifier else { return }
+            // Not `Bundle(path:)`: Foundation keeps every bundle it opened.
+            guard let info = CFBundleCopyInfoDictionaryForURL(URL(fileURLWithPath: path) as CFURL) as? [String: Any],
+                  let bundleID = info[kCFBundleIdentifierKey as String] as? String
+            else { return }
             let name = FileManager.default.displayName(atPath: path)
                 .replacingOccurrences(of: ".app", with: "")
             // Prefer the /Applications copy when duplicates exist.
@@ -843,46 +756,21 @@ enum AppCatalog {
             )
         }
 
-        for path in await spotlightPaths() {
-            register(path: path)
-        }
-        for path in directoryScanPaths() {
-            register(path: path)
-        }
+        let spotlight = await Process.outputLines("/usr/bin/mdfind", ["kMDItemContentTypeTree == 'com.apple.application-bundle'"])
+        (spotlight + directoryScanPaths(home: home)).forEach(register)
 
-        return byBundleID.values
-            .map(\.app)
-            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-    }
-
-    private static func spotlightPaths() async -> [String] {
-        await Process.outputLines("/usr/bin/mdfind", ["kMDItemContentTypeTree == 'com.apple.application-bundle'"])
+        return byBundleID.values.map(\.app).sorted { $0.name < $1.name }
     }
 
     /// One level deep over the standard locations — enough to catch
     /// /Applications subfolders and ~/Applications when Spotlight is off.
-    private static func directoryScanPaths() -> [String] {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let roots = [
-            "/Applications",
-            "/System/Applications",
-            "/System/Applications/Utilities",
-            "\(home)/Applications",
-        ]
-        var paths: [String] = []
-        for root in roots {
-            let entries = (try? FileManager.default.contentsOfDirectory(atPath: root)) ?? []
-            for entry in entries {
-                let full = "\(root)/\(entry)"
-                if entry.hasSuffix(".app") {
-                    paths.append(full)
-                } else {
-                    // Vendor subfolders like /Applications/Utilities.
-                    let nested = (try? FileManager.default.contentsOfDirectory(atPath: full)) ?? []
-                    paths.append(contentsOf: nested.filter { $0.hasSuffix(".app") }.map { "\(full)/\($0)" })
-                }
-            }
+    private static func directoryScanPaths(home: String) -> [String] {
+        func entries(_ folder: String) -> [String] {
+            ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).map { "\(folder)/\($0)" }
         }
-        return paths
+        return ["/Applications", "/System/Applications", "/System/Applications/Utilities", "\(home)/Applications"]
+            .flatMap(entries)
+            // Vendor subfolders like /Applications/Utilities.
+            .flatMap { $0.hasSuffix(".app") ? [$0] : entries($0) }
     }
 }
