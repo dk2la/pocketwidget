@@ -509,7 +509,7 @@ enum DemoFixtures {
     static func shelfFiles(in root: URL) -> [URL] {
         let folder = root.appendingPathComponent("Shelf", isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let files: [(String, Int)] = [
+        let files: [(String, UInt64)] = [
             ("Fall Launch deck.key", 4_200_000),
             ("hero-video-v3.mp4", 3_800_000),
             ("Logo pack.zip", 640_000),
@@ -518,7 +518,9 @@ enum DemoFixtures {
         ]
         return files.map { name, size in
             let url = folder.appendingPathComponent(name)
-            FileManager.default.createFile(atPath: url.path, contents: Data(count: size))
+            FileManager.default.createFile(atPath: url.path, contents: nil)
+            // An empty file of that length: nothing to fill memory or disk with.
+            try? FileHandle(forWritingTo: url).truncate(atOffset: size)
             return url
         }
     }
