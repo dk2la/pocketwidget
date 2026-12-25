@@ -6,7 +6,7 @@ options:
   createIntermediateGroups: true
 
 packages:
-  # Updates. See "Updates" in docs/release-and-licensing.md.
+  # Updates.
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
     exactVersion: 2.10.1
