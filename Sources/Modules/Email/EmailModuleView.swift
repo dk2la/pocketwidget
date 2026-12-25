@@ -41,12 +41,21 @@ struct EmailModuleView: View {
     var body: some View {
         if service.needsSetup {
             if service.setup.isActive {
-                EmailModuleSetupView(flow: service.setup)
+                ScrollView(.vertical, showsIndicators: false) {
+                    MailSetupForm(flow: service.setup)
+                }
+                .animatesMailSetup(service.setup)
             } else {
-                addMailScreen
+                // The one thing to do without an account: setup starts
+                // right here, not in Settings.
+                ModuleEmptyScreen(label: L10n.t(.mailSetupTitle), sublabel: L10n.t(.mailSetupSub)) {
+                    ModuleButton(label: L10n.t(.mailAddAction), kind: .light) {
+                        service.beginSetup()
+                    }
+                }
             }
         } else if service.isComposeOpen, service.composeMode == nil {
-            EmailComposeView(service: service, speech: speech)
+            EmailComposeForm(service: service, speech: speech)
         } else if let message = service.openMessage {
             messageWithReplySheet(message)
         } else {
@@ -66,7 +75,7 @@ struct EmailModuleView: View {
             let split = proxy.size.height >= Self.splitMinHeight
             VStack(spacing: 0) {
                 if !service.isComposeOpen || split {
-                    EmailMessageView(service: service, speech: speech, avatars: avatars, message: message)
+                    EmailMessageView(service: service, avatars: avatars, message: message)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 }
                 if service.isComposeOpen {
@@ -83,16 +92,6 @@ struct EmailModuleView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .animation(Theme.stateSpring, value: service.isComposeOpen)
-    }
-
-    /// No account yet: the message and the one thing to do about it —
-    /// setup starts right here, not in Settings.
-    private var addMailScreen: some View {
-        ModuleEmptyScreen(label: L10n.t(.mailSetupTitle), sublabel: L10n.t(.mailSetupSub)) {
-            ModuleButton(label: L10n.t(.mailAddAction), kind: .light) {
-                service.beginSetup()
-            }
-        }
     }
 
     private var inbox: some View {
@@ -116,17 +115,25 @@ struct EmailModuleView: View {
         }
     }
 
-    /// Gmail-like sections as a row of equal tiles; the selected one is the
-    /// light tile.
+    /// Gmail-like sections as a row of equal tiles, icon over the name.
     private var mailboxRow: some View {
         HStack(spacing: 6) {
             ForEach(service.availableMailboxes, id: \.self) { mailbox in
-                MailboxTile(
-                    mailbox: mailbox,
-                    selected: mailbox == service.selectedMailbox
-                ) {
+                let selected = mailbox == service.selectedMailbox
+                Button {
                     service.select(mailbox)
+                } label: {
+                    VStack(spacing: 5) {
+                        Image(systemName: selected ? "\(mailbox.icon).fill" : mailbox.icon)
+                            .font(.system(size: 13, weight: .medium))
+                            .frame(height: 16)
+                        Text(mailbox.title)
+                            .font(Theme.captionFont)
+                            .fontWeight(selected ? .semibold : .medium)
+                    }
+                    .choiceTile(selected: selected, radius: Theme.cardRadius, height: 52)
                 }
+                .buttonStyle(PressableStyle())
             }
         }
         .animation(Theme.stateSpring, value: service.availableMailboxes)
@@ -162,8 +169,15 @@ struct EmailModuleView: View {
 
     private func group(_ messages: [EmailMessage]) -> some View {
         GroupedCard {
-            ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
-                row(message, isLast: index == messages.count - 1)
+            ForEach(messages) { message in
+                MailRow(
+                    message: message,
+                    isSent: service.isSentMessage(message),
+                    time: MailTime.string(from: message.date),
+                    isLast: message.id == messages.last?.id,
+                    service: service,
+                    avatars: avatars
+                )
             }
         }
     }
@@ -200,46 +214,46 @@ struct EmailModuleView: View {
     /// Connection state, quietly at the bottom — it is status, not chrome.
     private var statusFooter: some View {
         HStack(spacing: 8) {
-            StatusDot(color: statusColor)
-            Text(statusText)
+            StatusDot(color: status.color)
+            Text(status.text)
                 .font(Theme.subFont)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .foregroundStyle(Theme.textTertiary)
             Spacer(minLength: 0)
             if service.didSend {
-                Label(L10n.t(.mailSent), systemImage: "checkmark")
-                    .font(Theme.subFont)
-                    .foregroundStyle(Theme.accent)
-                    .transition(.opacity)
+                MailSentLabel()
             }
         }
         .padding(.horizontal, 4)
         .animation(Theme.stateSpring, value: service.didSend)
     }
 
-    private var statusColor: Color {
+    private var status: (color: Color, text: String) {
         switch service.connection {
-        case .online: Theme.accent
-        case .failed: Theme.critical
-        case .connecting, .offline: Theme.textQuaternary
+        case .online: (Theme.accent, service.config?.email ?? "")
+        case .connecting, .offline: (Theme.textQuaternary, L10n.t(.mailChecking))
+        case .failed(let message): (Theme.critical, message)
         }
     }
+}
 
-    private var statusText: String {
-        switch service.connection {
-        case .online: service.config?.email ?? ""
-        case .connecting, .offline: L10n.t(.mailChecking)
-        case .failed(let message): message
-        }
-    }
+/// One letter of the list. A view of its own with everything that changes
+/// passed in, so a refresh that brings in letter bodies one by one redraws
+/// the row it touches and not the whole list.
+private struct MailRow: View {
+    let message: EmailMessage
+    /// Sent mail is about who it went to, not who wrote it (that is us).
+    let isSent: Bool
+    let time: String
+    let isLast: Bool
+    var service: EmailService
+    var avatars: SenderAvatarStore
 
-    private func row(_ message: EmailMessage, isLast: Bool) -> some View {
-        // Sent mail is about who it went to, not who wrote it (that is us).
-        let isSent = service.isSentMessage(message)
+    var body: some View {
         let name = isSent ? message.recipientDisplay : message.fromName
         let address = isSent ? (message.to.first ?? "") : message.fromAddress
-        return Button {
+        Button {
             service.open(message)
         } label: {
             HStack(alignment: .center, spacing: 10) {
@@ -259,7 +273,7 @@ struct EmailModuleView: View {
                 }
                 Spacer(minLength: 0)
                 VStack(alignment: .trailing, spacing: 7) {
-                    Text(Self.time(message.date))
+                    Text(time)
                         .font(Theme.subFont)
                         .monospacedDigit()
                         .foregroundStyle(message.isUnread ? Theme.textSecondary : Theme.textTertiary)
@@ -271,50 +285,35 @@ struct EmailModuleView: View {
         }
         .buttonStyle(PressableStyle())
     }
+}
 
-    static func time(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        if Calendar.current.isDateInToday(date) {
-            formatter.dateFormat = "HH:mm"
-        } else {
-            formatter.dateFormat = "d MMM"
-        }
-        return formatter.string(from: date)
+/// "14:05" today, "4 Sep" before.
+@MainActor
+private enum MailTime {
+    private static let timeOfDay = formatter("HH:mm")
+    private static let day = formatter("d MMM")
+
+    static func string(from date: Date) -> String {
+        (Calendar.current.isDateInToday(date) ? timeOfDay : day).string(from: date)
+    }
+
+    /// Kept for the app's life, so it follows a change of region or time
+    /// zone by itself.
+    private static func formatter(_ format: String) -> DateFormatter {
+        let formatter = DateFormatter(format: format)
+        formatter.locale = .autoupdatingCurrent
+        formatter.timeZone = .autoupdatingCurrent
+        return formatter
     }
 }
 
-/// One mailbox tile: icon over the name. The selected one is the light
-/// tile; the rest sit on card fill.
-private struct MailboxTile: View {
-    let mailbox: Mailbox
-    let selected: Bool
-    let action: () -> Void
-
-    private var shape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
-    }
-
+/// "Sent", for a moment after a letter went out.
+private struct MailSentLabel: View {
     var body: some View {
-        Button(action: action) {
-            VStack(spacing: 5) {
-                Image(systemName: selected ? "\(mailbox.icon).fill" : mailbox.icon)
-                    .font(.system(size: 13, weight: .medium))
-                    .frame(height: 16)
-                Text(mailbox.title)
-                    .font(Theme.captionFont)
-                    .fontWeight(selected ? .semibold : .medium)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-            }
-            .foregroundStyle(selected ? Theme.inkOnAccent : Theme.textSecondary)
-            .padding(.horizontal, 4)
-            .frame(maxWidth: .infinity)
-            .frame(height: 52)
-            .background(shape.fill(selected ? Theme.lightFill : Theme.cardFill))
-            .overlay(shape.stroke(Theme.hairlineSoft, lineWidth: selected ? 0 : 1))
-            .contentShape(shape)
-        }
-        .buttonStyle(PressableStyle())
+        Label(L10n.t(.mailSent), systemImage: "checkmark")
+            .font(Theme.subFont)
+            .foregroundStyle(Theme.accent)
+            .transition(.opacity)
     }
 }
 
@@ -337,9 +336,8 @@ private struct SearchQueryField: View {
 /// One opened message: sender/subject block, the body, and Reply / Reply
 /// all / Forward buttons that open the reply sheet. Back, archive and
 /// open-in-Mail live in the panel header.
-struct EmailMessageView: View {
+private struct EmailMessageView: View {
     var service: EmailService
-    var speech: SpeechCaptureService
     var avatars: SenderAvatarStore
     let message: EmailMessage
 
@@ -363,7 +361,7 @@ struct EmailMessageView: View {
                             .foregroundStyle(Theme.textQuaternary)
                     }
                     Spacer(minLength: 0)
-                    Text(EmailModuleView.time(message.date))
+                    Text(MailTime.string(from: message.date))
                         .font(Theme.subFont)
                         .monospacedDigit()
                         .foregroundStyle(Theme.textTertiary)
@@ -380,7 +378,7 @@ struct EmailMessageView: View {
                         .font(Theme.bodyFont)
                         .foregroundStyle(Theme.textTertiary)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                } else if let html = currentHTML {
+                } else if let html = message.bodyHTML {
                     // HTML mail goes through a real web engine, like Mail.app.
                     EmailBodyWebView(html: html, loadImages: showImages)
                         .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
@@ -419,10 +417,7 @@ struct EmailMessageView: View {
                     }
                     Spacer(minLength: 0)
                     if service.didSend {
-                        Label(L10n.t(.mailSent), systemImage: "checkmark")
-                            .font(Theme.subFont)
-                            .foregroundStyle(Theme.accent)
-                            .transition(.opacity)
+                        MailSentLabel()
                     }
                 }
                 .animation(Theme.stateSpring, value: service.didSend)
@@ -463,75 +458,21 @@ struct EmailMessageView: View {
         return name.split(separator: " ").first.map(String.init) ?? name
     }
 
-    /// The HTML travels in through the service as the body downloads.
-    private var currentHTML: String? {
-        service.openMessage?.bodyHTML ?? message.bodyHTML
-    }
-
     private var displayBody: String {
-        let current = service.openMessage?.bodyPlain ?? message.bodyPlain
-        let text = current?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let text = message.bodyPlain?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return text.isEmpty ? L10n.t(.mailNoBody) : text
     }
 }
 
-/// Gmail-style compose form: To / Subject rows over a body editor. Serves
-/// both replies (prefilled, threaded) and new mail. Back in the panel
-/// header keeps the draft; Cancel discards it.
-struct EmailComposeView: View {
-    var service: EmailService
-    var speech: SpeechCaptureService
-
-    @FocusState private var toFocused: Bool
-    @FocusState private var bodyFocused: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            VStack(spacing: 0) {
-                MailFieldRow(label: L10n.t(.mailToField), text: Bindable(service).composeTo, focus: $toFocused)
-                Hairline()
-                MailFieldRow(label: L10n.t(.mailSubjectField), text: Bindable(service).composeSubject)
-            }
-            .background(Theme.cardFill, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
-            MailDraftBody(service: service, speech: speech, focus: $bodyFocused, inset: 8, placeholder: .mailBodyPlaceholder)
-        }
-        .animation(Theme.stateSpring, value: speech.isRecording)
-        .onAppear {
-            if service.composeTo.isEmpty {
-                toFocused = true
-            } else {
-                bodyFocused = true
-            }
-        }
-    }
-}
-
 /// Compact reply/forward form shown as a bottom sheet over the open
-/// message: mode title with a close button, To / Cc / Subject rows, the
-/// body editor, then dictation and Cancel / Send. Close keeps the draft,
-/// Cancel discards it.
-struct EmailReplySheet: View {
+/// message: the mode's title with a close button over the compose form.
+/// Close keeps the draft, Cancel discards it.
+private struct EmailReplySheet: View {
     var service: EmailService
     var speech: SpeechCaptureService
     /// Rounded top when the sheet sits under the message; square when it
     /// fills the panel.
-    var roundedTop = true
-
-    @FocusState private var toFocused: Bool
-    @FocusState private var bodyFocused: Bool
-    /// Cc stays hidden until asked for or already filled (Reply all).
-    @State private var showCc = false
-
-    private var sheetShape: UnevenRoundedRectangle {
-        let radius: CGFloat = roundedTop ? Theme.cardRadius : 0
-        return UnevenRoundedRectangle(
-            topLeadingRadius: radius,
-            bottomLeadingRadius: 0,
-            bottomTrailingRadius: 0,
-            topTrailingRadius: radius,
-            style: .continuous
-        )
-    }
+    var roundedTop: Bool
 
     private var title: String {
         switch service.composeMode {
@@ -542,6 +483,8 @@ struct EmailReplySheet: View {
     }
 
     var body: some View {
+        let radius = roundedTop ? Theme.cardRadius : 0
+        let shape = UnevenRoundedRectangle(topLeadingRadius: radius, topTrailingRadius: radius, style: .continuous)
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Text(title)
@@ -552,44 +495,61 @@ struct EmailReplySheet: View {
                     service.closeCompose()
                 }
             }
-            VStack(spacing: 0) {
-                HStack(spacing: 6) {
-                    MailFieldRow(label: L10n.t(.mailToField), text: Bindable(service).composeTo, focus: $toFocused, compact: true)
-                    if !ccVisible {
-                        Button {
-                            showCc = true
-                        } label: {
-                            Text(L10n.t(.mailCc))
-                                .font(Theme.captionFont)
-                                .foregroundStyle(Theme.textTertiary)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(Theme.raisedFill, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(PressableStyle())
-                        .padding(.trailing, 10)
-                    }
-                }
-                if ccVisible {
-                    Hairline()
-                    MailFieldRow(label: L10n.t(.mailCc), text: Bindable(service).composeCc, compact: true)
-                }
-                Hairline()
-                MailFieldRow(label: L10n.t(.mailSubjectField), text: Bindable(service).composeSubject, compact: true)
-            }
-            .background(Theme.cardFill, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
-            MailDraftBody(service: service, speech: speech, focus: $bodyFocused, inset: 6, placeholder: .mailReplyPlaceholder)
+            EmailComposeForm(service: service, speech: speech, isReply: true)
         }
         .padding(10)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // Opaque on purpose: text being typed must never compete with the
         // message underneath — that one is scrolled in its own half.
-        .background(sheetShape.fill(Theme.sheetFill))
+        .background(shape.fill(Theme.sheetFill))
         .overlay(alignment: .top) {
             Hairline(color: Theme.hairline)
         }
-        .clipShape(sheetShape)
+        .clipShape(shape)
+    }
+}
+
+/// Gmail-style compose form: To / Subject rows over a body editor, the send
+/// error, dictation, Cancel / Send. New mail has it as the whole module,
+/// where back in the panel header keeps the draft and Cancel discards it;
+/// a reply comes prefilled and threaded, in the sheet's tighter metrics and
+/// with a Cc row.
+private struct EmailComposeForm: View {
+    var service: EmailService
+    var speech: SpeechCaptureService
+    var isReply = false
+
+    @FocusState private var toFocused: Bool
+    @FocusState private var bodyFocused: Bool
+    /// Cc stays hidden until asked for or already filled (Reply all).
+    @State private var showCc = false
+
+    private var ccVisible: Bool {
+        isReply && (showCc || !service.composeCc.isEmpty)
+    }
+
+    var body: some View {
+        @Bindable var service = service
+        VStack(alignment: .leading, spacing: isReply ? 6 : 8) {
+            VStack(spacing: 0) {
+                HStack(spacing: 6) {
+                    fieldRow(.mailToField) {
+                        TextField("", text: $service.composeTo).focused($toFocused)
+                    }
+                    if isReply, !ccVisible {
+                        ccButton
+                    }
+                }
+                if ccVisible {
+                    Hairline()
+                    fieldRow(.mailCc) { TextField("", text: $service.composeCc) }
+                }
+                Hairline()
+                fieldRow(.mailSubjectField) { TextField("", text: $service.composeSubject) }
+            }
+            .background(Theme.cardFill, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            MailDraftBody(service: service, speech: speech, isReply: isReply, focus: $bodyFocused)
+        }
         .animation(Theme.stateSpring, value: speech.isRecording)
         .animation(Theme.stateSpring, value: ccVisible)
         .onAppear {
@@ -605,52 +565,49 @@ struct EmailReplySheet: View {
         }
     }
 
-    private var ccVisible: Bool {
-        showCc || !service.composeCc.isEmpty
-    }
-}
-
-/// One labelled line of the mail forms; `compact` is the reply sheet's
-/// tighter metrics.
-private struct MailFieldRow: View {
-    let label: String
-    let text: Binding<String>
-    var focus: FocusState<Bool>.Binding?
-    var compact = false
-
-    var body: some View {
-        HStack(spacing: compact ? 8 : 10) {
-            Text(label)
+    private func fieldRow(_ label: L10nKey, @ViewBuilder field: () -> some View) -> some View {
+        HStack(spacing: isReply ? 8 : 10) {
+            Text(L10n.t(label))
                 .font(Theme.captionFont)
                 .foregroundStyle(Theme.textQuaternary)
-                .frame(width: compact ? 44 : 52, alignment: .leading)
-            Group {
-                if let focus {
-                    TextField("", text: text).focused(focus)
-                } else {
-                    TextField("", text: text)
-                }
-            }
-            .textFieldStyle(.plain)
-            .font(Theme.bodyFont)
-            .foregroundStyle(Theme.textPrimary)
+                .frame(width: isReply ? 44 : 52, alignment: .leading)
+            field()
+                .textFieldStyle(.plain)
+                .font(Theme.bodyFont)
+                .foregroundStyle(Theme.textPrimary)
         }
-        .padding(.horizontal, compact ? 10 : 12)
-        .padding(.vertical, compact ? 7 : 9)
+        .padding(.horizontal, isReply ? 10 : 12)
+        .padding(.vertical, isReply ? 7 : 9)
+    }
+
+    private var ccButton: some View {
+        Button {
+            showCc = true
+        } label: {
+            Text(L10n.t(.mailCc))
+                .font(Theme.captionFont)
+                .foregroundStyle(Theme.textTertiary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(Theme.raisedFill, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressableStyle())
+        .padding(.trailing, 10)
     }
 }
 
-/// Shared lower half of the mail forms: body editor with its placeholder,
-/// the send error, dictation, Cancel / Send. A multi-child view, so the
-/// parent stack's spacing still applies between the pieces.
+/// The lower half of the compose form. A view of its own, so typing redraws
+/// this much and not the address rows; multi-child, so the form's spacing
+/// still applies between the pieces.
 private struct MailDraftBody: View {
     var service: EmailService
     var speech: SpeechCaptureService
+    let isReply: Bool
     let focus: FocusState<Bool>.Binding
-    let inset: CGFloat
-    let placeholder: L10nKey
 
     var body: some View {
+        let inset: CGFloat = isReply ? 6 : 8
         TextEditor(text: Bindable(service).draft)
             .scrollContentBackground(.hidden)
             .font(Theme.bodyFont)
@@ -661,7 +618,7 @@ private struct MailDraftBody: View {
             .background(Theme.cardFill, in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             .overlay(alignment: .topLeading) {
                 if service.draft.isEmpty {
-                    Text(L10n.t(placeholder))
+                    Text(L10n.t(isReply ? .mailReplyPlaceholder : .mailBodyPlaceholder))
                         .font(Theme.bodyFont)
                         .foregroundStyle(Theme.textQuaternary)
                         .padding(.horizontal, inset + 5)
@@ -685,7 +642,7 @@ private struct MailDraftBody: View {
                 service.discardCompose()
             }
             ModuleButton(
-                label: service.isSending ? L10n.t(.mailSending) : L10n.t(.mailSend),
+                label: L10n.t(service.isSending ? .mailSending : .mailSend),
                 kind: .light,
                 enabled: service.canSendCompose
             ) {
@@ -705,14 +662,14 @@ private struct MailSignInAgainCard: View {
         let flow = service.setup
         VStack(alignment: .leading, spacing: 8) {
             if flow.phase == .waitingForBrowser {
-                MailSignInWaitingCard { flow.cancelSignIn() }
+                MailSignInWaitingCard(flow: flow)
             } else {
                 Text(L10n.t(.mailSignedOut))
                     .font(Theme.subFont)
                     .foregroundStyle(Theme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 4)
-                MailSetupFailureNote(flow: flow, passwordOffered: false, place: .module)
+                MailSetupFailureNote(flow: flow, passwordOffered: false)
                 if service.canSignInAgain {
                     MailSignInButton(
                         label: L10n.t(.mailSignInAgain),
@@ -724,7 +681,7 @@ private struct MailSignInAgainCard: View {
                 } else {
                     // A build without the provider's identifier: a plain
                     // line, not a button that cannot work.
-                    MailSetupNote(text: L10n.t(.mailSignInNotAvailable), place: .module)
+                    MailSetupNote(text: L10n.t(.mailSignInNotAvailable))
                 }
             }
         }
