@@ -121,13 +121,19 @@ struct StageCaret: View {
     var height: CGFloat = 14
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 0.5)) { context in
-            let on = Int(context.date.timeIntervalSinceReferenceDate * 2) % 2 == 0
-            RoundedRectangle(cornerRadius: 1)
-                .fill(Theme.accent)
-                .frame(width: 2, height: height)
-                .opacity(on ? 1 : 0)
+        LoopingLayer(id: height) { host in
+            let bar = CALayer()
+            bar.frame = host.bounds
+            bar.cornerRadius = 1
+            bar.backgroundColor = NSColor(Theme.accent).cgColor
+            host.addSublayer(bar)
+            let blink = CAKeyframeAnimation(keyPath: "opacity")
+            blink.values = [1, 0]
+            blink.calculationMode = .discrete
+            blink.duration = 1
+            bar.loop(blink, frameRate: 8)
         }
+        .frame(width: 2, height: height)
     }
 }
 
