@@ -163,29 +163,15 @@ private struct RecentCover: View {
     }
 }
 
-/// A square cover, or a note on a raised tile when none was saved.
 private struct HistoryCover: View {
     let image: NSImage?
     let size: CGFloat
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Theme.cardRadius * 0.8, style: .continuous)
-        Group {
-            if let image {
-                Image(nsImage: image)
-                    .resizable()
-                    .scaledToFill()
-            } else {
-                ZStack {
-                    Theme.raisedFill
-                    Image(systemName: "music.note")
-                        .font(Theme.iconLargeFont)
-                        .foregroundStyle(Theme.textTertiary)
-                }
-            }
-        }
-        .frame(width: size, height: size)
-        .clipShape(shape)
-        .overlay(shape.stroke(Color.white.opacity(0.08), lineWidth: 1))
+        CoverImage(image: image)
+            .frame(width: size, height: size)
+            .clipShape(shape)
+            .overlay(shape.stroke(Color.white.opacity(0.08), lineWidth: 1))
     }
 }

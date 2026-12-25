@@ -1,5 +1,4 @@
 import AppKit
-import Foundation
 
 /// A player that exists only in demo mode: a short playlist with drawn
 /// artwork, real transport (play/pause/next/seek) and a clock that moves
@@ -11,19 +10,54 @@ final class DemoMediaSource: MediaSource {
         let title: String
         let artist: String
         let duration: TimeInterval
-        let colors: (NSColor, NSColor)
+        /// Hex, both ends of the cover's gradient.
+        let colors: (Int, Int)
+
+        /// A gradient cover with a soft disc — enough for the accent ring and
+        /// the average-colour glow, with no bundled assets.
+        var artwork: NSImage {
+            NSImage(size: NSSize(width: 300, height: 300), flipped: false) { rect in
+                NSGradient(starting: Self.color(colors.0), ending: Self.color(colors.1))?.draw(in: rect, angle: 35)
+                NSColor.white.withAlphaComponent(0.18).setFill()
+                NSBezierPath(ovalIn: rect.insetBy(dx: 70, dy: 70)).fill()
+                NSColor.black.withAlphaComponent(0.35).setFill()
+                NSBezierPath(ovalIn: rect.insetBy(dx: 136, dy: 136)).fill()
+                return true
+            }
+        }
+
+        private static func color(_ hex: Int) -> NSColor {
+            let parts = [16, 8, 0].map { CGFloat(hex >> $0 & 0xFF) / 255 }
+            return NSColor(red: parts[0], green: parts[1], blue: parts[2], alpha: 1)
+        }
     }
 
-    private static let playlist: [Item] = [
-        Item(title: "Golden Hour", artist: "Nova Lane", duration: 214,
-             colors: (NSColor(red: 0.16, green: 0.42, blue: 0.95, alpha: 1), NSColor(red: 0.62, green: 0.20, blue: 0.85, alpha: 1))),
-        Item(title: "Slow Motion", artist: "The Marlowes", duration: 187,
-             colors: (NSColor(red: 0.95, green: 0.45, blue: 0.20, alpha: 1), NSColor(red: 0.90, green: 0.15, blue: 0.40, alpha: 1))),
-        Item(title: "Night Drive", artist: "Keira Solis", duration: 256,
-             colors: (NSColor(red: 0.10, green: 0.70, blue: 0.55, alpha: 1), NSColor(red: 0.05, green: 0.30, blue: 0.45, alpha: 1))),
-        Item(title: "Weekend Radio", artist: "Lido Club", duration: 201,
-             colors: (NSColor(red: 0.98, green: 0.80, blue: 0.25, alpha: 1), NSColor(red: 0.85, green: 0.35, blue: 0.10, alpha: 1))),
+    private static let playlist = [
+        Item(title: "Golden Hour", artist: "Nova Lane", duration: 214, colors: (0x296BF2, 0x9E33D9)),
+        Item(title: "Slow Motion", artist: "The Marlowes", duration: 187, colors: (0xF27333, 0xE62666)),
+        Item(title: "Night Drive", artist: "Keira Solis", duration: 256, colors: (0x1AB38C, 0x0D4D73)),
+        Item(title: "Weekend Radio", artist: "Lido Club", duration: 201, colors: (0xFACC40, 0xD9591A)),
     ]
+
+    /// A lived-in history: the playlist plus a few songs from "earlier",
+    /// with play counts that make one of them "on repeat".
+    let history: PlayHistory = {
+        let songs = playlist.dropFirst() + [
+            Item(title: "Paper Planes", artist: "Juno Ray", duration: 199, colors: (0x333340, 0xD9D9CC)),
+            Item(title: "Blue Static", artist: "Harbor Lights", duration: 233, colors: (0x0D4099, 0x4DCCF2)),
+        ]
+        var covers: [String: NSImage] = [:]
+        let entries = zip(songs, [3, 12, 5, 2, 7]).enumerated().map { index, song in
+            let key = PlayHistoryEntry.key(title: song.0.title, artist: song.0.artist)
+            covers[key] = song.0.artwork
+            return PlayHistoryEntry(
+                id: key, title: song.0.title, artist: song.0.artist, sourceID: MusicProvider.spotify.bundleID,
+                playID: "demo", playCount: song.1,
+                lastPlayed: Date().addingTimeInterval(-Double(index + 1) * 1_800), artworkFile: nil
+            )
+        }
+        return PlayHistory(demo: entries, covers: covers)
+    }()
 
     private var index = 0
     private var isPlaying = true
@@ -31,17 +65,16 @@ final class DemoMediaSource: MediaSource {
     private var elapsed: TimeInterval = 48
     private var sampledAt = Date()
     private var advanceTask: Task<Void, Never>?
-    private var artworkCache: [String: NSImage] = [:]
     /// Fired when the track changes on its own (end of track).
-    var onChange: (@MainActor () -> Void)?
+    private let onChange: @MainActor () -> Void
 
-    init() {
+    init(onChange: @escaping @MainActor () -> Void) {
+        self.onChange = onChange
         scheduleAdvance()
     }
 
     func stop() {
         advanceTask?.cancel()
-        advanceTask = nil
     }
 
     private var current: Item { Self.playlist[index] }
@@ -66,7 +99,7 @@ final class DemoMediaSource: MediaSource {
             try? await Task.sleep(for: .seconds(max(0.2, remaining)))
             guard !Task.isCancelled, let self else { return }
             self.step(by: 1)
-            self.onChange?()
+            self.onChange()
         }
     }
 
@@ -79,7 +112,7 @@ final class DemoMediaSource: MediaSource {
 
     func fetchTrack() async -> MediaTrack? {
         MediaTrack(
-            source: .spotify,
+            source: MediaSourceKind(.spotify),
             title: current.title,
             artist: current.artist,
             duration: current.duration,
@@ -90,54 +123,17 @@ final class DemoMediaSource: MediaSource {
     }
 
     func fetchArtwork(for track: MediaTrack) async -> NSImage? {
-        if let cached = artworkCache[track.artworkKey] { return cached }
-        guard let item = Self.playlist.first(where: { "demo:" + $0.title == track.artworkKey }) else { return nil }
-        let image = Self.drawArtwork(item)
-        artworkCache[track.artworkKey] = image
-        return image
+        Self.playlist.first { $0.title == track.title }?.artwork
     }
 
     func togglePlayPause() async {
         let now = position
         isPlaying.toggle()
-        elapsed = now
-        sampledAt = Date()
-        scheduleAdvance()
+        setPosition(now)
     }
 
     func next() async { step(by: 1) }
 
-    /// Jumps to a playlist item by title (replay from history).
-    func play(title: String) {
-        guard let target = Self.playlist.firstIndex(where: { $0.title == title }) else { return }
-        index = target
-        isPlaying = true
-        setPosition(0)
-    }
-
-    /// A lived-in history for demo mode: the playlist plus a few songs from
-    /// "earlier", with play counts that make one of them "on repeat".
-    static func demoHistory() -> (entries: [PlayHistoryEntry], covers: [String: NSImage]) {
-        let earlier: [Item] = [
-            Item(title: "Paper Planes", artist: "Juno Ray", duration: 199,
-                 colors: (NSColor(red: 0.20, green: 0.20, blue: 0.25, alpha: 1), NSColor(red: 0.85, green: 0.85, blue: 0.80, alpha: 1))),
-            Item(title: "Blue Static", artist: "Harbor Lights", duration: 233,
-                 colors: (NSColor(red: 0.05, green: 0.25, blue: 0.60, alpha: 1), NSColor(red: 0.30, green: 0.80, blue: 0.95, alpha: 1))),
-        ]
-        let counts = [3, 12, 5, 2, 7, 1]
-        var entries: [PlayHistoryEntry] = []
-        var covers: [String: NSImage] = [:]
-        for (k, item) in (playlist.dropFirst() + earlier).enumerated() {
-            let key = PlayHistoryEntry.key(title: item.title, artist: item.artist)
-            entries.append(PlayHistoryEntry(
-                id: key, title: item.title, artist: item.artist, sourceID: "com.spotify.client",
-                playID: "demo", playCount: counts[k % counts.count],
-                lastPlayed: Date().addingTimeInterval(-Double(k + 1) * 1_800), artworkFile: nil
-            ))
-            covers[key] = drawArtwork(item)
-        }
-        return (entries, covers)
-    }
     func previous() async {
         // Like a real player: early in the track, go back; otherwise restart.
         if position < 4 { step(by: -1) } else { setPosition(0) }
@@ -145,22 +141,11 @@ final class DemoMediaSource: MediaSource {
 
     func seek(to seconds: Double) async { setPosition(seconds) }
 
-    // MARK: - Artwork
-
-    /// A gradient cover with a soft disc — enough for the accent ring and
-    /// the average-colour glow, with no bundled assets.
-    private static func drawArtwork(_ item: Item) -> NSImage {
-        let size = NSSize(width: 300, height: 300)
-        return NSImage(size: size, flipped: false) { rect in
-            NSGradient(starting: item.colors.0, ending: item.colors.1)?
-                .draw(in: rect, angle: 35)
-            let disc = NSBezierPath(ovalIn: rect.insetBy(dx: 70, dy: 70))
-            NSColor.white.withAlphaComponent(0.18).setFill()
-            disc.fill()
-            let hole = NSBezierPath(ovalIn: rect.insetBy(dx: 136, dy: 136))
-            NSColor.black.withAlphaComponent(0.35).setFill()
-            hole.fill()
-            return true
-        }
+    /// Jumps to a playlist item by title (replay from history).
+    func play(title: String) {
+        guard let target = Self.playlist.firstIndex(where: { $0.title == title }) else { return }
+        index = target
+        isPlaying = true
+        setPosition(0)
     }
 }

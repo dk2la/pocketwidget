@@ -1,125 +1,54 @@
 import Foundation
+import os
 
 /// Runs AppleScript via `osascript` off the main thread. Errors surface as
-/// `nil` (stderr is swallowed — sources treat any failure as "no data").
+/// `nil` (stderr is dropped — sources treat any failure as "no data").
 ///
-/// Both pipes are drained while the child runs — reading only after exit
+/// The output is drained while the child runs — reading only after exit
 /// would deadlock on anything above the 64 KB pipe buffer — and a hard
 /// timeout kills a stuck `osascript` so callers never hang.
 enum AppleScriptRunner {
-    private static let timeout: TimeInterval = 10
-
     static func run(_ script: String) async -> String? {
-        await withCheckedContinuation { continuation in
-            let job = Job(continuation)
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-            process.arguments = ["-e", script]
-            let stdout = Pipe()
-            let stderr = Pipe()
-            process.standardOutput = stdout
-            process.standardError = stderr
-            process.standardInput = FileHandle.nullDevice
-            process.terminationHandler = { _ in job.processExited() }
-            do {
-                try process.run()
-            } catch {
-                job.launchFailed()
-                return
-            }
-            job.adopt(process)
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        process.arguments = ["-e", script]
+        let stdout = Pipe()
+        process.standardOutput = stdout
+        process.standardError = FileHandle.nullDevice
+        process.standardInput = FileHandle.nullDevice
+        // Without one, `Process` reports its end to this thread's run loop,
+        // which never runs, and stays around with its pipe.
+        process.terminationHandler = { _ in }
+        guard (try? process.run()) != nil else { return nil }
 
-            let queue = DispatchQueue.global(qos: .utility)
-            let out = stdout.fileHandleForReading
-            let err = stderr.fileHandleForReading
-            queue.async { job.stdoutDrained(out.readDataToEndOfFile()) }
-            queue.async {
-                _ = err.readDataToEndOfFile()
-                job.stderrDrained()
-            }
-            queue.asyncAfter(deadline: .now() + timeout) { job.timedOut() }
+        let output: Data? = await withTimeout(seconds: 10) { resume in
+            let pipe = stdout.fileHandleForReading
+            DispatchQueue.global(qos: .utility).async { resume(pipe.readDataToEndOfFile()) }
         }
+        guard let output else {
+            process.terminate()
+            return nil
+        }
+        let text = String(bytes: output, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text?.isEmpty == false ? text : nil
     }
+}
 
-    /// State shared by the drain closures, the termination handler and the
-    /// timeout — all of which run on arbitrary threads. Resumes exactly once.
-    private final class Job: @unchecked Sendable {
-        private let lock = NSLock()
-        private var continuation: CheckedContinuation<String?, Never>?
-        private var process: Process?
-        private var output = Data()
-        private var exited = false
-        private var stdoutDone = false
-        private var stderrDone = false
-
-        init(_ continuation: CheckedContinuation<String?, Never>) {
-            self.continuation = continuation
+/// Bridges a callback into async with a deadline: when it never comes, the
+/// caller gets `nil` instead of hanging forever. Resumes exactly once.
+func withTimeout<T: Sendable>(
+    seconds: Double, isolation: isolated (any Actor)? = #isolation,
+    _ body: (@escaping @Sendable (T?) -> Void) -> Void
+) async -> T? {
+    await withCheckedContinuation { continuation in
+        let pending = OSAllocatedUnfairLock<CheckedContinuation<T?, Never>?>(initialState: continuation)
+        let resume: @Sendable (T?) -> Void = { value in
+            pending.withLock { waiting in
+                defer { waiting = nil }
+                return waiting
+            }?.resume(returning: value)
         }
-
-        func adopt(_ process: Process) {
-            lock.lock()
-            defer { lock.unlock() }
-            // The child may already be gone if it exited before we got here.
-            if !exited { self.process = process }
-        }
-
-        func launchFailed() {
-            resume(returning: nil)
-        }
-
-        func processExited() {
-            lock.lock()
-            exited = true
-            process = nil
-            lock.unlock()
-            finishIfComplete()
-        }
-
-        func stdoutDrained(_ data: Data) {
-            lock.lock()
-            output = data
-            stdoutDone = true
-            lock.unlock()
-            finishIfComplete()
-        }
-
-        func stderrDrained() {
-            lock.lock()
-            stderrDone = true
-            lock.unlock()
-            finishIfComplete()
-        }
-
-        /// Kill the child and give up. The drains still reach EOF once the
-        /// process dies, but nobody is waiting for them anymore.
-        func timedOut() {
-            lock.lock()
-            let process = self.process
-            self.process = nil
-            lock.unlock()
-            process?.terminate()
-            resume(returning: nil)
-        }
-
-        /// Resumes once the process has exited and both pipes hit EOF.
-        private func finishIfComplete() {
-            lock.lock()
-            guard exited, stdoutDone, stderrDone else {
-                lock.unlock()
-                return
-            }
-            let text = String(data: output, encoding: .utf8)?
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            lock.unlock()
-            resume(returning: (text?.isEmpty ?? true) ? nil : text)
-        }
-
-        private func resume(returning value: String?) {
-            lock.lock()
-            let continuation = self.continuation
-            self.continuation = nil
-            lock.unlock()
-            continuation?.resume(returning: value)
-        }
+        body(resume)
+        DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { resume(nil) }
     }
 }

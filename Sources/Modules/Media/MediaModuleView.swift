@@ -61,7 +61,7 @@ struct MediaModuleView: View {
             media.select(kind)
         } label: {
             HStack(spacing: 12) {
-                IconTile(systemName: Self.icon(for: kind))
+                IconTile(systemName: kind.icon)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(media.label(for: kind))
                         .font(Theme.bodyFont)
@@ -85,18 +85,35 @@ struct MediaModuleView: View {
         .buttonStyle(PressableStyle())
     }
 
-    static func icon(for kind: MediaSourceKind) -> String {
-        switch kind {
-        case .spotify, .appleMusic: "music.note"
-        case .client: "play.rectangle"
-        }
-    }
-
     private var idleMessage: String {
         if let active = media.activeSource, !media.canControl(active) {
             return L10n.f(.mediaSilent, media.label(for: active))
         }
         return L10n.t(.mediaIdle)
+    }
+}
+
+private extension MediaSourceKind {
+    var icon: String { provider == nil ? "play.rectangle" : "music.note" }
+}
+
+/// A picture that fills its frame, or a note on a raised tile when there is none.
+struct CoverImage: View {
+    let image: NSImage?
+
+    var body: some View {
+        if let image {
+            Image(nsImage: image)
+                .resizable()
+                .scaledToFill()
+        } else {
+            ZStack {
+                Theme.raisedFill
+                Image(systemName: "music.note")
+                    .font(Theme.iconLargeFont)
+                    .foregroundStyle(Theme.textTertiary)
+            }
+        }
     }
 }
 
@@ -155,13 +172,13 @@ private struct MusicProviderChooser: View {
         }
         .buttonStyle(PressableStyle())
         .disabled(!enabled)
-        .accessibilityIdentifier("music.provider.\(provider.id)")
+        .accessibilityIdentifier("music.provider.\(provider)")
     }
 
     /// The app's own icon when installed, a generic note otherwise.
     @ViewBuilder
     private func appIcon(_ provider: MusicProvider) -> some View {
-        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: provider.bundleID) {
+        if let url = provider.appURL {
             Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
                 .resizable()
                 .frame(width: 32, height: 32)
@@ -265,14 +282,29 @@ private struct PlayerCard: View {
     }
 
     /// Thin tinted rim that breathes while the pointer is over the card.
+    @ViewBuilder
     private var rim: some View {
-        TimelineView(.animation(paused: !isHovered || Theme.reduceMotion)) { context in
-            let t = context.date.timeIntervalSinceReferenceDate
-            let pulse = (sin(t * .pi * 2 / 2.5) + 1) / 2
-            shape.stroke(tint.opacity(0.35), lineWidth: 1)
-                .opacity(isHovered ? (Theme.reduceMotion ? 0.6 : pulse) : 0)
+        if isHovered {
+            LoopingLayer(id: tint) { host in
+                let rim = CAShapeLayer()
+                rim.path = shape.path(in: host.bounds).cgPath
+                rim.fillColor = nil
+                rim.strokeColor = NSColor(tint.opacity(0.35)).cgColor
+                rim.lineWidth = 1
+                rim.opacity = 0.6
+                host.addSublayer(rim)
+                guard !Theme.reduceMotion else { return }
+                let pulse = CABasicAnimation(keyPath: "opacity")
+                pulse.fromValue = 0
+                pulse.toValue = 1
+                pulse.duration = 1.25
+                pulse.autoreverses = true
+                pulse.timingFunction = CAMediaTimingFunction(controlPoints: 0.37, 0, 0.63, 1) // half a sine
+                rim.loop(pulse)
+            }
+            .allowsHitTesting(false)
+            .transition(.opacity)
         }
-        .allowsHitTesting(false)
     }
 
     // MARK: Header
@@ -282,7 +314,7 @@ private struct PlayerCard: View {
             ZStack {
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
                     .fill(Color.black.opacity(0.9))
-                Image(systemName: media.activeSource.map(MediaModuleView.icon(for:)) ?? "music.note")
+                Image(systemName: media.activeSource?.icon ?? "music.note")
                     .font(Theme.iconLargeFont)
                     .foregroundStyle(tint)
                     .shadow(color: tint.opacity(isHovered ? 0.6 : 0), radius: 3)
@@ -316,10 +348,8 @@ private struct PlayerCard: View {
     private var nextPlayerButton: some View {
         Button {
             let sources = media.availableSources
-            guard let current = media.activeSource, let index = sources.firstIndex(of: current) else {
-                if let first = sources.first { media.select(first) }
-                return
-            }
+            guard !sources.isEmpty else { return }
+            let index = media.activeSource.flatMap(sources.firstIndex(of:)) ?? -1
             media.select(sources[(index + 1) % sources.count])
         } label: {
             Image(systemName: "chevron.right")
@@ -344,22 +374,9 @@ private struct PlayerCard: View {
             .aspectRatio(1, contentMode: .fit)
             .frame(maxWidth: 200, maxHeight: 200)
             .overlay {
-                Group {
-                    if let image = media.artwork {
-                        Image(nsImage: image)
-                            .resizable()
-                            .scaledToFill()
-                    } else {
-                        ZStack {
-                            Theme.raisedFill
-                            Image(systemName: "music.note")
-                                .font(Theme.iconLargeFont)
-                                .foregroundStyle(Theme.textTertiary)
-                        }
-                    }
-                }
-                .scaleEffect(isArtHovered ? 1.02 : 1)
-                .brightness(isArtHovered ? 0.03 : 0)
+                CoverImage(image: media.artwork)
+                    .scaleEffect(isArtHovered ? 1.02 : 1)
+                    .brightness(isArtHovered ? 0.03 : 0)
             }
             .overlay {
                 artOverlay
@@ -367,12 +384,12 @@ private struct PlayerCard: View {
             }
             .clipShape(artShape)
             .contentShape(artShape)
-        .shadow(color: .black.opacity(isHovered ? 0.45 : 0.25), radius: isHovered ? 16 : 8, y: isHovered ? 10 : 4)
-        .shadow(color: tint.opacity(isHovered ? 0.15 : 0), radius: 8)
-        .frame(maxWidth: .infinity)
-        .onHover { hovering in
-            withAnimation(.easeOut(duration: 0.35)) { isArtHovered = hovering }
-        }
+            .shadow(color: .black.opacity(isHovered ? 0.45 : 0.25), radius: isHovered ? 16 : 8, y: isHovered ? 10 : 4)
+            .shadow(color: tint.opacity(isHovered ? 0.15 : 0), radius: 8)
+            .frame(maxWidth: .infinity)
+            .onHover { hovering in
+                withAnimation(.easeOut(duration: 0.35)) { isArtHovered = hovering }
+            }
     }
 
     private var artOverlay: some View {
@@ -444,25 +461,25 @@ private struct PlayerCard: View {
     }
 
     private var transport: some View {
-            HStack(spacing: 8) {
-                transportButton("backward.fill") { media.previous() }
-                Button {
-                    media.togglePlayPause()
-                } label: {
-                    Image(systemName: track.isPlaying ? "pause.fill" : "play.fill")
-                        .font(Theme.iconSmallFont)
-                        .foregroundStyle(Theme.inkOnAccent)
-                        .offset(x: track.isPlaying ? 0 : 1)
-                        .frame(width: 32, height: 32)
-                        .background(Circle().fill(Color.white))
-                        .shadow(color: .white.opacity(0.3), radius: 4)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(PressableStyle())
-                transportButton("forward.fill") { media.next() }
+        HStack(spacing: 8) {
+            transportButton("backward.fill") { media.previous() }
+            Button {
+                media.togglePlayPause()
+            } label: {
+                Image(systemName: track.isPlaying ? "pause.fill" : "play.fill")
+                    .font(Theme.iconSmallFont)
+                    .foregroundStyle(Theme.inkOnAccent)
+                    .offset(x: track.isPlaying ? 0 : 1)
+                    .frame(width: 32, height: 32)
+                    .background(Circle().fill(Color.white))
+                    .shadow(color: .white.opacity(0.3), radius: 4)
+                    .contentShape(Circle())
             }
-            .disabled(!media.canControlActive)
-            .opacity(media.canControlActive ? 1 : 0.4)
+            .buttonStyle(PressableStyle())
+            transportButton("forward.fill") { media.next() }
+        }
+        .disabled(!media.canControlActive)
+        .opacity(media.canControlActive ? 1 : 0.4)
     }
 
     private func transportButton(_ systemName: String, action: @escaping () -> Void) -> some View {
@@ -480,9 +497,9 @@ private struct PlayerCard: View {
     private var volume: some View {
         HStack(spacing: 6) {
             Button {
-                audio.setVolume(audio.volume > 0 ? 0 : 0.5)
+                audio.toggleMute()
             } label: {
-                Image(systemName: audio.volume > 0 ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                Image(systemName: audio.volumeSymbol)
                     .font(Theme.iconSmallFont)
                     .foregroundStyle(Theme.textTertiary)
                     .frame(width: 24, height: 28)
@@ -498,15 +515,19 @@ private struct PlayerCard: View {
 }
 
 /// Scrubber with the title and times. Lives in its own one-second
-/// `TimelineView`, so only this subtree re-renders per tick.
+/// `TimelineView`, so only this subtree re-renders per tick; a paused track
+/// does not move and needs none, nor does a deck scrolled out of sight (in a
+/// panel of the usual height it is below the fold).
 private struct DeckProgress: View {
     var media: MediaCenter
     let track: MediaTrack
     let tint: Color
     let titleTint: Color
 
+    @State private var isInSight = true
+
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
+        TimelineView(.periodic(from: .now, by: track.isPlaying && isInSight ? 1 : 86_400)) { context in
             let position = track.position(at: context.date)
             VStack(alignment: .leading, spacing: 8) {
                 ScrubberBar(
@@ -532,12 +553,26 @@ private struct DeckProgress: View {
                         }
                     }
                     Spacer(minLength: 8)
-                    Text("\(TimeFormat.mmss(position)) / \(TimeFormat.mmss(track.duration))")
+                    Text(verbatim: "\(TimeFormat.mmss(position)) / \(TimeFormat.mmss(track.duration))")
                         .font(Theme.captionFont)
                         .monospacedDigit()
                         .foregroundStyle(Theme.textTertiary)
                 }
             }
+        }
+        .onSightChange { isInSight = $0 }
+    }
+}
+
+private extension View {
+    /// Whether the view is scrolled into sight. macOS 14 cannot tell and
+    /// never calls back.
+    @ViewBuilder
+    func onSightChange(_ action: @escaping (Bool) -> Void) -> some View {
+        if #available(macOS 15, *) {
+            onScrollVisibilityChange(threshold: 0.01, action)
+        } else {
+            self
         }
     }
 }
