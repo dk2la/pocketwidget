@@ -282,16 +282,16 @@ final class EmailService {
         credential: MailCredential
     ) async -> Result<Void, Error> {
         let client = IMAPClient(host: config.imapHost, port: config.imapPort)
+        var result = Result<Void, Error>.success(())
         do {
             try await client.connect()
             try await client.login(user: config.email, credential: credential)
             _ = try await client.selectInbox()
-            await client.logout()
-            return .success(())
         } catch {
-            await client.logout()
-            return .failure(error)
+            result = .failure(error)
         }
+        await client.logout()
+        return result
     }
 
     // MARK: - Refresh
@@ -1109,8 +1109,7 @@ final class EmailService {
         refreshTask?.cancel()
         refreshTask = nil
         dropSessions()
-        restoreAccount = {
-            [weak self, config, connection, unreadCount, selectedMailbox, messagesByMailbox, specialFolders, openMessage] in
+        restoreAccount = { [weak self, config, connection, unreadCount, selectedMailbox, messagesByMailbox, specialFolders, openMessage] in
             self?.config = config
             self?.connection = connection
             self?.unreadCount = unreadCount

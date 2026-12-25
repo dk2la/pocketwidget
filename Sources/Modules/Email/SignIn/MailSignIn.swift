@@ -1,3 +1,4 @@
+import AppKit
 import CryptoKit
 import Foundation
 import os
@@ -104,10 +105,12 @@ actor MailSignIn {
     /// The attempt waiting for the browser, if any.
     private var listener: LoopbackRedirectListener?
 
+    /// - Parameter browser: the default browser, so the person signs in with
+    ///   the session, passwords and passkeys they already have there.
     /// - Parameter timeout: how long to wait for the person to finish in
     ///   the browser.
     init(
-        browser: MailSignInBrowser = DefaultBrowser(),
+        browser: @escaping MailSignInBrowser = { url in await MainActor.run { NSWorkspace.shared.open(url) } },
         timeout: Duration = .seconds(300),
         now: @escaping @Sendable () -> Date = { Date() },
         transport: @escaping MailSignInTransport = MailSignInHTTP.urlSession
@@ -155,7 +158,7 @@ actor MailSignIn {
             provider: provider, redirectURI: redirectURI, state: state,
             challenge: Self.challenge(for: verifier), loginHint: hint
         )
-        guard await browser.open(page) else { throw MailSignInError.browserUnavailable }
+        guard await browser(page) else { throw MailSignInError.browserUnavailable }
         log.info("\(provider.name, privacy: .public) sign-in: waiting for the browser")
 
         let answer = try await callback(from: listener)

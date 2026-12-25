@@ -297,7 +297,7 @@ struct PackedBody: Sendable {
     var body: MessageBody {
         var body = unpacked
         if let packedHTML, let html = try? (packedHTML as NSData).decompressed(using: .lzfse) {
-            body.html = String(decoding: html as Data, as: UTF8.self)
+            body.html = String(data: html as Data, encoding: .utf8)
         }
         return body
     }

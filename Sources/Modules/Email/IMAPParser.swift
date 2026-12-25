@@ -140,7 +140,7 @@ enum IMAPParser {
             case "ENVELOPE":
                 item.envelope = parseEnvelope(payload)
             case "BODYSTRUCTURE", "BODY":
-                item.textPart = findTextPart(payload)
+                if payload.items != nil { item.textPart = findTextPart(payload) }
             default:
                 // BODY[…] payloads: the section lives inside the brackets.
                 if key.hasPrefix("BODY["), let close = key.lastIndex(of: "]"), case .string(let data) = payload {

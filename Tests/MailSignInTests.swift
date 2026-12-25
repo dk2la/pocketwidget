@@ -38,7 +38,7 @@ final class MailSignInTests: XCTestCase {
 
     /// Opens nothing for real: it answers the loopback redirect the way the
     /// provider's page would, with a real HTTP request to 127.0.0.1.
-    private struct FakeBrowser: MailSignInBrowser {
+    private struct FakeBrowser {
         let answer: PageAnswer
         let recorder: Recorder
 
@@ -83,7 +83,7 @@ final class MailSignInTests: XCTestCase {
         userInfo: String? = nil,
         offline: Bool = false
     ) -> MailSignIn {
-        MailSignIn(browser: FakeBrowser(answer: answer, recorder: recorder), timeout: timeout, transport: { request in
+        MailSignIn(browser: FakeBrowser(answer: answer, recorder: recorder).open, timeout: timeout, transport: { request in
             await recorder.record(request)
             if offline { throw URLError(.notConnectedToInternet) }
             guard let url = request.url,

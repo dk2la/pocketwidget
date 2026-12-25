@@ -187,12 +187,6 @@ actor MailSession {
     /// How long DONE may go unanswered before the socket is dropped.
     private static let idleStopGrace: Duration = .seconds(10)
 
-    private enum IdleOutcome {
-        case interrupted
-        case expired
-        case failed(Error)
-    }
-
     /// Waits for mailbox changes on the session's connection, calling
     /// `onEvent` for each. Returns when a `run` (or `close`, or cancelling
     /// the calling task) needed the connection — re-enter to keep idling;
@@ -211,15 +205,8 @@ actor MailSession {
                 if Task.isCancelled {
                     await interruptIdle()
                 }
-                switch await awaitIdleEnd() {
-                case .interrupted:
-                    return
-                case .expired:
-                    log.info("idle re-issue")
-                    continue
-                case .failed(let error):
-                    throw error
-                }
+                guard try await idleExpired() else { return }
+                log.info("idle re-issue")
             }
         } onCancel: {
             Task { await self.interruptIdle() }
@@ -254,22 +241,22 @@ actor MailSession {
         log.info("idle start")
     }
 
-    private func awaitIdleEnd() async -> IdleOutcome {
-        guard let task = idleTask else { return .interrupted }
+    /// Waits for the idle to end: true when the timer ended it, false when
+    /// it was interrupted. Throws what broke it.
+    private func idleExpired() async throws -> Bool {
+        guard let task = idleTask else { return false }
         let result = await task.result
         finishIdle(task)
-        switch result {
-        case .success:
-            return idleInterrupted ? .interrupted : .expired
-        case .failure(let error):
-            // A failure while being stopped was either our own drop (DONE
-            // unanswered) or a coincidence; either way the caller re-enters
-            // and the next command reconnects.
-            if idleInterrupted { return .interrupted }
+        // A failure while being stopped was either our own drop (DONE
+        // unanswered) or a coincidence; either way the caller re-enters
+        // and the next command reconnects.
+        if idleInterrupted { return false }
+        if case .failure(let error) = result {
             log.error("idle failed: \(error.localizedDescription, privacy: .public)")
             await close()
-            return .failed(error)
+            throw error
         }
+        return true
     }
 
     /// Ends the idle wait ahead of a command or `close`. No-op when not idling.

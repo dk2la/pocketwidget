@@ -1,19 +1,8 @@
-import AppKit
 import Foundation
 
-/// Opens the provider's page. The real one is the default browser, so the
-/// person signs in with the session, passwords and passkeys they already
-/// have there.
-protocol MailSignInBrowser: Sendable {
-    /// false when nothing could open the address.
-    func open(_ url: URL) async -> Bool
-}
-
-struct DefaultBrowser: MailSignInBrowser {
-    func open(_ url: URL) async -> Bool {
-        await MainActor.run { NSWorkspace.shared.open(url) }
-    }
-}
+/// Opens the provider's page; false when nothing could open the address.
+/// Injected so tests can play the person at the page.
+typealias MailSignInBrowser = @Sendable (URL) async -> Bool
 
 /// One HTTP round trip to a token endpoint. Injected so tests can answer
 /// with canned bodies.

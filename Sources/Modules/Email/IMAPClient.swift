@@ -518,18 +518,9 @@ actor IMAPClient {
     private func noteCapabilities(in unit: Data) {
         let head = String(decoding: unit.prefix(200), as: UTF8.self).uppercased()
         guard head.hasPrefix("* CAPABILITY ") || head.contains("[CAPABILITY ") else { return }
-        let end = unit.firstIndex(of: 13) ?? unit.endIndex
-        let line = String(decoding: unit[unit.startIndex..<end], as: UTF8.self).uppercased()
-        let list: Substring
-        if line.hasPrefix("* CAPABILITY ") {
-            list = line.dropFirst("* CAPABILITY ".count)
-        } else if let open = line.range(of: "[CAPABILITY "),
-                  let close = line[open.upperBound...].firstIndex(of: "]") {
-            list = line[open.upperBound..<close]
-        } else {
-            return
-        }
-        capabilities = Set(list.split(separator: " ").map(String.init))
+        let line = String(decoding: unit.prefix { $0 != 13 }, as: UTF8.self).uppercased()
+        guard let start = line.range(of: "CAPABILITY ")?.upperBound else { return }
+        capabilities = Set(line[start...].prefix { $0 != "]" }.split(separator: " ").map(String.init))
     }
 
     /// "… {123}\r\n" → 123
