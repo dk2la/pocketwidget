@@ -12,12 +12,7 @@ final class PlaybookStore {
     @ObservationIgnored private let log = Logger(subsystem: "com.dk2la.pocket", category: "playbooks")
 
     /// The user's playbooks in Application Support.
-    static let defaultFileURL: URL = {
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return support
-            .appendingPathComponent("Pocket", isDirectory: true)
-            .appendingPathComponent("playbooks.json")
-    }()
+    static let defaultFileURL = URL.applicationSupportDirectory.appending(path: "Pocket/playbooks.json")
 
     @ObservationIgnored private let fileURL: URL
 

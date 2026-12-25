@@ -405,31 +405,40 @@ enum DemoFixtures {
         ]
     }
 
-    /// The canned answer the demo assistant gives once its tool has run.
-    static func assistantReply(for text: String, toolResult: String?) -> String {
+    /// What the demo assistant does with a plain request, by keyword: the
+    /// tool it runs for real and its canned answer; without one it reads out
+    /// the tool's result.
+    static func assistantTurn(for text: String) -> (tool: (name: String, arguments: String)?, reply: String?) {
         let lower = text.lowercased()
-        if lower.contains("timer") || lower.contains("focus") || lower.contains("pomodoro") {
-            return "Timer's running. I'll let you know when it's up."
+        func says(_ words: String...) -> Bool { words.contains { lower.contains($0) } }
+        if says("timer", "focus", "pomodoro") {
+            let minutes = lower.split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }.first ?? 25
+            return (("set_timer", "{\"minutes\": \(minutes)}"), "Timer's running. I'll let you know when it's up.")
         }
-        if lower.contains("pause") || lower.contains("stop the music") {
-            return "Paused. Say \"play\" whenever you're ready."
+        if says("pause", "stop the music") {
+            return (("media_control", "{\"action\": \"pause\"}"), "Paused. Say \"play\" whenever you're ready.")
         }
-        if lower.contains("play") || lower.contains("next") || lower.contains("skip") {
-            return "Done."
+        if says("next", "skip") { return (("media_control", "{\"action\": \"next\"}"), "Done.") }
+        if says("play") { return (("media_control", "{\"action\": \"play\"}"), "Done.") }
+        if says("mail", "inbox", "unread") {
+            return (
+                ("unread_emails", "{}"),
+                "Four unread. Priya's creative round needs a pick before 13:00 and Daniel wants the growth slide by Thursday; the rest can wait."
+            )
         }
-        if lower.contains("mail") || lower.contains("inbox") || lower.contains("unread") {
-            return "Four unread. Priya's creative round needs a pick before 13:00 and Daniel wants the growth slide by Thursday; the rest can wait."
+        if says("today", "calendar", "meeting", "schedule") {
+            return (("today_events", "{}"), "That's your day. The campaign review at 13:00 is the big one — everything else is short.")
         }
-        if lower.contains("today") || lower.contains("calendar") || lower.contains("meeting") || lower.contains("schedule") {
-            return "That's your day. The campaign review at 13:00 is the big one — everything else is short."
+        if says("note", "remember", "write down") {
+            let escaped = text
+                .replacingOccurrences(of: "\\", with: "\\\\")
+                .replacingOccurrences(of: "\"", with: "\\\"")
+            return (("create_note", "{\"text\": \"\(escaped)\"}"), "Saved to your notes.")
         }
-        if lower.contains("note") || lower.contains("remember") || lower.contains("write down") {
-            return "Saved to your notes."
+        if says("morning", "campaign") {
+            return (("run_playbook", "{\"name\": \"\(says("campaign") ? "Campaign work" : "Morning review")\"}"), nil)
         }
-        if let toolResult, !toolResult.isEmpty {
-            return toolResult
-        }
-        return "On it. Timers, mail, calendar, playbooks — just ask."
+        return (nil, "On it. Timers, mail, calendar, playbooks — just ask.")
     }
 
     // MARK: - Files on disk

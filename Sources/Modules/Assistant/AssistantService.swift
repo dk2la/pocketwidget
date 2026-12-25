@@ -442,38 +442,14 @@ final class AssistantService {
     private func runDemoTurn(_ text: String) async {
         try? await Task.sleep(for: .milliseconds(900))
         guard isDemo else { return }
-        var toolResult: String?
-        if let (name, arguments) = Self.demoToolCall(for: text) {
-            toolResult = performToolCall(name: name, argumentsJSON: arguments).text
+        var (tool, reply) = DemoFixtures.assistantTurn(for: text)
+        if let tool {
+            let outcome = performToolCall(name: tool.name, argumentsJSON: tool.arguments)
+            reply = reply ?? outcome.text
             try? await Task.sleep(for: .milliseconds(500))
             guard isDemo else { return }
         }
-        appendAnswer(DemoFixtures.assistantReply(for: text, toolResult: toolResult))
-    }
-
-    /// The tool a plain request maps to, by keyword — enough for a script.
-    private static func demoToolCall(for text: String) -> (String, String)? {
-        let lower = text.lowercased()
-        func says(_ words: String...) -> Bool { words.contains { lower.contains($0) } }
-        if says("timer", "focus", "pomodoro") {
-            let digits = lower.split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }.first
-            return ("set_timer", "{\"minutes\": \(digits ?? 25)}")
-        }
-        if says("pause", "stop the music") { return ("media_control", "{\"action\": \"pause\"}") }
-        if says("next", "skip") { return ("media_control", "{\"action\": \"next\"}") }
-        if says("play") { return ("media_control", "{\"action\": \"play\"}") }
-        if says("mail", "inbox", "unread") { return ("unread_emails", "{}") }
-        if says("today", "calendar", "meeting", "schedule") { return ("today_events", "{}") }
-        if says("note", "remember", "write down") {
-            let escaped = text
-                .replacingOccurrences(of: "\\", with: "\\\\")
-                .replacingOccurrences(of: "\"", with: "\\\"")
-            return ("create_note", "{\"text\": \"\(escaped)\"}")
-        }
-        if says("morning", "campaign") {
-            return ("run_playbook", "{\"name\": \"\(says("campaign") ? "Campaign work" : "Morning review")\"}")
-        }
-        return nil
+        appendAnswer(reply ?? "")
     }
 
     /// Bounds the wire history. Trimming never starts on a tool message —

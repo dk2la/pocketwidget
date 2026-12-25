@@ -63,10 +63,7 @@ struct NotesTrash: Sendable {
 
     /// `~/Library/Application Support/Pocket/pocketNotesTrash`.
     static var standard: NotesTrash {
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return NotesTrash(root: support
-            .appendingPathComponent("Pocket", isDirectory: true)
-            .appendingPathComponent(folderName, isDirectory: true))
+        NotesTrash(root: .applicationSupportDirectory.appending(path: "Pocket/\(folderName)", directoryHint: .isDirectory))
     }
 
     /// The `.pocketNotesTrash` folder itself.

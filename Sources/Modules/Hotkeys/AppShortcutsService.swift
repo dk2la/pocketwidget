@@ -364,8 +364,7 @@ private final class AppShortcutFiles {
         snapshots = Self.load("hotkeys-menus.json") ?? [:]
     }
 
-    private static let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("Pocket", isDirectory: true)
+    private static let folder = URL.applicationSupportDirectory.appending(path: "Pocket", directoryHint: .isDirectory)
 
     private static func load<T: Decodable>(_ name: String) -> T? {
         guard let data = try? Data(contentsOf: folder.appendingPathComponent(name)) else { return nil }
