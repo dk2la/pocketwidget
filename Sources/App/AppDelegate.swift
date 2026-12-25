@@ -158,37 +158,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
 
         let menu = NSMenu()
-        let settingsItem = NSMenuItem(
-            title: "Settings…",
-            action: #selector(openSettings),
-            keyEquivalent: ","
-        )
-        settingsItem.target = self
-        menu.addItem(settingsItem)
-        let tourItem = NSMenuItem(
-            title: "Welcome Tour…",
-            action: #selector(openOnboarding),
-            keyEquivalent: ""
-        )
-        tourItem.target = self
-        menu.addItem(tourItem)
+        func add(_ title: String, _ action: Selector, key: String = "", target: AnyObject? = nil) {
+            menu.addItem(withTitle: title, action: action, keyEquivalent: key).target = target
+        }
+        add("Settings…", #selector(openSettings), key: ",", target: self)
+        add("Welcome Tour…", #selector(openOnboarding), target: self)
         if services.updater.isAvailable {
-            let updatesItem = NSMenuItem(
-                title: "Check for Updates…",
-                action: #selector(checkForUpdates),
-                keyEquivalent: ""
-            )
-            updatesItem.target = self
-            menu.addItem(updatesItem)
+            add("Check for Updates…", #selector(checkForUpdates), target: self)
         }
         menu.addItem(.separator())
-        menu.addItem(
-            NSMenuItem(
-                title: "Quit Pocket",
-                action: #selector(NSApplication.terminate(_:)),
-                keyEquivalent: "q"
-            )
-        )
+        add("Quit Pocket", #selector(NSApplication.terminate(_:)), key: "q")
         item.menu = menu
 
         statusItem = item

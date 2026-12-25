@@ -161,13 +161,15 @@ struct ModuleButton: View {
     var systemName: String?
     var kind: Kind = .ghost
     var height: CGFloat = 32
+    /// The shape of settings and forms: as high as its text, which may wrap.
+    var isCapsule = false
     var enabled = true
     /// Overrides the content colour — a destructive ghost button is red.
     var tint: Color?
     let action: () -> Void
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: isCapsule ? Theme.controlRadius : 10, style: .continuous)
         Button(action: action) {
             HStack(spacing: 6) {
                 if let systemName {
@@ -178,12 +180,13 @@ struct ModuleButton: View {
                     Text(label)
                         .font(Theme.subFont)
                         .fontWeight(kind == .ghost ? .medium : .semibold)
-                        .lineLimit(1)
+                        .lineLimit(isCapsule ? nil : 1)
                 }
             }
             .foregroundStyle(tint ?? (kind == .ghost ? Theme.textPrimary : Theme.inkOnAccent))
             .padding(.horizontal, label == nil ? 0 : 14)
-            .frame(minWidth: height, minHeight: height)
+            .padding(.vertical, isCapsule ? 7 : 0)
+            .frame(minWidth: isCapsule ? nil : height, minHeight: isCapsule ? nil : height)
             .background(shape.fill(fill))
             .contentShape(shape)
         }
