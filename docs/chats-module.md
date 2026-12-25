@@ -2,13 +2,13 @@
 
 Quick access to the messengers the user already uses, without leaving the
 widget: open the panel, glance at a chat, answer. Every messenger is its own
-web client, embedded as-is (decided 2026-11-29, see `docs/chats-web-plan.md`).
+web client, embedded as-is (decided 2026-11-29).
 Notifications already reach the phone, so the widget does not need to deliver
 them while it is closed.
 
 The first version (2026-11-28) had native Telegram (TDLib), Slack (Web API)
 and Mattermost (REST) clients; they were removed before shipping and live
-only in git history (`feat/chats`).
+only in git history (`feat/chats-web`).
 
 ## Messengers
 
