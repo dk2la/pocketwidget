@@ -190,8 +190,9 @@ private struct NoteGroups: View {
             )
             if !collapsed {
                 GroupedCard {
-                    // A big folder builds its rows as they scroll in.
-                    if section.notes.count > 100 {
+                    // Past a few screens the rows are built as they scroll
+                    // in: thousands at once took seconds and a gigabyte.
+                    if section.notes.count > 40 {
                         LazyVStack(spacing: 0) { rows(section.notes) }
                     } else {
                         rows(section.notes)
